@@ -6,6 +6,7 @@ export const ROUTE_APP_ASSETS = "/app/assets";
 
 export const SETTINGS_SECTIONS = [
   "providers",
+  "chatgpt-subscription",
   "default-models",
   "endpoints",
   "media-storage",

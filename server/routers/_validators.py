@@ -23,6 +23,7 @@ from lib.config.resolver import (
     split_provider_model_pair,
 )
 from lib.infra.api_errors import BadRequestError, UnprocessableError
+from lib.video_runtime.text import CHATGPT_SUBSCRIPTION_PROVIDER
 
 
 def split_video_backend_query(video_backend: str) -> tuple[str, str]:
@@ -115,9 +116,11 @@ def validate_backend_value(value: str, field_name: str) -> None:
     if "/" not in value:
         raise BadRequestError("invalid_backend_format").with_diagnostic(f"field: {field_name}")
     provider_id, model_id = value.split("/", 1)
+    expected_media_type = MODEL_SETTING_MEDIA_TYPES.get(field_name)
+    if provider_id == CHATGPT_SUBSCRIPTION_PROVIDER and expected_media_type == "text" and model_id.strip():
+        return
     if provider_id not in PROVIDER_REGISTRY and not provider_id.startswith("custom-"):
         raise BadRequestError("unknown_provider", value=provider_id).with_diagnostic(f"field: {field_name}")
-    expected_media_type = MODEL_SETTING_MEDIA_TYPES.get(field_name)
     if expected_media_type is not None:
         model_info = catalog.get_model(provider_id, model_id)
         if model_info is not None and model_info.media_type != expected_media_type:

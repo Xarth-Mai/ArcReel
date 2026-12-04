@@ -11,6 +11,7 @@ import {
   Info,
   KeyRound,
   Library,
+  MessageSquare,
   Plug,
   ScrollText,
   SlidersHorizontal,
@@ -36,6 +37,7 @@ import { AssetLibrarySection } from "./settings/asset-library/AssetLibrarySectio
 import { MediaStorageSection } from "./settings/media-storage/MediaStorageSection";
 import { AccessTokensSection } from "./settings/agent-access/AccessTokensSection";
 import { ExternalAgentSection } from "./settings/agent-access/ExternalAgentSection";
+import { ChatGPTSubscriptionSection } from "./settings/ChatGPTSubscriptionSection";
 import { ConfigIssueNotice } from "./settings/ConfigIssueNotice";
 import { EndpointsSection } from "./settings/endpoints/EndpointsSection";
 import { GeneralSection } from "./settings/GeneralSection";
@@ -51,6 +53,7 @@ interface SectionDef {
 
 const SECTIONS: Record<SettingsSection, SectionDef> = {
   providers: { labelKey: "dashboard:providers", icon: Plug, tier: "bleed" },
+  "chatgpt-subscription": { labelKey: "dashboard:chatgpt_subscription", icon: MessageSquare, tier: "constrained" },
   "default-models": { labelKey: "dashboard:settings_default_models", icon: Film, tier: "constrained" },
   endpoints: { labelKey: "dashboard:ce_section_title", icon: Waypoints, tier: "bleed" },
   "media-storage": { labelKey: "dashboard:settings_media_storage", icon: HardDrive, tier: "constrained" },
@@ -70,7 +73,7 @@ const SECTION_GROUPS: { id: string; labelKey?: string; sections: SettingsSection
   {
     id: "generation",
     labelKey: "dashboard:settings_group_generation",
-    sections: ["providers", "default-models", "endpoints", "media-storage", "asset-library"],
+    sections: ["providers", "chatgpt-subscription", "default-models", "endpoints", "media-storage", "asset-library"],
   },
   {
     id: "agent",
@@ -151,6 +154,8 @@ function SectionContent({ section }: { section: SettingsSection }) {
   switch (section) {
     case "providers":
       return <ProviderSection />;
+    case "chatgpt-subscription":
+      return <ChatGPTSubscriptionSection />;
     case "default-models":
       return <MediaModelSection />;
     case "endpoints":

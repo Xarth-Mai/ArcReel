@@ -18,6 +18,8 @@ from lib.config.service import ConfigService, ProviderStatus
 from lib.db import get_async_session
 from lib.db.models.credential import ProviderCredential
 from lib.db.repositories.credential_repository import CredentialRepository
+from lib.infra.api_errors import ApiError
+from server.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
 from server.dependencies import get_config_service
 from server.i18n import get_translator
 from server.routers import providers
@@ -39,6 +41,20 @@ def _make_app(mock_svc: ConfigService) -> FastAPI:
 
 def _make_client(mock_svc: ConfigService) -> TestClient:
     return TestClient(_make_app(mock_svc))
+
+
+@pytest.mark.parametrize(("method", "path"), [("GET", ""), ("POST", "/logout")])
+@pytest.mark.asyncio
+async def test_embedded_agent_cannot_manage_chatgpt_subscription(method: str, path: str):
+    app = FastAPI()
+    app.include_router(providers.subscription_router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(
+        id="default", sub=EMBEDDED_AGENT_SUB, role="admin"
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        with pytest.raises(ApiError, match="creator_only_operation") as denied:
+            await client.request(method, f"/api/v1/chatgpt-subscription{path}")
+    assert denied.value.status_code == 403
 
 
 class TestListProviders:

@@ -51,7 +51,10 @@ from lib.generation.video_request_facts import ResolutionOverride, VideoRequestF
 from lib.i18n import render_message, translate_or
 from lib.infra.api_errors import BadRequestError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.chatgpt_subscription import SubscriptionError, SubscriptionSession
 from lib.infra.data_root_layout import DataRootLayout
+from lib.video_runtime.text import CHATGPT_SUBSCRIPTION_PROVIDER, list_available_subscription_models
+from server.auth import reject_embedded_agent
 from server.dependencies import get_config_service
 from server.i18n import Locale, Translator, load_display_names_or_builtin
 from server.routers._validators import split_video_backend_query
@@ -65,6 +68,9 @@ logger = logging.getLogger(__name__)
 MAX_VERTEX_CREDENTIALS_BYTES = 1024 * 1024
 
 router = APIRouter(prefix="/providers", tags=["Providers"])
+subscription_router = APIRouter(
+    prefix="/chatgpt-subscription", tags=["Providers"], dependencies=[Depends(reject_embedded_agent)]
+)
 
 _CREDENTIAL_KEYS = frozenset({"api_key", "credentials_path", "base_url", "access_key", "secret_key"})
 
@@ -405,7 +411,51 @@ async def list_providers(
                 models=models,
             )
         )
+    subscription_models = await list_available_subscription_models()
+    if subscription_models:
+        providers.append(
+            ProviderSummary(
+                id=CHATGPT_SUBSCRIPTION_PROVIDER,
+                display_name="ChatGPT",
+                description="ChatGPT subscription",
+                status="ready",
+                media_types=["text"],
+                capabilities=[],
+                credential_count=1,
+                models={
+                    model["slug"]: ModelInfoResponse(
+                        display_name=model["display_name"],
+                        media_type="text",
+                        capabilities=[],
+                        default=False,
+                    )
+                    for model in subscription_models
+                },
+            )
+        )
     return ProvidersListResponse(providers=providers)
+
+
+@subscription_router.get("")
+async def chatgpt_subscription_status():
+    try:
+        session = SubscriptionSession.from_environment()
+        status = await session.status()
+    except SubscriptionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    try:
+        models = await session.list_models() if status["connected"] else ()
+    except SubscriptionError:
+        return {**status, "models": (), "models_unavailable": True}
+    return {**status, "models": models}
+
+
+@subscription_router.post("/logout")
+async def logout_chatgpt_subscription():
+    try:
+        return {"revoked": await SubscriptionSession.from_environment().logout()}
+    except SubscriptionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/video-capabilities")

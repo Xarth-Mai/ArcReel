@@ -56,7 +56,12 @@ from lib.infra.logging_utils import redact_diagnostic_text
 from lib.market.sources import PROXY_PREFIX_SETTING
 from lib.speech.narration_config import parse_tts_backend
 from lib.video_runtime.audio import default_narration_tts
-from lib.video_runtime.text import inspect_text_model_capabilities, run_text_model_test
+from lib.video_runtime.text import (
+    CHATGPT_SUBSCRIPTION_PROVIDER,
+    inspect_text_model_capabilities,
+    list_available_subscription_models,
+    run_text_model_test,
+)
 from server.dependencies import get_config_service
 from server.i18n import Locale, Translator
 from server.routers._validators import validate_backend_value, validate_text_tier_reasoning_efforts
@@ -276,6 +281,18 @@ async def _enumerate_candidates(
     except Exception:
         logger.warning("Failed to enumerate custom provider candidates", exc_info=True)
 
+    subscription_models = await list_available_subscription_models()
+    if subscription_models:
+        provider_names[CHATGPT_SUBSCRIPTION_PROVIDER] = "ChatGPT"
+        candidates.extend(
+            _ModelCandidate(
+                option=f"{CHATGPT_SUBSCRIPTION_PROVIDER}/{model['slug']}",
+                media_type="text",
+                fit=BucketFit("text"),
+                display_name=model["display_name"],
+            )
+            for model in subscription_models
+        )
     return candidates, provider_names
 
 

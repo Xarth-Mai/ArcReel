@@ -7,6 +7,14 @@ export type VideoAudioControl = "controllable" | "always_on" | "always_off";
 
 export type VideoRoute = "i2v" | "r2v";
 
+export interface ChatGPTSubscriptionStatus {
+  configured: boolean;
+  connected: boolean;
+  email: string | null;
+  models: { slug: string; display_name: string }[];
+  models_unavailable?: boolean;
+}
+
 export interface ModelInfoResponse {
   display_name: string;
   media_type: string;

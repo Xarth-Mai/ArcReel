@@ -20,6 +20,7 @@ from lib.backends.text_backends.base import (
     resolve_schema,
 )
 from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
+from lib.video_runtime.text import SubscriptionTextBackend
 from tests.http_capture import capture_http, only_request, request_json
 
 _RESPONSES_URL = "https://relay.test/v1/responses"
@@ -122,6 +123,36 @@ async def test_structured_output_encodes_text_format(tmp_path):
     ]
     assert json.loads(result.text) == {"title": "雪夜", "episode_count": 3}
     assert (result.input_tokens, result.cache_read_tokens, result.output_tokens) == (1200, 1000, 40)
+
+
+async def test_subscription_responses_keep_schema_and_skip_api_billing_headers(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-other")
+    monkeypatch.setenv("OPENAI_ORG_ID", "billing-org")
+    monkeypatch.setenv("OPENAI_PROJECT_ID", "billing-project")
+
+    async def access_token():
+        return "subscription-token"
+
+    def http_client():
+        return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+    def respond(request):
+        assert str(request.url) == "https://api.openai.com/v1/responses"
+        assert request.headers["authorization"] == "Bearer subscription-token"
+        assert "OpenAI-Organization" not in request.headers
+        assert "OpenAI-Project" not in request.headers
+        body = request_json(request)
+        assert body["store"] is False
+        assert body["stream"] is True
+        assert "max_output_tokens" not in body
+        assert body["text"]["format"]["schema"] == resolve_schema(_Overview)
+        return _response('{"title":"Test","episode_count":1}')
+
+    session = SimpleNamespace(http_client=http_client, access_token=access_token)
+    result = await SubscriptionTextBackend("test-subscription-model", session).generate(
+        TextGenerationRequest(prompt="Plan the episode", max_output_tokens=2000, response_schema=_Overview)
+    )
+    assert json.loads(result.text) == {"title": "Test", "episode_count": 1}
 
 
 async def test_schema_violating_output_falls_back_to_prompt_injection():

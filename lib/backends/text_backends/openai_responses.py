@@ -12,7 +12,7 @@ from collections.abc import AsyncGenerator
 from dataclasses import asdict
 
 import httpx
-from openai import BadRequestError, UnprocessableEntityError
+from openai import AsyncOpenAI, BadRequestError, UnprocessableEntityError
 from openai.types.responses import ResponseUsage
 
 from lib.backends.openai_shared import create_openai_client
@@ -48,16 +48,23 @@ class OpenAIResponsesTextBackend:
         base_url: str | None = None,
         transport_layer: TransportLayer | None = None,
         provider_name: str = PROVIDER_OPENAI,
+        client: AsyncOpenAI | None = None,
+        send_max_output_tokens: bool = True,
     ):
-        self._client = create_openai_client(
-            api_key=api_key,
-            base_url=base_url,
-            max_retries=0,
-            transport_layer=transport_layer,
-            timeout=httpx.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
+        self._client = (
+            client
+            if client is not None
+            else create_openai_client(
+                api_key=api_key,
+                base_url=base_url,
+                max_retries=0,
+                transport_layer=transport_layer,
+                timeout=httpx.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
+            )
         )
         self._model = model or DEFAULT_MODEL
         self._provider_name = provider_name
+        self._send_max_output_tokens = send_max_output_tokens
         self._capabilities: set[TextCapability] = {
             TextCapability.TEXT_GENERATION,
             TextCapability.STRUCTURED_OUTPUT,
@@ -93,7 +100,7 @@ class OpenAIResponsesTextBackend:
         kwargs: dict = {"model": self._model, "input": input_items, "store": False}
         if request.system_prompt:
             kwargs["instructions"] = request.system_prompt
-        if request.max_output_tokens is not None:
+        if self._send_max_output_tokens and request.max_output_tokens is not None:
             kwargs["max_output_tokens"] = request.max_output_tokens
         if request.response_schema is not None:
             kwargs["text"] = {

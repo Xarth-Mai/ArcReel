@@ -81,6 +81,7 @@ import type {
   UpdateAssetLibraryAccountPayload,
   CreateApiKeyResponse,
   ProviderInfo,
+  ChatGPTSubscriptionStatus,
   CatalogEntryHit,
   CatalogSearchResponse,
   NewCatalogEntry,
@@ -3042,6 +3043,16 @@ class API {
     options: { signal?: AbortSignal } = {}
   ): Promise<{ providers: ProviderInfo[] }> {
     return this.request("/providers", { signal: options.signal });
+  }
+
+  static async getChatGPTSubscription(
+    options: { signal?: AbortSignal } = {}
+  ): Promise<ChatGPTSubscriptionStatus> {
+    return this.request("/chatgpt-subscription", { signal: options.signal });
+  }
+
+  static async logoutChatGPTSubscription(): Promise<{ revoked: boolean }> {
+    return this.request("/chatgpt-subscription/logout", { method: "POST" });
   }
 
   static async getProviderConfig(

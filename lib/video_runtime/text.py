@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 
+from openai import AsyncOpenAI, Omit
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import ReasoningEffort
@@ -24,6 +25,7 @@ from lib.backends.text_backends.base import (
     TextGenerationResult,
     TextTaskType,
 )
+from lib.backends.text_backends.openai_responses import OpenAIResponsesTextBackend
 from lib.backends.text_backends.reasoning import text_endpoint_protocol, validate_reasoning_effort
 from lib.capabilities.kernel import CapabilitySnapshot
 from lib.catalog import query as catalog
@@ -38,6 +40,7 @@ from lib.custom_provider.path_overrides import PathOverrides, effective_path_ove
 from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.infra.chatgpt_subscription import SubscriptionError, SubscriptionModel, SubscriptionSession
 from lib.project.project_manager import get_project_manager
 from lib.video_runtime.builtin import build_builtin_text
 
@@ -59,7 +62,24 @@ class CustomTextSpec:
     paths: PathOverrides
 
 
-type TextAssemblySpec = BuiltinTextSpec | CustomTextSpec
+CHATGPT_SUBSCRIPTION_PROVIDER = "chatgpt-subscription"
+
+
+async def list_available_subscription_models() -> tuple[SubscriptionModel, ...]:
+    try:
+        return await SubscriptionSession.from_environment().list_models()
+    except SubscriptionError:
+        return ()
+
+
+@dataclass(frozen=True)
+class SubscriptionTextSpec:
+    snapshot: CapabilitySnapshot
+    session: SubscriptionSession = field(repr=False)
+    endpoint: str = "openai-responses"
+
+
+type TextAssemblySpec = BuiltinTextSpec | CustomTextSpec | SubscriptionTextSpec
 
 
 @dataclass(frozen=True)
@@ -151,6 +171,8 @@ async def _resolve_text_spec_bound(
     task_type: TextTaskType | None = None,
     allow_default_fallback: bool = True,
 ) -> TextAssemblySpec:
+    if selected.provider_id == CHATGPT_SUBSCRIPTION_PROVIDER:
+        return await _subscription_text_spec(selected)
     if is_custom_provider(selected.provider_id):
         async with bound._open_session() as (session, _):
             return await _custom_text_spec(session, selected, allow_default_fallback=allow_default_fallback)
@@ -178,7 +200,10 @@ async def inspect_text_model_capabilities(
     allow_default_fallback: bool = False,
 ) -> TextModelCapabilities:
     """求值文本模型的端点协议与生效推理强度能力（不加载凭据，设置页、保存校验与试跑同源）。"""
-    if selected is None or is_custom_provider(selected.provider_id):
+    if selected is not None and selected.provider_id == CHATGPT_SUBSCRIPTION_PROVIDER:
+        subscription = await _subscription_text_spec(selected)
+        snapshot, endpoint = subscription.snapshot, subscription.endpoint
+    elif selected is None or is_custom_provider(selected.provider_id):
         async with resolver.session() as bound, bound._open_session() as (session, _):
             spec = (
                 await _automatic_text_spec(session)
@@ -240,6 +265,17 @@ async def run_text_model_test(
         latency_ms=latency_ms,
         response_preview=preview,
     )
+
+
+async def _subscription_text_spec(selected: ProviderModel) -> SubscriptionTextSpec:
+    session = SubscriptionSession.from_environment()
+    models = await session.list_models()
+    if not any(model["slug"] == selected.model_id for model in models):
+        raise SubscriptionError("The selected model is unavailable for the connected ChatGPT account")
+    snapshot = text_capability_snapshot(
+        selected.model_id, endpoint="openai-responses", entry=None, provider_id=selected.provider_id
+    )
+    return SubscriptionTextSpec(snapshot, session)
 
 
 async def _builtin_text_spec(
@@ -349,9 +385,35 @@ class AssembledTextBackend:
         return await self.delegate.generate(replace(request, snapshot=self.snapshot))
 
 
+@dataclass(frozen=True)
+class SubscriptionTextBackend:
+    model: str
+    session: SubscriptionSession = field(repr=False)
+    name = CHATGPT_SUBSCRIPTION_PROVIDER
+
+    @property
+    def capabilities(self) -> set[TextCapability]:
+        return {TextCapability.TEXT_GENERATION, TextCapability.STRUCTURED_OUTPUT}
+
+    async def generate(self, request: TextGenerationRequest) -> TextGenerationResult:
+        async with AsyncOpenAI(
+            api_key=self.session.access_token,
+            base_url="https://api.openai.com/v1",
+            default_headers={"OpenAI-Organization": Omit(), "OpenAI-Project": Omit()},
+            max_retries=0,
+            http_client=self.session.http_client(),
+        ) as client:
+            backend = OpenAIResponsesTextBackend(
+                client=client, model=self.model, provider_name=self.name, send_max_output_tokens=False
+            )
+            return await backend.generate(request)
+
+
 def _build_text(spec: TextAssemblySpec) -> TextBackend:
     model = spec.snapshot.model_id
-    if isinstance(spec, CustomTextSpec):
+    if isinstance(spec, SubscriptionTextSpec):
+        backend: TextBackend = SubscriptionTextBackend(model, spec.session)
+    elif isinstance(spec, CustomTextSpec):
         backend = spec.build_backend(spec.connection, model, spec.paths)
         if not isinstance(backend, CustomTextBackend):
             raise ValueError(f"expected text endpoint: {spec.endpoint}")
