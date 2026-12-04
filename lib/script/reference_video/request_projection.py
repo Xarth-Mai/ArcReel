@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from PIL import Image
+
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.config.resolver import (
     VideoGenerationType,
@@ -36,6 +38,7 @@ from lib.references.reference_admission import (
     admit_references,
 )
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
+from lib.references.reference_compression import H3_PRISM_MODEL_ID
 from lib.script.reference_video.duration_slots import (
     DurationSlot,
     project_request_duration,
@@ -72,6 +75,7 @@ from lib.script.reference_video.reference_assets import (
 )
 from lib.script.reference_video.text_parser import derive_references_from_text
 from lib.script.script_models import ReferenceResource, ResolvedReferenceAsset
+from lib.script.storyboard_sequence import segment_storyboards_enabled
 from lib.video_runtime.resolution import read_video_request_facts
 
 if TYPE_CHECKING:
@@ -318,7 +322,8 @@ def hydrate_unit_references(
     if catalog is None:
         catalog = build_reference_catalog(project)
     references, unregistered = derive_references_from_text(_unit_text(unit), project, catalog=catalog)
-    canonical = tuple(references)
+    segment_board = segment_storyboards_enabled(project)
+    canonical = unit_reference_declarations(project, unit, catalog=catalog) if segment_board else tuple(references)
     declared_generation_type: VideoGenerationType = "r2v" if canonical else "i2v"
     hydration = hydrate_reference_assets(canonical, resolved_assets, availability)
     available = hydration.available
@@ -345,7 +350,9 @@ def hydrate_unit_references(
             )
         )
 
-    hydrated_generation_type: VideoGenerationType = "r2v" if available or hydration.unreadable_files else "i2v"
+    hydrated_generation_type: VideoGenerationType = (
+        "r2v" if segment_board or available or hydration.unreadable_files else "i2v"
+    )
     if hydrated_generation_type != declared_generation_type:
         problems.append(
             _problem(
@@ -390,7 +397,9 @@ def _admit_unit_references(
 
 _PROBLEM_PRESENTATION: dict[str, tuple[str, tuple[tuple[str | int, ...], ...]]] = {
     "video_reference_images_unreadable": ("repair_reference_assets", (("text",),)),
+    "video_reference_images_too_small": ("repair_reference_assets", (("text",),)),
     "reference_asset_missing": ("repair_reference_assets", (("text",),)),
+    "segment_storyboard_requires_prism": ("configure_video_model", ()),
     UNREGISTERED_REFERENCE_CODE: ("repair_reference_assets", (("text",),)),
     "reference_capability_changed": ("repair_reference_assets", (("text",),)),
     "video_reference_images_exceeded": ("review_reference_selection", (("text",),)),
@@ -420,6 +429,23 @@ _PROBLEM_PRESENTATION: dict[str, tuple[str, tuple[tuple[str | int, ...], ...]]] 
 
 def _problem(code: str, *, blocking: bool, **params: object) -> ProjectionProblem:
     return ProjectionProblem(code=code, blocking=blocking, params=tuple(params.items()))
+
+
+_PRISM_MIN_REFERENCE_SHORT_EDGE = 720
+
+
+def _undersized_prism_references(assets: Sequence[ResolvedReferenceAsset]) -> str:
+    undersized: list[str] = []
+    for asset in assets:
+        try:
+            with Image.open(asset.path) as image:
+                width, height = image.size
+        except (OSError, ValueError, Image.DecompressionBombError):
+            # Formats outside Pillow and invalid files retain the backend's existing format checks
+            continue
+        if min(width, height) < _PRISM_MIN_REFERENCE_SHORT_EDGE:
+            undersized.append(f"{asset.reference.name} ({asset.path.name}, {width}×{height})")
+    return ", ".join(dict.fromkeys(undersized))
 
 
 def _planned_duration(unit: dict) -> int:
@@ -507,6 +533,19 @@ class ReferenceUnitRequestProjector:
             )
         request_assets = available
         if facts is not None:
+            if segment_storyboards_enabled(project) and facts.model_id != H3_PRISM_MODEL_ID:
+                problems.append(_problem("segment_storyboard_requires_prism", blocking=True))
+            if facts.model_id == H3_PRISM_MODEL_ID and request_assets:
+                names = await asyncio.to_thread(_undersized_prism_references, request_assets)
+                if names:
+                    problems.append(
+                        _problem(
+                            "video_reference_images_too_small",
+                            blocking=True,
+                            names=names,
+                            minimum=_PRISM_MIN_REFERENCE_SHORT_EDGE,
+                        )
+                    )
             if (
                 hydrated_generation_type == "i2v"
                 and not available

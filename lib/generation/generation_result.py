@@ -228,6 +228,7 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "video_reference_resolution_unsupported": GenerationAction.FIX_INPUT,
     "image_reference_images_exceeded": GenerationAction.FIX_INPUT,
     "video_reference_images_exceeded": GenerationAction.FIX_INPUT,
+    "video_reference_images_too_small": GenerationAction.FIX_INPUT,
     "video_reference_audio_duration_exceeded": GenerationAction.FIX_INPUT,
     "video_reference_audio_exceeded": GenerationAction.FIX_INPUT,
     "video_reference_audio_format_unsupported": GenerationAction.FIX_INPUT,

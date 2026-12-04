@@ -16,7 +16,7 @@ from __future__ import annotations
 import contextlib
 import shutil
 import tempfile
-from collections.abc import Generator
+from collections.abc import Collection, Generator
 from dataclasses import dataclass
 from enum import Enum
 from io import BytesIO
@@ -28,6 +28,7 @@ from lib.infra.image_utils import compress_image_bytes
 
 DEFAULT_TOTAL_MAX_BYTES = 8 * 1024 * 1024
 DEFAULT_SINGLE_MAX_BYTES = 4 * 1024 * 1024
+H3_PRISM_MODEL_ID = "h3-video-prism"
 
 _LADDER: tuple[tuple[int, int], ...] = (
     (2048, 92),
@@ -51,6 +52,11 @@ class RefRole(Enum):
 
     ARRAY = "array"
     FRAME = "frame"
+    DETAIL = "detail"
+
+
+def last_ladder_step(roles: Collection[RefRole]) -> int:
+    return 1 if RefRole.DETAIL in roles and RefRole.ARRAY not in roles else LADDER_STEPS
 
 
 @dataclass(frozen=True)
@@ -124,9 +130,10 @@ def compress_single_at_step(
       不因格式（PNG 等）强转，以最大限度保留首/尾帧像素（ADR：保证不使 Sora 像素匹配恶化）。
     - ARRAY：按 ``step`` 取梯子档 (edge, q) 重编码为 JPEG/4:4:4；step==0 且原图已 JPEG +
       小于透传阈值 + 尺寸合规则原样透传。
+    - DETAIL：优先发送原图，预算不足时只重编码一次，保持尺寸以及 q92/4:4:4。
     """
-    if role is RefRole.FRAME:
-        if len(raw) <= single_max_bytes:
+    if role in (RefRole.FRAME, RefRole.DETAIL):
+        if len(raw) <= single_max_bytes and (role is RefRole.FRAME or step == 0):
             return raw
         return compress_image_bytes(
             raw,
@@ -168,6 +175,7 @@ def select_ladder_step(
         ReferencePayloadFloorError: 压到地板仍超上限。
     """
     effective_single = min(limits.single_max_bytes, limits.total_max_bytes)
+    last_step = last_ladder_step(roles)
     step = max(start_step, 0)
     while True:
         compressed = [
@@ -176,11 +184,11 @@ def select_ladder_step(
         ]
         total = sum(len(b) for b in compressed)
         single_ok = all(
-            len(b) <= effective_single for b, role in zip(compressed, roles, strict=True) if role is RefRole.ARRAY
+            len(b) <= effective_single for b, role in zip(compressed, roles, strict=True) if role is not RefRole.FRAME
         )
         if total <= limits.total_max_bytes and single_ok:
             return step, compressed
-        if step >= LADDER_STEPS:
+        if step >= last_step:
             raise ReferencePayloadFloorError()
         step += 1
 

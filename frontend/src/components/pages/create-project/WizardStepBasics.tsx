@@ -122,8 +122,9 @@ export function WizardStepBasics({ value, onChange, titleRef }: WizardStepBasics
           })
         }
       >
-        {value.generationRoute === "storyboard" && value.contentMode !== "ad" ? (
+        {value.contentMode !== "ad" ? (
           <GridStoryboardBar
+            segment={value.generationRoute === "reference_video"}
             checked={value.gridStoryboard}
             onToggle={(next) => onChange({ ...value, gridStoryboard: next })}
           />

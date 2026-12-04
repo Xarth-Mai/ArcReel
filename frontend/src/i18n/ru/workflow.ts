@@ -36,6 +36,7 @@ export default {
   'row_prompts': 'Промпты',
   'row_assets': 'Листы материалов',
   'row_boards': 'Раскадровки',
+  'row_segment_storyboards': 'Раскадровки',
   'row_boards_grid': 'Раскадровки / сетки',
   'row_voice': 'Закадровая озвучка',
   'row_videos': 'Видео',

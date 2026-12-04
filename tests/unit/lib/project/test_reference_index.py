@@ -178,11 +178,24 @@ def test_contains_resource_tracks_project_data(indexed_project_dir: Path) -> Non
     assert index.contains_resource("storyboards", "E1S01")
     assert index.contains_resource("videos", "E1S01")
     assert index.contains_resource("reference_videos", "E2U1")
+    assert not index.contains_resource("storyboards", "E2U1")
     assert index.contains_resource("audio", "E2U1")
     assert index.contains_resource("grids", "grid_0123456789ab")
     assert not index.contains_resource("characters", "旧人")
     assert not index.contains_resource("storyboards", "E1S09")
     assert not index.contains_resource("reference_videos", "E1S01")
+
+
+def test_segment_storyboard_target_exists_before_it_has_an_image(indexed_project_dir: Path) -> None:
+    project_path = indexed_project_dir / "project.json"
+    project = json.loads(project_path.read_text(encoding="utf-8"))
+    _write(project_path, {**project, "generation_mode": "reference_video", "grid_storyboard": True})
+
+    index = ReferenceIndex.build(indexed_project_dir)
+
+    assert index.contains_resource("storyboards", "E2U1")
+    assert not index.contains_resource("storyboards", "E2U2")
+    assert not index.contains_resource("videos", "E2U1")
 
 
 def test_contains_resource_compares_asset_names_in_nfc(tmp_path: Path) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -51,10 +52,15 @@ class CurrentReferenceAssets:
             artifact_path = asset.path.relative_to(self._project_path).as_posix()
         except ValueError:
             return None
-        return ArtifactInputClaim(
-            key=ArtifactKey.asset_sheet(asset.reference.type, asset.reference.name),
-            artifact_path=artifact_path,
-        )
+        if asset.kind == "storyboard":
+            unit_id = asset.reference.name
+            match = re.fullmatch(r"E([1-9][0-9]*)U[0-9]+", unit_id)
+            if match is None:
+                raise ValueError(f"invalid storyboard unit id: {unit_id}")
+            key = ArtifactKey.episode_storyboard(int(match[1]), unit_id)
+        else:
+            key = ArtifactKey.asset_sheet(asset.reference.type, asset.reference.name)
+        return ArtifactInputClaim(key=key, artifact_path=artifact_path)
 
     def is_available(self, asset: ResolvedReferenceAsset) -> bool:
         if not self._filesystem.is_available(asset):

@@ -48,6 +48,17 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 ## 3. 脚本规划、内容确认与提示词编写
 
+### 文字分镜到成片的顺序
+
+用户按导演分镜方法推进参考生视频时，已提供的剧本作为输入。按以下顺序交付，结合 `get_workflow_plan` 检查各动作准入；默认交付文字分镜，用户要求做到哪一步就停在哪一步
+
+1. **完成文字分镜**：按 [generate-script](../generate-script/SKILL.md#从已有内容做导演分镜) 分镜并确认。未分到的集或场次记为未覆盖
+2. **列全剧资产图清单并出图**：用 `get_project_content` 确定集范围，读取各集已确认内容，与可读的原剧本和 `get_asset_sheet_status` 核对。按人物及造型衍生、场景、重要道具归并同一资产，列出名称、集和镜号、所需版本与已有或缺失状态。已有合格图直接复用，缺登记的资产按 [manage-project](../manage-project/SKILL.md) 补齐后，按清单分类型把缺图名称传给 `generate_assets`，逐项回读状态和版本。只覆盖部分集时说明实际范围
+3. **按分镜做故事板**：启用「Segment 故事板 + H3 REF2VA」后，资产图确认即调用 `generate_storyboards`。`segment_ids` 传 Segment 的 `unit_id`，省略时补缺。每段生成和保存一张整板，六镜用横版三列两行。核对人物造型、场景、道具和格位，整板作为 Picture 引用进入预览
+4. **编写 V3 提示词**：复核各 Clip 的故事板格位、实际附件和锁定台词后再调用 `generate_episode_script`。只有用户要求生成时，才继续提交后续视频任务
+
+### 原生规划操作
+
 - **`prepare_script_plan`**：直接消费 `next_action.args.episode_id`、`script_plan_kind` 与 `required_artifact`（不要自行按模式反推），调用 `mcp__arcreel__generate_script_plan({"episode_id": N, ...})` 产出对应 `script_plan_*` 文件及 `new_assets`；局部修改用 `mcp__arcreel__get_script_plan_content` + `mcp__arcreel__patch_script_plan`。若 `next_action.args` 含 `expected_stale_script_plan_revision`，重建完成后必须调用 `mcp__arcreel__complete_script_plan_rebuild`。
 - **`confirm_script_plan`**：三种结构化 `script_plan`（`drama` / `narration` / `reference_video`）均须显式确认后才转为正式脚本。先向用户列出 `new_assets` 处理决定（需改用 `patch_script_plan` 的 `set_new_assets`），获同意后调用 `mcp__arcreel__confirm_script_review({"episode_id": N})`。若该集已有正式脚本（整集重做），先将 `script_overwrite_required` 返回的丢失清单转述给用户，获同意后再带 `overwrite_revision` 确认。
 - **`generate_script` / `author_prompts`**：按 [generate-script](../generate-script/SKILL.md) 调用 `mcp__arcreel__generate_episode_script` 补齐待编写条目的视觉层提示词（默认只补缺、保留手写内容）。内容确认后的正文修订一律在正式脚本上用 `mcp__arcreel__get_episode_script` + `mcp__arcreel__patch_episode_script` 完成（剧情改 `utterances` / `source_text`，旁白改 `novel_text`，参考生视频改 `text` / `source_text`）。
@@ -60,7 +71,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 ## 5. `generate_storyboards` / `generate_grid`：分镜图与多宫格
 
-直接按 `next_action.type` 执行（参考生视频不走本节）：
+直接按 `next_action.type` 执行。启用整板的参考生视频走 `generate_storyboards`，整板由 Segment 直接绑定；普通参考生视频没有本步骤
 
 - `generate_storyboards`：提交前按 [generate-storyboard](../generate-storyboard/SKILL.md) 核对图像能力与参考图上限（广告项目同时核对[商品保真](references/ad-mode.md#商品保真检查分镜图--参考生视频前)），再调用 `mcp__arcreel__generate_storyboards({"script": target.script_filename, "segment_ids": requested_ids})`（`requested_ids` 为空时省略 `segment_ids`）。
 - `generate_grid`：调用 `mcp__arcreel__generate_grid({"script": target.script_filename})` 且**省略 `scene_ids`**（补缺并跳过待切分或在途宫格）。宫格为两段式：联合图就绪后请用户审阅（可用 `mcp__arcreel__list_grids` / `mcp__arcreel__regenerate_grid` / `mcp__arcreel__restore_resource_version` 调整），**获用户明确同意后再调用 `mcp__arcreel__split_grids`** 切分落格。切换 `grid_storyboard` 开关（经 `patch_project`）不会让旧分镜图失效，要按新装配重画须带显式 ID。

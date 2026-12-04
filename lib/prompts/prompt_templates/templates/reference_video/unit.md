@@ -10,6 +10,7 @@ invoked_by:
 applies_to: {}
 slots:
   declarations: 第一段：主体绑定（<X>@图片N）、同一角色的形态声明与声音声明（@音频N）；无参考素材时为空
+  v3_format: 正文采用 V3 结构时为 true，主体声明使用 subject_definitions 标题
   body: 第二段：单元正文，mention 已换成主体记号，台词记号已重组，旁白记号已丢弃
   style: 项目画风
   style_description: 项目风格描述
@@ -17,7 +18,12 @@ slots:
   products: 随请求发出参考图的商品名，按首现顺序去重；无商品参考图时为空
 protected: false
 ---
+{% if declarations %}
+{% if v3_format %}
+subject_definitions:
+{% endif %}
 {{ declarations }}
+{% endif %}
 
 {{ body }}
 

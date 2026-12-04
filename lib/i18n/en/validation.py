@@ -458,6 +458,7 @@ MESSAGES = {
     "draft_violation_dialogue_overload": "{label}: dialogue needs about {spoken}s, exceeding {duration}s ({tolerance} tolerance, maximum {budget}s). Choose a longer tier, split the unit, or shorten dialogue.",
     "draft_violation_dialogue_line_count_changed": "{label}: dialogue count changed from {before} to {after}. Prompt authoring must preserve dialogue verbatim.",
     "draft_violation_dialogue_rewritten": "{label}: dialogue {index} was rewritten ({before} → {after}). Prompt authoring must preserve dialogue verbatim.",
+    "draft_violation_shot_markers_changed": "Shot markers changed in {label} ({before} → {after}). Keep the approved shot numbers, times, and order.",
     "draft_violation_duration_off_tier": "{label}: duration {duration}s is outside supported tiers {tiers}. Choose a supported duration; if a confirmed duration is no longer supported, adjust references or split the script plan again.",
     "draft_violation_invalid_segment_id": "{label}: segment_id must use E{episode}S## and match the episode number.",
     "draft_violation_duplicate_segment_id": "Duplicate segment_id values: {ids}. Each shot ID must be unique within the episode.",

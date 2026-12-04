@@ -398,11 +398,13 @@ function buildRows(facts: Facts, ctx: StepListContext): StepRowView[] {
 
   rows.push(assetsRow(facts, ctx));
 
-  if (status.project.generation_mode === "storyboard") {
+  if (status.project.generation_mode === "storyboard" || status.project.grid_storyboard) {
     const media = mediaStatus(t, status.artifacts.storyboards);
     rows.push({
       key: "boards",
-      title: status.project.grid_storyboard ? t("workflow:row_boards_grid") : t("workflow:row_boards"),
+      title: status.project.generation_mode === "reference_video"
+        ? t("workflow:row_segment_storyboards")
+        : status.project.grid_storyboard ? t("workflow:row_boards_grid") : t("workflow:row_boards"),
       tone: formal === "present" ? media.tone : "todo",
       status: formal === "present" ? media.status : t("workflow:status_none"),
       notes: [],
@@ -785,7 +787,7 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
     case "generate_videos": {
       const primary = [agentAct(t, t(`workflow:agent_prefill_${action.type}`, { episodeRef }))];
       const batchKind: StoryboardBatchKind | null =
-        facts.plan.status.project.generation_mode === "reference_video"
+        facts.plan.status.project.generation_mode === "reference_video" && action.type !== "generate_storyboards"
           ? null
           : action.type === "generate_storyboards"
             ? "storyboards"

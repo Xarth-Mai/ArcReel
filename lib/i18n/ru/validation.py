@@ -453,6 +453,7 @@ MESSAGES = {
     "draft_violation_dialogue_overload": "{label}: реплики требуют около {spoken} с, превышая {duration} с (допуск {tolerance}, максимум {budget} с). Выберите большую длительность, разделите единицу или сократите реплики.",
     "draft_violation_dialogue_line_count_changed": "{label}: число реплик изменилось с {before} на {after}. При написании промптов реплики должны сохраняться дословно.",
     "draft_violation_dialogue_rewritten": "{label}: реплика {index} переписана ({before} → {after}). При написании промптов сохраняйте реплики дословно.",
+    "draft_violation_shot_markers_changed": "Метки кадров в {label} изменились ({before} → {after}). Сохраните утверждённые номера, время и порядок кадров.",
     "draft_violation_duration_off_tier": "{label}: длительность {duration} с не входит в допустимые значения {tiers}. Выберите допустимую длительность; если подтверждённое значение больше не поддерживается, измените ссылки или заново разделите план сценария.",
     "draft_violation_invalid_segment_id": "{label}: segment_id должен иметь формат E{episode}S## и соответствовать номеру эпизода.",
     "draft_violation_duplicate_segment_id": "Повторяющиеся segment_id: {ids}. ID каждого кадра должен быть уникален в эпизоде.",

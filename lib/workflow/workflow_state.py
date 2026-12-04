@@ -57,6 +57,7 @@ from lib.script import script_review
 from lib.script.reference_video.text_parser import derive_references_from_text
 from lib.script.script_models import get_generated_assets, script_duration_total
 from lib.script.script_skeleton import SKELETONS, STORYBOARD_ITEM_ID_PATTERN, ensure_route_skeleton, resolve_kind_items
+from lib.script.storyboard_sequence import segment_storyboards_enabled
 from lib.speech.narration_config import USE_TTS, project_narration_delivery
 from lib.workflow.operation_admission import (
     AdmissionReason,
@@ -1877,6 +1878,8 @@ class WorkflowStateService:
         is_ad = mode == "ad"
         generation_mode = project.get("generation_mode")
         grid = project.get("grid_storyboard") is True and generation_mode == "storyboard"
+        segment_board = segment_storyboards_enabled(project)
+        has_storyboard_stage = generation_mode == "storyboard" or segment_board
         issues = list(shared.issues)
         artifacts = self._base_artifacts(project)
         gates: dict[str, dict[str, Any]] = {
@@ -1977,7 +1980,7 @@ class WorkflowStateService:
                     resolver=shared.currency,
                     issues=issues,
                 )
-                if generation_mode == "storyboard"
+                if has_storyboard_stage
                 else _not_applicable_collection()
             )
             issues.extend(facts.video_issues)
@@ -1997,9 +2000,7 @@ class WorkflowStateService:
                 else _not_applicable_collection()
             )
         elif not is_ad:
-            artifacts["storyboards"] = (
-                _empty_collection() if generation_mode == "storyboard" else _not_applicable_collection()
-            )
+            artifacts["storyboards"] = _empty_collection() if has_storyboard_stage else _not_applicable_collection()
         content.pending_authoring_ids = pending_ids
         content.needs_replan_ids = replan_ids
         issues.extend(facts.timeline_issues)
@@ -2107,7 +2108,7 @@ class WorkflowStateService:
                 target,
                 _action(WorkflowActionType.ADD_SCRIPT_ITEMS, "the formal script is empty", args=episode_args),
             )
-        if pending_ids:
+        if pending_ids and not segment_board:
             return respond(
                 target,
                 _action(
@@ -2139,7 +2140,7 @@ class WorkflowStateService:
             )
         if artifacts["storyboards"].get("state") == "blocked" or artifacts["videos"].get("state") == "blocked":
             return respond(target, _action(WorkflowActionType.NONE, "media artifact currency is blocked"))
-        if generation_mode == "storyboard" and artifacts["storyboards"]["missing_ids"]:
+        if has_storyboard_stage and artifacts["storyboards"]["missing_ids"]:
             return respond(
                 target,
                 _action(
@@ -2147,6 +2148,16 @@ class WorkflowStateService:
                     "storyboard images are missing",
                     args=episode_args,
                     ids=artifacts["storyboards"]["missing_ids"],
+                ),
+            )
+        if pending_ids:
+            return respond(
+                target,
+                _action(
+                    WorkflowActionType.AUTHOR_PROMPTS,
+                    "script entries still need prompts",
+                    args=episode_args,
+                    ids=pending_ids,
                 ),
             )
         if artifacts["videos"]["missing_ids"]:

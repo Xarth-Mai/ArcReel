@@ -66,6 +66,7 @@ import {
   enqueueNarration,
   enqueueReferenceVideoBatch,
   enqueueReferenceVideoUnit,
+  enqueueStoryboard,
   promptAuthoringResourceId,
 } from "@/actions/generation";
 import {
@@ -367,6 +368,7 @@ export function ReferenceVideoCanvas({
 
   const busyUnitIds = useActiveResourceIds("reference_video", projectName);
   const ttsBusyUnitIds = useActiveResourceIds("tts", projectName);
+  const storyboardBusyIds = useActiveResourceIds("storyboard", projectName);
 
   const uploading = useUnitFlagSet();
   const restoring = useUnitFlagSet();
@@ -654,6 +656,19 @@ export function ReferenceVideoCanvas({
   const handleUnitsRefresh = useCallback(
     () => loadUnits(projectName, episode),
     [loadUnits, projectName, episode],
+  );
+
+  const handleGenerateSegmentStoryboard = useCallback(
+    async (unitId: string, text: string, save: () => Promise<boolean>) => {
+      const scriptFile = project?.episodes?.find((item) => item.episode === episode)?.script_file;
+      if (!scriptFile || !(await save())) return;
+      try {
+        await enqueueStoryboard(projectName, unitId, text, scriptFile);
+      } catch (error) {
+        toastError(error);
+      }
+    },
+    [episode, project?.episodes, projectName],
   );
 
   const handleGenerateNarration = useCallback(
@@ -1074,6 +1089,22 @@ export function ReferenceVideoCanvas({
               <TabsTrigger value="parse">{t("reference_editor_view_parse")}</TabsTrigger>
             </TabsList>
             <TabsContent value="script" className="flex flex-col">
+              {project?.grid_storyboard && (
+                <div className="mb-3 flex flex-wrap items-center gap-3">
+                  {unit.generated_assets?.storyboard_image && (
+                    <a href={API.getFileUrl(projectName, unit.generated_assets.storyboard_image, unitsRevision)}
+                      target="_blank" rel="noreferrer">
+                      <img key={unitsRevision}
+                        src={API.getFileUrl(projectName, unit.generated_assets.storyboard_image, unitsRevision)}
+                        alt={t("segment_storyboard_label")} className="h-24 rounded-md object-contain" />
+                    </a>
+                  )}
+                  <Button variant="outline" size="sm" disabled={storyboardBusyIds.has(unit.unit_id) || !edit.value.trim()}
+                    onClick={() => void handleGenerateSegmentStoryboard(unit.unit_id, edit.value, edit.save)}>
+                    {t("generate_segment_storyboard")}
+                  </Button>
+                </div>
+              )}
               <ReferenceVideoCard
                 unit={unit}
                 projectName={projectName}

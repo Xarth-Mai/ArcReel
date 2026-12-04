@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
 from lib.project.asset_types import asset_name_comparison_key
@@ -466,7 +466,7 @@ def render_matched_mentions(text: str, render: Callable[[str], str | None]) -> s
     return "".join(parts)
 
 
-def render_mentions_as_subjects(text: str, names: Collection[str]) -> str:
+def render_mentions_as_subjects(text: str, names: Collection[str], *, labels: Mapping[str, str] | None = None) -> str:
     """把 prompt 中的 ``@[X]`` / ``@X`` 替换为三段论的主体记号 ``<X>``。
 
     ``names`` 是资产表里已登记的名字——``<X>`` 是画面主体记号、不指向参考图编号，故不随
@@ -478,13 +478,14 @@ def render_mentions_as_subjects(text: str, names: Collection[str]) -> str:
     记号就直接漏进了供应商请求。
     """
     normalized_names = {asset_name_comparison_key(name) for name in names}
+    labels = labels or {}
     text = _normalize_source(text)
     parts: list[str] = []
     last = 0
     for start, end, name in _iter_mentions(text):
         parts.append(text[last:start])
         canonical = asset_name_comparison_key(name)
-        parts.append(f"<{canonical}>" if canonical in normalized_names else text[start:end])
+        parts.append(f"<{labels.get(canonical, canonical)}>" if canonical in normalized_names else text[start:end])
         last = end
 
     parts.append(text[last:])

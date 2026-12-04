@@ -1768,17 +1768,23 @@ class TestReferenceCompressionSeam:
             )
         assert len(backend.calls) == 1
 
-    async def test_video_frame_not_resized_array_laddered(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("model", "resource_type", "resource_id", "expected_ref_edge"),
+        [("video-model", "videos", "E1S01", 2048), ("h3-video-prism", "reference_videos", "E1U1", 3000)],
+    )
+    async def test_video_reference_pixels_sent_to_backend(
+        self, tmp_path, model, resource_type, resource_id, expected_ref_edge
+    ):
         gen = _build_generator(tmp_path)
 
         from arcreel_market_core.video_backend_contract import VideoCapabilities
 
         class _CapturingVideoBackend:
             name = "fake-video"
-            model = "video-model"
             video_capabilities = VideoCapabilities(max_reference_images=9)
 
             def __init__(self):
+                self.model = model
                 self.start_dims = None
                 self.ref_dims: list[tuple[int, int]] = []
 
@@ -1798,19 +1804,19 @@ class TestReferenceCompressionSeam:
         backend = _CapturingVideoBackend()
         gen._video_backend = backend
 
-        start = _solid_png(tmp_path, "start.png", 3000, 2000)
+        start = _solid_png(tmp_path, "start.png", 3000, 2000) if resource_type == "videos" else None
         ref = _solid_png(tmp_path, "ref.png", 3000, 3000)
 
         await gen.generate_video_async(
             prompt="p",
-            resource_type="videos",
-            resource_id="E1S01",
-            start_image=str(start),
+            resource_type=resource_type,
+            resource_id=resource_id,
+            start_image=start,
             reference_images=[ref],
         )
 
-        assert backend.start_dims == (3000, 2000)
-        assert max(backend.ref_dims[0]) == 2048
+        assert backend.start_dims == ((3000, 2000) if start else None)
+        assert backend.ref_dims == [(expected_ref_edge, expected_ref_edge)]
 
     async def test_provider_asset_slot_is_sent_as_reference_without_upload_or_compression(self, tmp_path):
         """以素材引用发出的参考图不读内容、不压缩，在请求、序位与记账输入里都与原图片位置一一对应。"""

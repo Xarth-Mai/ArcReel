@@ -11,10 +11,12 @@ from lib.backends.input_limits import InputLimit
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.material.work_files import material_file_present
 from lib.project.asset_types import AssetSpec, asset_name_comparison_key
+from lib.project.resource_paths import resource_relative_path
 from lib.references.reference_admission import SHEET_REQUIRED_ASSET_TYPES
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.script.reference_video.text_parser import derive_references_from_text
 from lib.script.script_models import ReferenceResource, ResolvedReferenceAsset
+from lib.script.storyboard_sequence import segment_storyboards_enabled
 
 
 class ReferenceAssetAvailability(Protocol):
@@ -138,6 +140,8 @@ def unit_reference_declarations(
     """视频单元正文 → 该单元生成所用的逻辑参考图引用，按首次提及顺序。"""
 
     references, _missing = derive_references_from_text(unit_text(unit), project, catalog=catalog)
+    if segment_storyboards_enabled(project) and unit.get("unit_id"):
+        references.append(ReferenceResource(type="storyboard", name=unit["unit_id"]))
     return tuple(references)
 
 
@@ -164,11 +168,20 @@ def resolve_reference_assets(
     if expansion is None:
         expansion = ReferenceExpansionCache(project, project_path)
     text = unit_text(unit)
-    if text in expansion.assets_by_text:
+    segment_board = segment_storyboards_enabled(project)
+    if not segment_board and text in expansion.assets_by_text:
         return expansion.assets_by_text[text]
     catalog = expansion.catalog
     result: list[ResolvedReferenceAsset] = []
     for reference in unit_reference_declarations(project, unit, catalog=catalog):
+        if reference.type == "storyboard":
+            assets = unit.get("generated_assets")
+            expected = resource_relative_path("storyboards", reference.name)
+            if isinstance(assets, dict) and assets.get("storyboard_image") == expected:
+                path = expansion.candidate_path(expected)
+                if path is not None:
+                    result.append(ResolvedReferenceAsset(path=path, reference=reference, kind="storyboard"))
+            continue
         catalog_entry = catalog.lookup(reference.type, reference.name)
         if catalog_entry is None:
             continue
@@ -187,7 +200,8 @@ def resolve_reference_assets(
             if original is not None:
                 result.append(ResolvedReferenceAsset(path=original, reference=reference, kind="original"))
     assets = tuple(result)
-    expansion.assets_by_text[text] = assets
+    if not segment_board:
+        expansion.assets_by_text[text] = assets
     return assets
 
 

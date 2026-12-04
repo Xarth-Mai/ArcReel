@@ -370,13 +370,15 @@ def _register_episode_script_artifact(project_path: Path) -> None:
     )
 
 
-def persist_active_fake_project(fake_pm: _FakePM, *, register_script: bool = True) -> None:
+def persist_active_fake_project(
+    fake_pm: _FakePM, *, register_script: bool = True, generation_mode: str = "storyboard"
+) -> None:
     """Persist the fake manager's mutated state back onto its schema-8 project on disk."""
 
     fake_pm.project.update(
         {
             "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
-            "generation_mode": "storyboard",
+            "generation_mode": generation_mode,
             "aspect_ratio": "9:16",
             "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
         }

@@ -612,6 +612,16 @@ describe("WorkflowPanel 集层资产图入口", () => {
 });
 
 describe("WorkflowPanel 分镜图与视频批量入口", () => {
+  it("参考生视频的制作进度使用简短的故事板标题", async () => {
+    await renderExpanded(
+      scenario({
+        next: nextAction("generate_storyboards"),
+        status: { project: { content_mode: "narration", generation_mode: "reference_video", grid_storyboard: true } },
+      }),
+    );
+    expect(await screen.findByText("故事板", { exact: true })).toBeInTheDocument();
+  });
+
   it.each([
     ["generate_storyboards", "补齐分镜图", "storyboards"],
     ["generate_videos", "补齐视频", "videos"],

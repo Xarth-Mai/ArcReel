@@ -9,9 +9,11 @@ from lib.script.reference_video.draft_validation import (
     DraftViolation,
     DraftViolations,
     assert_dialogue_preserved,
+    assert_shot_markers_preserved,
     dialogue_speakers,
     normative_lines,
     validate_dialogue_load,
+    validate_shot_timeline,
     validate_source_text_anchor,
     validate_unit_text,
 )
@@ -335,6 +337,53 @@ class TestDialoguePreserved:
     def test_dropped_dialogue_rejected(self):
         with pytest.raises(DraftViolation, match="台词条数被改动"):
             assert_dialogue_preserved("unit E1U01", self.SCRIPT_PLAN, "镜头1：@[李明] 推门")
+
+
+@pytest.mark.parametrize(
+    ("timeline", "valid"),
+    [
+        ("掀盖后看反应", True),
+        ("[Shot 1] 掀盖\n[Shot 2] At 00:02.625, 看桶内", True),
+        ("[Shot 1] 掀盖\n[Shot 2] At 00:02.625, 看桶内\n[Shot 3] 看反应", True),
+        ("[Shot 1] At 00:00.000\n[Shot 2] At 00:00.001", True),
+        ("[Shot 1] At 00:00.001", False),
+        ("[Shot 1]\n[Shot 2] At 00:06.000", False),
+        ("[Shot 1]\n[Shot 2] At 00:02.000\n[Shot 3] At 00:01.000", False),
+        ("[Shot 1]\n[Shot 2] At 00:02.000\n[Shot 2] At 00:03.000", False),
+        ("[Shot 1] At 00:00.000\n[Shot 2] At 00:02.000\n[Shot 3]", False),
+    ],
+)
+def test_segment_shot_timeline(timeline, valid):
+    if valid:
+        validate_shot_timeline("unit E1U01", timeline, 6)
+    else:
+        with pytest.raises(DraftViolation) as exc:
+            validate_shot_timeline("unit E1U01", timeline, 6)
+        assert exc.value.code == "shot_timeline_invalid"
+
+
+class TestShotMarkersPreserved:
+    plan = "[Shot 1] 掀盖\n[Shot 2] At 00:02.625, 看桶内\n[Shot 3] At 00:04.333, 看反应"
+
+    def test_shots_are_kept_when_prose_is_expanded(self):
+        authored = "[Shot 1] 平视拍完掀盖。\n  [Shot 2] At  00:02.625, 俯拍豆腐。\n[Shot 3] At 00:04.333, 近景反应。"
+        assert_shot_markers_preserved("unit E1U03", self.plan, authored)
+
+    def test_unmarked_clips_can_gain_shots(self):
+        assert_shot_markers_preserved("unit E1U03", "掀开木盖，切桶内和反应", self.plan)
+
+    @pytest.mark.parametrize(
+        "authored",
+        [
+            "[Shot 1] 掀盖到看到桶内，全程固定机位。",
+            "[Shot 1] 掀盖\n[Shot 2] At 00:02.666, 看桶内\n[Shot 3] At 00:04.333, 看反应",
+            "[Shot 1] 掀盖\n[Shot 3] At 00:04.333, 看反应\n[Shot 2] At 00:02.625, 看桶内",
+        ],
+    )
+    def test_missing_retimed_or_reordered_shots_are_rejected(self, authored):
+        with pytest.raises(DraftViolation, match="逐镜标记被改动") as error:
+            assert_shot_markers_preserved("unit E1U03", self.plan, authored)
+        assert error.value.code == "shot_markers_changed"
 
 
 class TestNeutralLayerReexport:

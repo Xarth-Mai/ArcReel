@@ -267,7 +267,7 @@ def _write_storyboard_image_metadata(
     """Point one storyboard item at its new image."""
 
     with pm.locked_script(project_name, script_file, validate=False, on_commit=on_commit) as script:
-        items, id_field, _char_field, _scene_field, _prop_field = get_storyboard_items(script)
+        items, id_field, _char_field, _scene_field, _prop_field = get_storyboard_items(script, include_reference=True)
         resolved = find_storyboard_item(items, id_field, resource_id)
         if resolved is None:
             raise KeyError(f"场景 '{resource_id}' 不存在")

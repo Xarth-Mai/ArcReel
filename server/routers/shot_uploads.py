@@ -28,7 +28,7 @@ from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.project.resource_paths import resource_relative_path
 from lib.script.script_editor import ScriptEditError
-from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
+from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items, segment_storyboards_enabled
 from server.error_handlers import script_edit_detail
 from server.i18n import Translator
 from server.services.currency.upload_finalize import (
@@ -72,8 +72,12 @@ async def upload_shot_media(
                 project_path = get_project_manager().get_project_path(project_name)
             except FileNotFoundError as exc:
                 raise NotFoundError("project_not_found", name=project_name) from exc
-            script = get_project_manager().load_script(project_name, script_file)
-            items, id_field, _, _, _ = get_storyboard_items(script)
+            pm = get_project_manager()
+            script = pm.load_script(project_name, script_file)
+            items, id_field, _, _, _ = get_storyboard_items(
+                script,
+                include_reference=kind == "storyboard" and segment_storyboards_enabled(pm.load_project(project_name)),
+            )
             if find_storyboard_item(items, id_field, shot_id) is None:
                 raise HTTPException(status_code=404, detail=_t("segment_not_found", id=shot_id))
             try:

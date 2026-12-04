@@ -92,10 +92,13 @@ from lib.script.reference_video.draft_validation import (
     DraftViolation,
     DraftViolations,
     assert_dialogue_preserved,
+    assert_shot_markers_preserved,
+    canonicalize_v3_shot_headings,
     dialogue_speakers,
     dialogue_spoken_seconds,
     validate_dialogue_load,
     validate_unit_text,
+    validate_v3_storyboard_prompt,
     violation_items,
 )
 from lib.script.reference_video.duration_slots import resolve_duration_slot
@@ -144,6 +147,7 @@ from lib.script.script_review import (
 )
 from lib.script.script_skeleton import resolve_declared_kind, resolve_kind_items, rewrite_episode_prefix
 from lib.script.script_structure_validator import validate_script_structure
+from lib.script.storyboard_sequence import segment_storyboards_enabled
 from lib.speech.speech_composition import require_script_unit_admitted
 from lib.speech.speech_rate import project_speech_rate_override
 from lib.video_runtime.resolution import read_video_request_facts
@@ -1419,9 +1423,12 @@ class ScriptGenerator:
 
     def _assert_reference_units_authorable(self, units: list[dict], *, facts: PlanningVideoFacts) -> None:
         """付费编写前验证所选单元的时长档位和正文。"""
+        segment_board = segment_storyboards_enabled(self.project_json)
         for unit, hydration in zip(units, self._hydrate_reference_units(units), strict=True):
             bucket = hydration.hydrated_generation_type
             facts.require(bucket)
+            if segment_board:
+                continue
             duration = int(unit["duration_seconds"])
             off_tiers = self._unit_duration_off_every_tier(duration, facts=facts, generation_type=bucket)
             if off_tiers is not None:
@@ -1525,6 +1532,8 @@ class ScriptGenerator:
     def _build_reference_prompt_authoring_prompt(
         self, episode: int, targets: PromptAuthoringTargets, facts: PlanningVideoFacts, instructions: str | None
     ) -> str:
+        segment_board = segment_storyboards_enabled(self.project_json)
+        max_refs = self._resolve_max_refs(facts)
         return build_reference_video_prompt(
             project_overview=self.project_json.get("overview", {}),
             style=self.project_json.get("style", ""),
@@ -1533,11 +1542,12 @@ class ScriptGenerator:
             scenes=self._project_bucket("scenes"),
             props=self._project_bucket("props"),
             script_plan_units=list(targets.entries),
-            max_refs=self._resolve_max_refs(facts),
+            max_refs=max(0, max_refs - 1) if segment_board and max_refs is not None else max_refs,
             aspect_ratio=self._resolve_aspect_ratio(),
             episode=episode,
             target_language=self.project_json.get("source_language") or "中文",
             instructions=instructions,
+            episode_units=list(targets.items) if segment_board else None,
         )
 
     @staticmethod
@@ -1701,6 +1711,8 @@ class ScriptGenerator:
     def _reference_response_units(
         self, targets: PromptAuthoringTargets, response: str, facts: PlanningVideoFacts
     ) -> tuple[dict[str, dict], dict[str, dict[str, str]]]:
+        project = self._load_project_json()
+        segment_board = segment_storyboards_enabled(project)
         try:
             data = json.loads(strip_json_code_fences(response))
         except ValueError:
@@ -1725,14 +1737,15 @@ class ScriptGenerator:
                     code = "duplicate_unit" if matches else "missing_unit"
                     raise DraftViolation("模型重复返回单元" if matches else "模型漏返单元", code=code)
                 candidate = AuthoredReferenceUnit.model_validate(matches[0])
-                candidates.append((unit, {**unit, "text": candidate.text}))
+                text = canonicalize_v3_shot_headings(unit["text"], candidate.text) if segment_board else candidate.text
+                candidates.append((unit, {**unit, "text": text}))
             except (ValidationError, DraftViolation) as exc:
                 failures[uid] = {
                     "unit_id": uid,
                     "code": exc.code if isinstance(exc, DraftViolation) else "schema_invalid",
                     "message": str(exc),
                 }
-        project = self._load_project_json()
+        max_refs = self._resolve_max_refs(facts)
         hydrations = hydrate_reference_units(project, self.project_path, (merged for _, merged in candidates))
         accepted = {}
         for (unit, merged), hydration in zip(candidates, hydrations, strict=True):
@@ -1745,12 +1758,19 @@ class ScriptGenerator:
                     label,
                     merged["text"],
                     project,
-                    max_refs=self._resolve_max_refs(facts),
+                    max_refs=max(0, max_refs - 1) if segment_board and max_refs is not None else max_refs,
                     max_speakers=VoiceRenderSettings.from_request_facts(caps).planning_speaker_limit,
                     tolerated_speakers=dialogue_speakers(unit["text"]),
                 )
                 assert_dialogue_preserved(label, unit["text"], merged["text"])
-                tiers = self._unit_duration_off_tier(unit["duration_seconds"], facts=facts, generation_type=bucket)
+                assert_shot_markers_preserved(label, unit["text"], merged["text"])
+                if segment_board:
+                    validate_v3_storyboard_prompt(label, merged["text"], unit["duration_seconds"])
+                tiers = (
+                    None
+                    if segment_board
+                    else self._unit_duration_off_tier(unit["duration_seconds"], facts=facts, generation_type=bucket)
+                )
                 if tiers is not None:
                     allowed_tiers = sorted(set(tiers))
                     raise DraftViolation(

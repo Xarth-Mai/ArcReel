@@ -33,6 +33,37 @@ from lib.speech.speech_composition import admit_script_unit
 from lib.speech.speech_rate import estimate_spoken_seconds
 
 SPEECH_OVERFLOW_TOLERANCE = 0.20
+_SHOT_MARKER = re.compile(
+    r"^[ \t]*\[Shot ([1-9][0-9]*)\](?:[ \t]+At[ \t]+([0-9]{2}:[0-9]{2}\.[0-9]{3}))?", re.MULTILINE
+)
+_V3_SECTIONS = (
+    "summary",
+    "retention_analysis",
+    "eyeline_lock",
+    "dialogue_lock",
+    "detailed_description",
+    "SHOT EXECUTION",
+    "Total duration and ending",
+    "Negative prompt",
+    "overall_soundscape",
+    "non_diegetic_music",
+)
+_V3_SHOT_FIELDS = ("Composite camera move", "Action and performance", "Environmental response and sound")
+_V3_SHOT_HEADING = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?\[?Shot[ \t]+([1-9][0-9]*)\]?(?:\*\*)?([^\r\n]*)",
+    re.MULTILINE | re.IGNORECASE,
+)
+_V3_SHOT_START = re.compile(
+    r"^[ \t,，:|—-]*(?:At[ \t]+)?([0-9]{1,2}):([0-9]{2})(?:\.([0-9]{1,3}))?[ \t]*[,，]?",
+    re.IGNORECASE,
+)
+_V3_INLINE_MARKER = re.compile(
+    r"\{[^}]*\}|[ \t]*("
+    + "|".join(re.escape(section) + r"[:：]" for section in _V3_SECTIONS if section != "SHOT EXECUTION")
+    + r"|SHOT EXECUTION\b|\[Shot [1-9][0-9]*\]|\[(?:"
+    + "|".join((*_V3_SHOT_FIELDS, "Spoken dialogue"))
+    + r")\])"
+)
 
 
 def _normalize_for_anchor(text: str) -> str:
@@ -325,6 +356,102 @@ def validate_dialogue_load(
         )
 
 
+def validate_shot_timeline(label: str, text: str, duration_seconds: int) -> None:
+    markers = list(_SHOT_MARKER.finditer(text))
+    if not any(marker[2] for marker in markers):
+        return
+    has_explicit_opening = markers[0][2] is not None
+    previous_start = -1
+    for number, marker in enumerate(markers, start=1):
+        cut = marker[2]
+        if cut:
+            minutes, seconds, milliseconds = map(int, re.split(r"[:.]", cut))
+            start = (minutes * 60 + seconds) * 1000 + milliseconds
+            valid_start = seconds < 60 and previous_start < start < duration_seconds * 1000
+            valid_start = valid_start and (start == 0 if number == 1 else start > 0)
+            if valid_start and int(marker[1]) == number:
+                previous_start = start
+                continue
+        elif not has_explicit_opening and int(marker[1]) == number:
+            previous_start = max(previous_start, 0)
+            continue
+        raise DraftViolation(
+            f"{label} 的第 {number} 镜缺少有效镜号或段内切点；"
+            f"从第 1 镜和 00:00.000 起算，其余切点递增且早于本段结束（{duration_seconds} 秒）",
+            code="shot_timeline_invalid",
+            label=label,
+            line=text.count("\n", 0, marker.start()),
+        )
+
+
+def assert_shot_markers_preserved(label: str, script_plan_text: str, prompt_authoring_text: str) -> None:
+    before = _SHOT_MARKER.findall(script_plan_text)
+    if not before:
+        return
+    after = _SHOT_MARKER.findall(prompt_authoring_text)
+    if before != after:
+        expected = "、".join(f"[Shot {number}] At {cut}," if cut else f"[Shot {number}]" for number, cut in before)
+        raise DraftViolation(
+            f"{label} 的逐镜标记被改动，请按原顺序逐行保留：{expected}",
+            code="shot_markers_changed",
+            label=label,
+            params={"label": label, "before": before, "after": after},
+        )
+
+
+def validate_v3_storyboard_prompt(label: str, text: str, duration_seconds: int) -> None:
+    pattern = "|".join(map(re.escape, _V3_SECTIONS))
+    sections = list(re.finditer(rf"^[ \t]*({pattern})(?=[:：]|\s+—|\s*$)", text, re.MULTILINE))
+    if tuple(section[1] for section in sections) != _V3_SECTIONS:
+        raise DraftViolation(
+            f"{label} 请按规定顺序写齐 V3 小节：{'、'.join(_V3_SECTIONS)}",
+            code="v3_sections_invalid",
+            label=label,
+        )
+    execution = text[sections[5].end() : sections[6].start()]
+    shots = list(_SHOT_MARKER.finditer(execution))
+    if not shots:
+        raise DraftViolation(f"{label} 的 SHOT EXECUTION 缺少逐镜正文", code="v3_shots_missing", label=label)
+    validate_shot_timeline(label, execution, duration_seconds)
+    ends = [shot.start() for shot in shots[1:]] + [len(execution)]
+    for shot, end in zip(shots, ends, strict=True):
+        body = execution[shot.end() : end]
+        missing = [field for field in _V3_SHOT_FIELDS if not re.search(rf"(?m)^[ \t]*\[{field}\]", body)]
+        if missing:
+            raise DraftViolation(
+                f"{label} 的第 {shot[1]} 镜缺少：{'、'.join(missing)}",
+                code="v3_shot_fields_missing",
+                label=label,
+            )
+
+
+def canonicalize_v3_shot_headings(plan: str, text: str) -> str:
+    """恢复模型压平的 V3 换行，沿用定稿镜号和时码。"""
+    normalized = _V3_INLINE_MARKER.sub(
+        lambda m: "\n" + m[1] if m[1] and m.start() and text[m.start() - 1] not in "\r\n" else m[0], text
+    )
+    expected = _SHOT_MARKER.findall(plan)
+    actual = list(_V3_SHOT_HEADING.finditer(normalized))
+    if not expected or [s[0] for s in expected] != [s[1] for s in actual]:
+        return normalized
+
+    edits = []
+    for (number, cut), row in zip(expected, actual, strict=True):
+        tail = row[2]
+        start = _V3_SHOT_START.match(tail)
+        if start:
+            minutes, seconds, fraction = start.groups()
+            actual_cut = f"{int(minutes):02}:{seconds}.{(fraction or '').ljust(3, '0')}"
+            if actual_cut != cut:
+                return normalized
+            tail = tail[start.end() :]
+        prefix = f"[Shot {number}] At {cut}," if cut else f"[Shot {number}]"
+        edits.append((row.start(), row.end(), f"{prefix} {tail.strip()}".rstrip()))
+    for start, end, item in reversed(edits):
+        normalized = normalized[:start] + item + normalized[end:]
+    return normalized
+
+
 def assert_dialogue_preserved(label: str, script_plan_text: str, prompt_authoring_text: str) -> None:
     """prompt_authoring 保结构 diff：发声记号的序列必须与 script_plan 逐字一致。
 
@@ -365,6 +492,7 @@ __all__ = [
     "DraftViolation",
     "DraftViolations",
     "assert_dialogue_preserved",
+    "assert_shot_markers_preserved",
     "collect_violations",
     "dialogue_speakers",
     "dialogue_spoken_seconds",
@@ -372,6 +500,7 @@ __all__ = [
     "normative_lines",
     "render_violation_report",
     "validate_dialogue_load",
+    "validate_shot_timeline",
     "validate_source_text_anchor",
     "validate_unit_text",
     "violation_items",

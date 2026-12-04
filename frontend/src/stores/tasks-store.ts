@@ -274,6 +274,7 @@ function mergeRow(s: TaskRows, row: TaskItem) {
 function hasNewReferenceOutput(row: TaskItem, previous: TaskItem | undefined): boolean {
   return (
     (row.task_type === "reference_video" ||
+      (row.task_type === "storyboard" && /^E\d+U\d+$/.test(row.resource_id ?? "")) ||
       row.task_type === "tts" ||
       row.task_type === "text_episode_script") &&
     row.status === "succeeded" &&

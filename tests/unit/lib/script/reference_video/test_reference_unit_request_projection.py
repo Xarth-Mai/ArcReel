@@ -3,8 +3,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from arcreel_market_core.endpoint_definition.template_engine import render_request
+from PIL import Image
 
+from lib.artifacts.generation_input import project_input_observation, storyboard_image_input
 from lib.generation.video_request_facts import VideoRequestFacts, VideoRequestFactsFailure
+from lib.script.reference_video.prompt_render import render_video_unit_prompt
 from lib.script.reference_video.request_projection import (
     FilesystemReferenceAssets,
     ReferenceRequestOptions,
@@ -16,6 +20,7 @@ from lib.script.reference_video.request_projection import (
     unit_reference_declarations,
 )
 from lib.script.reference_video.unit_capabilities import evaluate_reference_unit_capabilities
+from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_models import ReferenceResource
 from tests.factories import activate_reference_project, make_video_request_facts
 from tests.fakes import fake_reference_request_facts
@@ -77,12 +82,132 @@ class _FakeAssets:
         return asset.path not in self._missing
 
 
+@pytest.mark.asyncio
+async def test_segment_board_stays_whole_and_is_required_for_prism(tmp_path):
+    project = {"generation_mode": "reference_video", "grid_storyboard": True, "characters": {"甲": {}}}
+    text = "\n".join(f"[Shot {index}] 人物停步，视线落在门口。" for index in range(1, 7))
+    unit = {"unit_id": "E1U01", "text": text + "\n@[甲]{我在。}", "duration_seconds": 8}
+    script = {"video_units": [unit]}
+    assembled = storyboard_image_input(
+        project, script, episode=1, resource_id="E1U01", observation=project_input_observation(tmp_path)
+    )
+    assert "3 列 × 2 行" in assembled.render(max_reference_images=None, model="image").prompt
+    assert "我在。" not in assembled.semantics.image_prompt
+
+    requested_buckets = []
+
+    async def lookup(bucket):
+        requested_buckets.append(bucket)
+        return replace(_bucket_facts("r2v"), model_id="h3-video-prism")
+
+    projector = ReferenceUnitRequestProjector(lookup, FilesystemReferenceAssets(tmp_path))
+    missing = await projector.project_current(project=project, script=script, unit=unit, resolved_assets=[])
+    assert [p.code for p in missing.blocking_problems] == ["reference_asset_missing"]
+    assert requested_buckets == ["r2v"]
+
+    rel = "storyboards/scene_E1U01.png"
+    path = tmp_path / rel
+    path.parent.mkdir()
+    Image.new("RGB", (1280, 720)).save(path)
+    unit["generated_assets"] = {"storyboard_image": rel}
+    assets = resolve_reference_assets(project, tmp_path, unit)
+    projection = await projector.project_current(project=project, script=script, unit=unit, resolved_assets=assets)
+    assert not projection.blocking_problems
+    assert [asset.path for asset in projection.request_assets] == [path]
+    rendered = render_video_unit_prompt(
+        unit, project, VoiceRenderSettings(), request_references=[a.reference for a in projection.request_assets]
+    )
+    assert "<Picture 1> 是 @图片1 的整张故事板" in rendered.prompt
+    assert rendered.prompt.count("我在。") == 1
+
+    wrong_model = ReferenceUnitRequestProjector(
+        _fixed_request_facts(_bucket_facts("r2v")), FilesystemReferenceAssets(tmp_path)
+    )
+    refused = await wrong_model.project_current(project=project, script=script, unit=unit, resolved_assets=assets)
+    assert [p.code for p in refused.blocking_problems] == ["segment_storyboard_requires_prism"]
+
+
 def _asset(kind: str, name: str, path: str, *, image_kind: str = "asset") -> ResolvedReferenceAsset:
     return ResolvedReferenceAsset(
         reference=ReferenceResource(type=kind, name=name),
         path=Path(path),
         kind=image_kind,
     )
+
+
+def test_prism_segment_request_preserves_subject_picture_and_voice_slots():
+    project = {
+        "generation_mode": "reference_video",
+        "grid_storyboard": True,
+        "character_voice_binding": "reference_audio",
+        "characters": {"甲": {"reference_audio": "characters/refs_audio/甲.wav"}},
+    }
+    unit = {"text": "summary: @[甲] 翻过卡片。\n[Spoken dialogue] @[甲]{我在。}"}
+    refs = [ReferenceResource(type="character", name="甲"), ReferenceResource(type="storyboard", name="E1U01")]
+    rendered = render_video_unit_prompt(
+        unit,
+        project,
+        VoiceRenderSettings(voice_consistency="native", max_reference_audio=1, audio_ready={"甲"}),
+        request_references=refs,
+    )
+    assert not rendered.unbound_audio
+    assert "<Subject 1>的台词音色参考 @音频1" in rendered.prompt
+    assert "<Subject 1>说 {我在。}" in rendered.prompt
+    assert "<Picture 1> 是 @图片2 的整张故事板" in rendered.prompt
+    assert render_video_unit_prompt(unit, project, VoiceRenderSettings(), request_references=refs).unbound_audio == (
+        "甲",
+    )
+
+    endpoint = json.loads(
+        (Path(__file__).resolve().parents[5] / "lib/custom_provider/builtin_endpoints/minimax-h3.json").read_text()
+    )
+    request = render_request(
+        endpoint["submit"],
+        {
+            "base_url": "https://provider.example",
+            "model": "h3-video-prism",
+            "inputs": {"refs": ["character-bytes", "full-storyboard-bytes"], "ref_audio": ["voice-bytes"]},
+            "prompt": rendered.prompt,
+            "duration": 8,
+            "resolution": "768p",
+            "aspect_ratio": "9:16",
+        },
+    )
+    content = request.body["content"]
+    assert [item.get("role") for item in content] == [None, "reference_image", "reference_image", "reference_audio"]
+    assert content[2]["image_url"]["url"] == "full-storyboard-bytes"
+    assert content[3]["audio_url"]["url"] == "voice-bytes"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "size", "blocked"),
+    [
+        ("h3-video-prism", (854, 480), True),
+        ("h3-video-prism", (720, 1280), False),
+        ("reference-model", (854, 480), False),
+    ],
+)
+async def test_prism_projection_reports_undersized_files_without_changing_references(tmp_path, model, size, blocked):
+    path = tmp_path / "大厅.png"
+    Image.new("RGB", size).save(path)
+    project = {"scenes": {"大厅": {"scene_sheet": path.name}}}
+    unit = {"unit_id": "E1U1", "text": "@[大厅]，镜头推向门。", "duration_seconds": 8}
+    asset = _asset("scene", "大厅", str(path), image_kind="sheet")
+    facts = replace(_bucket_facts("r2v"), model_id=model)
+    projector = ReferenceUnitRequestProjector(_fixed_request_facts(facts), FilesystemReferenceAssets(tmp_path))
+
+    projection = await projector.project_current(
+        project=project, script={"video_units": [unit]}, unit=unit, resolved_assets=[asset]
+    )
+
+    assert projection.hydrated_generation_type == "r2v"
+    assert projection.request_assets == (asset,)
+    assert bool(projection.blocking_problems) is blocked
+    if blocked:
+        (problem,) = projection.blocking_problems
+        assert problem.code == "video_reference_images_too_small"
+        assert problem.parameters() == {"names": "大厅 (大厅.png, 854×480)", "minimum": 720}
 
 
 def test_request_options_only_treat_payload_without_options_as_legacy_confirmed() -> None:

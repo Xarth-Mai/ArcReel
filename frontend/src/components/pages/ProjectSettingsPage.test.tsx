@@ -994,7 +994,7 @@ describe("ProjectSettingsPage – 基础", () => {
     mockProject({ generation_mode: "reference_video" });
     renderAt("/app/projects/demo/settings");
 
-    expect(await screen.findByText(/跳过分镜图，直接用角色、场景、道具图作为参考生成视频/)).toBeInTheDocument();
+    expect(await screen.findByText(/使用角色、场景和道具等参考图生成视频，可为每段附整张故事板/)).toBeInTheDocument();
     expect(screen.getByText(/生成方式创建后不可更改/)).toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: /参考生视频|分镜图生视频/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: /多宫格分镜/ })).not.toBeInTheDocument();

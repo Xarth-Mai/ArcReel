@@ -100,6 +100,22 @@ def test_array_step0_png_is_reencoded():
     assert _fmt(out) == "JPEG"
 
 
+def test_detail_references_keep_dimensions_under_budget_and_on_retry():
+    raw = _solid_png_bytes(2560, 1440)
+    assert compress_single_at_step(raw, RefRole.DETAIL, 0, single_max_bytes=len(raw)) is raw
+    noisy = _noise_png_bytes(1920, 1080)
+    step, result = select_ladder_step([noisy], [RefRole.DETAIL], PayloadLimits(total_max_bytes=len(noisy) - 1))
+    assert step == 0
+    assert _fmt(result[0]) == "JPEG"
+    assert _dims(result[0]) == (1920, 1080)
+
+    _, retry = select_ladder_step([raw], [RefRole.DETAIL], PayloadLimits(), start_step=1)
+    assert _fmt(retry[0]) == "JPEG"
+    assert _dims(retry[0]) == (2560, 1440)
+    with pytest.raises(ReferencePayloadFloorError):
+        select_ladder_step([raw], [RefRole.DETAIL], PayloadLimits(total_max_bytes=1024))
+
+
 def test_frame_never_resizes_even_above_2048():
     raw = _noise_png_bytes(3000, 2000)
     out = compress_single_at_step(raw, RefRole.FRAME, 0, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)

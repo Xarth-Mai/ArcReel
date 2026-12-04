@@ -93,4 +93,13 @@ ArcReel 随附 lib/subtitle_style/fonts/SourceHanSansCN-Bold.otf，即 Adobe 思
 未作修改。思源黑体按 SIL 开源字体许可证 1.1 版授权，许可证全文见
 lib/subtitle_style/fonts/LICENSE.txt。
 
+==== Prompt Optimizer template / Prompt Optimizer 模板 ====
+
+The reference-video authoring template adapts Prompt Optimizer's video-structured
+template from commit 5df3d6c291a341096d6807113d6fa255dcca5d97.
+Prompt Optimizer is Copyright (C) 2025 linshenkx, licensed under AGPL-3.0-only.
+Source: https://github.com/linshenkx/prompt-optimizer
+
+参考生视频视觉编写模板依据上述版本的多镜头分镜模板，适配 ArcReel 的生成单元、资产引用和台词格式。
+
 ==== End of Notices ====

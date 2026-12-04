@@ -12,6 +12,8 @@ from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import _, render_generation_input_error
 from lib.infra.api_errors import BadRequestError
 from lib.project.project_manager import ProjectManager
+from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
+from lib.script.reference_video.reference_assets import resolve_reference_assets
 from server.services.tasks import generation_tasks
 from tests.factories import make_display_names
 from tests.fakes import use_generation_context, use_project_manager
@@ -70,6 +72,43 @@ async def test_generated_storyboard_with_derivative_product_and_previous_is_curr
         ArtifactKey.episode_storyboard(1, ITEM_ID), artifact_path=f"storyboards/scene_{ITEM_ID}.png"
     )
     assert comparison.status is ArtifactStatus.CURRENT
+
+
+async def test_native_storyboard_task_binds_one_complete_image_to_reference_segment(tmp_path, monkeypatch):
+    project_path = prepare_files(tmp_path)
+    fixture = ad_pm(project_path, with_sheet=True)
+    fixture.project.update(content_mode="drama", generation_mode="reference_video", grid_storyboard=True)
+    fixture.script.clear()
+    fixture.script.update(
+        episode=1,
+        content_mode="drama",
+        video_units=[
+            {
+                "unit_id": "E1U01",
+                "duration_seconds": 8,
+                "text": "\n".join(f"[Shot {i}] @[Alice] 看向门。" for i in range(1, 7)),
+            }
+        ],
+    )
+    persist_active_fake_project(fixture, generation_mode="reference_video")
+    pm = ProjectManager(tmp_path)
+    generator = FakeGenerator(project_path)
+    _patch(monkeypatch, pm, generator)
+
+    result = await generation_tasks.execute_storyboard_task(
+        "demo", "E1U01", {"script_file": "episode_1.json", "prompt": "queued prompt"}
+    )
+
+    assert len(generator.image_calls) == 1
+    assert "3 列 × 2 行" in generator.image_calls[0]["prompt"]
+    project = pm.load_project("demo")
+    script = pm.load_script("demo", "episode_1.json")
+    (unit,) = script["video_units"]
+    assert unit["generated_assets"]["storyboard_image"] == result["file_path"]
+    resolved = resolve_reference_assets(project, project_path, unit)
+    assert [asset.reference.type for asset in resolved] == ["character", "storyboard"]
+    claims = CurrentReferenceAssets(project_path, project).snapshot_selected_claims(resolved)
+    assert claims[-1].key == ArtifactKey.episode_storyboard(1, "E1U01")
 
 
 async def test_previous_storyboard_is_named_when_it_exceeds_the_limit(tmp_path, monkeypatch):

@@ -81,6 +81,31 @@ def test_native_tier_binds_audio_in_speaker_first_appearance_order():
     )
 
 
+def test_v3_storyboard_and_shot_dialogue_use_the_rendered_request_bindings():
+    text = (
+        "summary: 进门后交代视线。\n"
+        "retention_analysis: @[故事板] 仅供镜序与构图；@[酒馆] 建立空间。\n"
+        "SHOT EXECUTION\n"
+        "[Shot 1] 00:00–00:03\n"
+        "[Action and performance] @[张三] 推门，视线落在柜台。\n"
+        "[Spoken dialogue] 00:01–00:02 @[张三]{我来了。}\n"
+        "Total duration and ending: 3 秒；门已打开。"
+    )
+    project = _project(props={"故事板": {}})
+    rendered = render_unit_prompt(
+        text,
+        project,
+        _refs(("prop", "故事板"), ("scene", "酒馆"), ("character", "张三")),
+        VoiceRenderSettings(voice_consistency="native", max_reference_audio=1, model_id="doubao-seedance-2-0"),
+    )
+
+    assert "subject_definitions:\n<故事板>@图片1、<酒馆>@图片2、<张三>@图片3" in rendered.prompt
+    assert rendered.audio_speaker_reference_index == [2]
+    assert "[Shot 1] 00:00–00:03" in rendered.prompt
+    assert "[Spoken dialogue] 00:01–00:02 <张三>说 {我来了。}" in rendered.prompt
+    assert rendered.prompt.count("我来了。") == 1
+
+
 def test_silent_episode_sends_dialogue_without_any_audio_binding():
     """本集无声：不组装参考音频、prompt 里不出现 @音频N，台词照常下发作口型参考。"""
     rendered = render_unit_prompt(

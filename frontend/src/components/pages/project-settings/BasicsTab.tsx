@@ -73,6 +73,7 @@ export function BasicsTab({ value, savedValue, onChange, facts }: BasicsTabProps
         </div>
         {gridToggleVisible(facts) && (
           <GridStoryboardBar
+            segment={facts.generationRoute === "reference_video"}
             checked={value.gridStoryboard}
             onToggle={(next) => onChange((prev) => ({ ...prev, gridStoryboard: next }))}
           />

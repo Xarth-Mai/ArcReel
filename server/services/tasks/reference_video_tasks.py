@@ -342,8 +342,10 @@ async def execute_reference_video_task(
         hydration,
     ) = await run_sync_transaction(_load)
 
+    from lib.script.storyboard_sequence import segment_storyboards_enabled
+
     execution_generation_type = reference_video_bucket(
-        with_references=bool(hydration.available or hydration.unreadable_files)
+        with_references=bool(segment_storyboards_enabled(project) or hydration.available or hydration.unreadable_files)
     )
     execution_payload = without_reference_video_execution_identity(payload)
     request_options = ReferenceRequestOptions.from_payload(payload, legacy_duration_confirmed=True)
@@ -434,6 +436,8 @@ async def execute_reference_video_task(
     reference_audio_files, reference_audio_targets = _build_reference_audio_wiring(
         rendered, audio_paths, reference_audio_per_image=voice_settings.requires_reference_image
     )
+    if rendered.unbound_audio:
+        raise VideoCapabilityError("segment_storyboard_audio_unbound", names="、".join(rendered.unbound_audio))
     warnings = [*warnings, *rendered.warnings]
 
     provider_refs = constrained_refs

@@ -53,6 +53,10 @@ def reference_prompt_preview_facts(
         ),
         request_references=[asset.reference for asset in projection.request_assets],
     )
+    if rendered.unbound_audio:
+        result["unavailable"] = "segment_storyboard_audio_unbound"
+        result["unavailable_params"] = {"names": "、".join(rendered.unbound_audio)}
+        return result
     result["text"] = rendered.prompt
     result["references"] = [
         {

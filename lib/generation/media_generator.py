@@ -632,10 +632,10 @@ class MediaGenerator:
         """
         from lib.backends.input_limits import reference_image_sources
         from lib.references.reference_compression import (
-            LADDER_STEPS,
             CompressedRef,
             ReferencePayloadFloorError,
             compressed_reference_payload,
+            last_ladder_step,
         )
 
         submit_boundary_crossed = False
@@ -660,6 +660,8 @@ class MediaGenerator:
             return await _call_once([CompressedRef(path=spec.source, role=spec.role) for spec in specs])
 
         limits = await self._reference_limits(provider_id)
+        roles = {spec.role for spec in specs if not (spec.provider_asset or spec.external_url)}
+        last_step = last_ladder_step(roles)
         step = 0
         while True:
             cm = compressed_reference_payload(specs, limits=limits, start_step=step)
@@ -676,7 +678,7 @@ class MediaGenerator:
                 except Exception as e:
                     if not _is_413(e) or (provider_resubmit_is_unsafe is not None and provider_resubmit_is_unsafe()):
                         raise
-                    if landed < LADDER_STEPS:
+                    if landed < last_step:
                         step = landed + 1
                         continue
                     raise ReferencePayloadFloorError() from e
@@ -1058,6 +1060,7 @@ class MediaGenerator:
         )
         from lib.capabilities.kernel import IncompatibleInputsError
         from lib.custom_provider import is_custom_provider
+        from lib.references.reference_compression import H3_PRISM_MODEL_ID, RefRole
 
         service_tier = version_metadata.get("service_tier", "default")
         slot_plan = plan_frame_slots(
@@ -1065,6 +1068,10 @@ class MediaGenerator:
             end_image=end_image,
             reference_images=reference_images,
         )
+        if resource_type == "reference_videos" and model_name == H3_PRISM_MODEL_ID:
+            for spec in slot_plan.specs:
+                if spec.role is RefRole.ARRAY:
+                    spec.role = RefRole.DETAIL
         conditions = video_request_conditions(
             resolution=resolution,
             service_tier=service_tier,

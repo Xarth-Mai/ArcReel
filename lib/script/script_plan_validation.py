@@ -22,6 +22,7 @@ from lib.script.draft_violation import DraftViolation, collect_violations, speec
 from lib.script.plan_new_assets import NEW_ASSETS_FIELD, new_asset_violations, planning_project
 from lib.script.reference_video.draft_validation import (
     validate_dialogue_load,
+    validate_shot_timeline,
     validate_source_text_anchor,
     validate_unit_text,
 )
@@ -255,6 +256,7 @@ def collect_reference_flat_violations(
                 [
                     *source_checks,
                     _check_text_and_tier,
+                    partial(validate_shot_timeline, label, text, duration),
                     lambda la=label, tx=text, d=duration: validate_dialogue_load(
                         la, tx, d, source_language, speech_rate_override
                     ),

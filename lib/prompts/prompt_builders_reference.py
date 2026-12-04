@@ -16,6 +16,7 @@ from lib.infra.text_metrics import reading_unit_noun
 from lib.prompts.prompt_builders_script import outline_slot, overview_slot, project_asset_appearances
 from lib.prompts.prompt_rules.asset_appearance import asset_reference_names
 from lib.prompts.prompt_templates.builtin import builtin_templates
+from lib.script.script_models import get_generated_assets
 from lib.speech.speech_rate import speech_rate_units_per_second
 
 
@@ -144,13 +145,33 @@ def build_reference_units_split_prompt(
     )
 
 
-def render_reference_units_for_prompt_authoring(units: list[dict]) -> str:
+def render_reference_units_for_prompt_authoring(units: list[dict], *, episode_units: list[dict] | None = None) -> str:
     """按正式单元 ID 渲染本轮待编写的正文。"""
     blocks: list[str] = []
+    targets = {unit["unit_id"] for unit in units}
+    positions = {unit["unit_id"]: index for index, unit in enumerate(episode_units or [])}
     for unit in units:
         duration = int(unit.get("duration_seconds") or 0)
         body = str(unit.get("text") or "")
-        blocks.append(f"#### unit {unit['unit_id']}（时长 {duration}s）\n{body}")
+        uid = unit["unit_id"]
+        block = f"#### unit {uid}（时长 {duration}s）\n{body}"
+        if episode_units is not None:
+            board = "已绑定" if get_generated_assets(unit).get("storyboard_image") else "待绑定"
+            block += f"\n\n整张故事板：{board}，画格按本段镜号对应"
+            index = positions[uid]
+            for adjacent, side in ((index - 1, "前段末态"), (index + 1, "后段开场")):
+                if not 0 <= adjacent < len(episode_units):
+                    continue
+                neighbor = episode_units[adjacent]
+                if neighbor["unit_id"] in targets:
+                    continue
+                text = str(neighbor.get("text") or "")
+                if adjacent < index:
+                    text = text.split("\nNegative prompt:", 1)[0][-1200:]
+                else:
+                    text = text.split("\ndetailed_description:", 1)[-1][:1200]
+                block += f"\n\n只读衔接参考（{side} {neighbor['unit_id']}，不输出）：\n{text}"
+        blocks.append(block)
     return "\n\n".join(blocks)
 
 
@@ -168,6 +189,7 @@ def build_reference_video_prompt(
     aspect_ratio: str = "9:16",
     target_language: str = "中文",
     instructions: str | None = None,
+    episode_units: list[dict] | None = None,
 ) -> str:
     """构建参考生视频 prompt_authoring（提示词编写）的 LLM Prompt。
 
@@ -192,8 +214,9 @@ def build_reference_video_prompt(
         aspect_ratio=aspect_ratio,
         assets=project_asset_appearances(characters, scenes, props),
         **_candidate_names(characters, scenes, props),
-        units_content=render_reference_units_for_prompt_authoring(script_plan_units),
+        units_content=render_reference_units_for_prompt_authoring(script_plan_units, episode_units=episode_units),
+        segment_storyboards=episode_units is not None,
         episode=episode,
-        max_refs=max_refs,
+        max_refs=str(max_refs) if max_refs is not None else None,
         instructions=instructions,
     )

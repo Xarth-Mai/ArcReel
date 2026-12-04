@@ -341,6 +341,7 @@ MESSAGES = {
     "draft_violation_dialogue_overload": "{label} 的台词约需 {spoken} 秒，超过时长 {duration} 秒（宽容 {tolerance} 后上限 {budget} 秒）。选择更长档位、拆分单元或精简台词",
     "draft_violation_dialogue_line_count_changed": "{label} 的台词条数从 {before} 条变为 {after} 条。提示词编写须逐字保留台词",
     "draft_violation_dialogue_rewritten": "{label} 的第 {index} 条台词被改写（{before} → {after}）。提示词编写须逐字保留台词",
+    "draft_violation_shot_markers_changed": "{label} 的镜头标记发生变化（{before} → {after}）。请保留定稿的镜号、时点和顺序",
     "draft_violation_duration_off_tier": "{label} 的时长 {duration} 秒不在生效档位 {tiers} 内。选择支持的时长；已确认时长出档时，调整引用或重新拆分剧本规划",
     "draft_violation_invalid_segment_id": "{label} 的 segment_id 须使用 E{episode}S## 格式，且集号匹配",
     "draft_violation_duplicate_segment_id": "segment_id 重复：{ids}。每个分镜的 ID 须在本集内唯一",

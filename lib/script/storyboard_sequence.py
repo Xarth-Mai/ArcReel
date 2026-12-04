@@ -4,7 +4,7 @@ Helpers for storyboard sequence ordering and dependency planning.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -38,7 +38,13 @@ class EndFrameImageUnavailable(ValueError):
     """The optional end-frame binding is invalid or its snapshot is unavailable."""
 
 
-def get_storyboard_items(script: dict) -> tuple[list[Any], str, str | None, str, str]:
+def segment_storyboards_enabled(project: Mapping[str, Any]) -> bool:
+    return project.get("generation_mode") == "reference_video" and project.get("grid_storyboard") is True
+
+
+def get_storyboard_items(
+    script: dict, *, include_reference: bool = False
+) -> tuple[list[Any], str, str | None, str, str]:
     """返回 旁白/解说、剧情演绎与广告/短片剧本的分镜列表 + 各引用字段名。
 
     ``video_units`` 骨架没有 storyboard 一说（视频按 unit 直出，见
@@ -59,7 +65,7 @@ def get_storyboard_items(script: dict) -> tuple[list[Any], str, str | None, str,
     """
     items, id_field, kind = resolve_items(script)
     char_field = SKELETONS[kind].chars_field
-    if kind == "video_units":
+    if kind == "video_units" and not include_reference:
         return ([], id_field, char_field, "scenes", "props")
     return (items, id_field, char_field, "scenes", "props")
 

@@ -112,7 +112,7 @@ from lib.script import script_review
 from lib.script.grid.layout import grid_aspect_ratio_for
 from lib.script.grid.models import GridGeneration
 from lib.script.script_editor import resolve_items
-from lib.script.storyboard_sequence import get_storyboard_items
+from lib.script.storyboard_sequence import get_storyboard_items, segment_storyboards_enabled
 from lib.speech.narration_delivery import POST_PRODUCTION, USE_TTS
 from lib.speech.speech_artifact_provenance import (
     PRESENTATION_WITHOUT_TRANSITION_SCHEMA_VERSION,
@@ -982,7 +982,8 @@ class TargetStatePlanner:
     def _plan_storyboards(self, target: str | None = None) -> None:
         if "storyboards" in self._planned:
             return
-        if self.project.get("generation_mode") != "storyboard":
+        segment_board = segment_storyboards_enabled(self.project)
+        if self.project.get("generation_mode") != "storyboard" and not segment_board:
             self._planned.add("storyboards")
             return
         style = self.project.get("style", "")
@@ -998,7 +999,7 @@ class TargetStatePlanner:
         ).get("storyboards")
         storyboard_histories: Mapping[str, Any] = raw_histories if isinstance(raw_histories, Mapping) else {}
         for episode in self.episodes:
-            storyboard_items, id_field, *_ = get_storyboard_items(episode.script)
+            storyboard_items, id_field, *_ = get_storyboard_items(episode.script, include_reference=segment_board)
             if target is not None:
                 storyboard_items = [episode.by_id[target]] if storyboard_items and target in episode.by_id else []
             grid_members = self._grid_members_by_resource(episode.episode) if target is None else {}

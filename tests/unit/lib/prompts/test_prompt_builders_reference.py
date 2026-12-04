@@ -91,6 +91,30 @@ def test_build_reference_video_prompt_states_structure_preserving_contract():
     assert "逐字保留" in prompt
 
 
+def test_reference_authoring_requests_the_v3_sequence_for_a_confirmed_storyboard():
+    confirmed = "故事板 @[E1U01 故事板] 的第 2 格对应第 2 镜。\n[Shot 2] At 00:02.500, 固定机位。"
+    prompt = _prompt_authoring_prompt(
+        props={"E1U01 故事板": {"description": "构图与镜序参考"}},
+        script_plan_units=[{"unit_id": "E1U01", "text": confirmed, "duration_seconds": 8}],
+    )
+
+    assert confirmed in prompt
+    sections = (
+        "summary:",
+        "retention_analysis:",
+        "eyeline_lock:",
+        "dialogue_lock:",
+        "detailed_description:",
+        "SHOT EXECUTION",
+        "Total duration and ending:",
+        "Negative prompt:",
+        "overall_soundscape:",
+        "non_diegetic_music:",
+    )
+    positions = [prompt.index(section) for section in sections]
+    assert positions == sorted(positions)
+
+
 def test_build_reference_video_prompt_omits_duration_from_output_contract():
     """时长是 script_plan 定稿、机械沿用的字段，prompt_authoring 不写——prompt 不得要求模型产出它。"""
     prompt = _prompt_authoring_prompt(script_plan_units=[{"unit_id": "E1U01", "text": "x", "duration_seconds": 8}])

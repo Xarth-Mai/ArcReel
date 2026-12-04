@@ -32,6 +32,7 @@ export default {
   'row_prompts': '提示词',
   'row_assets': '资产图',
   'row_boards': '分镜图',
+  'row_segment_storyboards': '故事板',
   'row_boards_grid': '分镜图 / 宫格',
   'row_voice': '旁白配音',
   'row_videos': '视频',

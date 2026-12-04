@@ -284,12 +284,13 @@ describe("CreateProjectModal", () => {
     expect(screen.queryByRole("radio", { name: "4 秒" })).not.toBeInTheDocument();
   });
 
-  it("submits grid_storyboard only while the storyboard route keeps it on", async () => {
+  it("does not carry the storyboard route's grid selection into the REF2VA option", async () => {
     render(<CreateProjectModal />);
     fillBasics();
     fireEvent.click(screen.getByRole("switch", { name: "多宫格分镜" }));
     fireEvent.click(screen.getByRole("radio", { name: /参考生视频/ }));
     expect(screen.queryByRole("switch", { name: "多宫格分镜" })).not.toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Segment 故事板 + H3 REF2VA" })).not.toBeChecked();
     fireEvent.click(screen.getByRole("radio", { name: /分镜图生视频/ }));
     expect(screen.getByRole("switch", { name: "多宫格分镜" })).not.toBeChecked();
     fireEvent.click(screen.getByRole("switch", { name: "多宫格分镜" }));
@@ -298,6 +299,20 @@ describe("CreateProjectModal", () => {
     await waitFor(() =>
       expect(API.createProject).toHaveBeenCalledWith(
         expect.objectContaining({ generation_mode: "storyboard", grid_storyboard: true }),
+      ),
+    );
+  });
+
+  it("creates an opted-in reference video project with segment storyboards", async () => {
+    render(<CreateProjectModal />);
+    fillBasics();
+    fireEvent.click(screen.getByRole("radio", { name: /参考生视频/ }));
+    fireEvent.click(screen.getByRole("switch", { name: "Segment 故事板 + H3 REF2VA" }));
+
+    fireEvent.click(await walkToStyle());
+    await waitFor(() =>
+      expect(API.createProject).toHaveBeenCalledWith(
+        expect.objectContaining({ generation_mode: "reference_video", grid_storyboard: true }),
       ),
     );
   });

@@ -22,6 +22,7 @@ from lib.artifacts.artifact_activation import (
     resolve_usable_storyboard_video_inputs,
 )
 from lib.artifacts.artifact_manifest import ArtifactKey
+from lib.artifacts.generation_input import project_input_observation, storyboard_image_input
 from lib.backends.image_errors import ImageCapabilityError
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import (
@@ -54,6 +55,7 @@ from lib.script.storyboard_sequence import (
     StoryboardImageUnavailable,
     find_storyboard_item,
     get_storyboard_items,
+    segment_storyboards_enabled,
 )
 from lib.speech.narration_config import NarrationConfigError, TtsSynthesisSettings, tts_group_fields
 from lib.speech.narration_delivery import canonical_narration_text
@@ -70,7 +72,7 @@ from server.services.admission.image_references import (
     reference_image_limit,
     require_i2i_external_image_supply_if_needed,
 )
-from server.services.admission.reference_admission import require_admitted_storyboard_references
+from server.services.admission.reference_admission import input_refusal_error, require_admitted_storyboard_references
 from server.services.tasks.derivative_sheet_tasks import build_derivative_sheet_instruction
 from server.services.tasks.generation_context import AudioLaneRequest, resolve_generation_context
 from server.services.tasks.image_edit_tasks import (
@@ -151,6 +153,17 @@ async def generate_storyboard(
         project = pm_local.load_project(project_name)
         script = pm_local.load_script(project_name, req.script_file)
         episode = _resolve_request_artifact_episode(project, script, req.script_file)
+        path = pm_local.get_project_path(project_name)
+        if segment_storyboards_enabled(project):
+            items, id_field, *_ = get_storyboard_items(script, include_reference=True)
+            if find_storyboard_item(items, id_field, segment_id) is None:
+                raise NotFoundError("segment_not_found", id=segment_id)
+            assembled = storyboard_image_input(
+                project, script, episode=episode, resource_id=segment_id, observation=project_input_observation(path)
+            )
+            if assembled.refusal is not None:
+                raise input_refusal_error(assembled.refusal)
+            return project, script, episode, path, None
         items, id_field, _, _, _ = get_storyboard_items(script)
         resolved = find_storyboard_item(items, id_field, segment_id)
         if resolved is None:

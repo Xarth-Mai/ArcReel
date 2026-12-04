@@ -234,7 +234,7 @@ async def test_reference_prompt_authoring_ends_with_instructions_on_both_paths(r
     gen = ScriptGenerator(reference_project)
     assert "# 附加指令" not in await gen.build_prompt(episode=1)
     preview = await gen.build_prompt(episode=1, instructions="多给人物面部特写")
-    assert preview.endswith("逐 unit 产出。\n\n# 附加指令\n多给人物面部特写")
+    assert preview.endswith("\n\n# 附加指令\n多给人物面部特写")
 
     fake_generator = _fake_prompt_authoring_generator(PROMPT_AUTHORING_UNIT_TEXT)
     await ScriptGenerator(reference_project, generator=fake_generator).generate(
@@ -1112,6 +1112,57 @@ async def test_reference_repairs_single_bad_row_from_original_baseline(reference
     await ScriptGenerator(reference_project, generator=generator).generate(1)
     assert generator.generate.await_count == 2
     assert _formal_units(reference_project)["E1U01"]["text"] == PROMPT_AUTHORING_UNIT_TEXT
+
+
+async def test_reference_authoring_retries_when_a_planned_shot_is_dropped(reference_project):
+    plan = "[Shot 1] @[主角] 推开 @[酒馆] 的门\n[Shot 2] At 00:02.000, 切到开着的门"
+    authored = "[Shot 1] 中景，@[主角] 推开 @[酒馆] 的门\n[Shot 2] At 00:02.000, 俯拍已打开的门"
+    _write_formal_units(reference_project, [{**SCRIPT_PLAN_UNIT, "text": plan, "pending_authoring": True}])
+    generator = _idle_generator()
+    generator.generate.side_effect = [
+        MagicMock(text=_prompt_authoring_response(authored.splitlines()[0])),
+        MagicMock(text=_prompt_authoring_response(authored)),
+    ]
+    await ScriptGenerator(reference_project, generator=generator).generate(1)
+    assert generator.generate.await_count == 2
+    assert "shot_markers_changed" in generator.generate.await_args.args[0].prompt
+    assert _formal_units(reference_project)["E1U01"]["text"] == authored
+
+
+async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_structure(reference_project):
+    settings_path = reference_project / "project.json"
+    settings = _json.loads(settings_path.read_text(encoding="utf-8"))
+    settings_path.write_text(_json.dumps({**settings, "grid_storyboard": True}), encoding="utf-8")
+    plan = "[Shot 1] At 00:00.000, @[主角] 扶着 @[酒馆] 的门。\n@[主角]{门开了。}"
+    _write_formal_units(
+        reference_project,
+        [
+            {**SCRIPT_PLAN_UNIT, "text": plan, "duration_seconds": 15},
+            {**SCRIPT_PLAN_UNIT, "unit_id": "E1U02", "text": "下段从扶住门把接起", "pending_authoring": False},
+        ],
+    )
+    v3 = (
+        "summary: 扶门。\nretention_analysis: 同一门把。\neyeline_lock: 看门外。\n"
+        "dialogue_lock: 保留原话。\ndetailed_description: 延续原动作。\nSHOT EXECUTION\n"
+        "[Shot 1] At 00:00.000, to 00:15.000 | 15 s\n"
+        "[Composite camera move] 从门内侧取中景。\n"
+        "[Action and performance] @[主角] 扶着 @[酒馆] 的门。\n[Spoken dialogue] @[主角]{门开了。}\n"
+        "[Environmental response and sound] 门轴轻响。\nTotal duration and ending: 15s，手仍扶门。\n"
+        "Negative prompt: 无字幕。\noverall_soundscape: 木门回声。\nnon_diegetic_music: None."
+    )
+    generator = _idle_generator()
+    generator.generate.side_effect = [
+        MagicMock(text=_prompt_authoring_response(plan)),
+        MagicMock(text=_prompt_authoring_response(v3.replace("\n", " "))),
+    ]
+    await ScriptGenerator(reference_project, generator=generator).generate(1)
+    assert generator.generate.await_count == 2
+    first, second = (call.args[0].prompt for call in generator.generate.await_args_list)
+    assert "只读衔接参考（后段开场 E1U02" in first
+    assert "整张故事板：待绑定" in first
+    assert "v3_sections_invalid" in second
+    assert _formal_units(reference_project)["E1U01"]["text"] == v3
+    assert _formal_units(reference_project)["E1U02"]["text"] == "下段从扶住门把接起"
 
 
 @pytest.mark.parametrize(

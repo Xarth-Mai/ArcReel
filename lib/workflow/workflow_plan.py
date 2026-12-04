@@ -386,6 +386,12 @@ def build_workflow_plan(
     steps: list[WorkflowPlanStep] = []
 
     for step_rule in rules:
+        if (
+            step_rule.id == "storyboard"
+            and status.project.generation_mode == "reference_video"
+            and status.project.grid_storyboard
+        ):
+            step_rule = WorkflowStepRule(id="storyboard", applicable=True)
         artifact_key = _ARTIFACT_BY_STEP.get(step_rule.id)
         owns = step_rule.id == owner and not complete
         step = WorkflowPlanStep(

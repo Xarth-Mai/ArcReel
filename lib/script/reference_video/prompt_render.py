@@ -20,7 +20,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -44,7 +44,9 @@ from lib.script.reference_video.text_parser import (
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_models import ReferenceResource
+from lib.script.storyboard_sequence import segment_storyboards_enabled
 from lib.speech.audio_utils import resolve_audio_ref_path
+from lib.speech.character_voice import character_voice_binding
 
 ASSET_AUDIO_SUBDIR = "characters/refs_audio"
 
@@ -82,6 +84,7 @@ class RenderedUnitPrompt:
     audio_speakers: list[str]
     audio_speaker_reference_index: list[int | None] = field(default_factory=list)
     warnings: list[dict[str, Any]] = field(default_factory=list)
+    unbound_audio: tuple[str, ...] = ()
 
 
 def render_unit_prompt(
@@ -120,6 +123,12 @@ def render_unit_prompt(
     utterances, warnings = derive_utterances(text)
 
     references = [ReferenceResource(type=ref.type, name=asset_name_comparison_key(ref.name)) for ref in references]
+    picture = next((i for i, ref in enumerate(references, 1) if ref.type == "storyboard"), None)
+    labels = (
+        {ref.name: f"Subject {i}" for i, ref in enumerate(references, 1) if ref.type != "storyboard"}
+        if picture is not None
+        else {}
+    )
 
     registered, missing = resolve_references(mentions, project)
     warnings = [_warning_unregistered(name) for name in missing] + warnings
@@ -136,22 +145,41 @@ def render_unit_prompt(
         speakers_with_reference_image=set(character_image_no),
     )
     warnings.extend(bindings.warnings)
+    unbound_audio: tuple[str, ...] = ()
+    if segment_storyboards_enabled(project) and character_voice_binding(project) == "reference_audio":
+        expected = {asset_name_comparison_key(entry.speaker) for entry in utterances if entry.speaker}
+        unbound_audio = tuple(sorted(expected.difference(bindings.audio_speakers)))
 
     audio_no, audio_speaker_reference_index = _number_audio_speakers(bindings.audio_speakers, character_image_no)
 
     request_character_forms = _character_forms_by_entity(references, catalog)
     co_present_characters = list(_character_forms_by_entity(registered, catalog))
+    declarations = _render_segment_one(
+        [ref.name for ref in references] if picture is None else [],
+        bindings.speakers,
+        audio_no,
+        characters,
+        settings,
+        request_character_forms,
+    )
+    if picture is not None:
+        image_lines = [
+            f"<{labels[ref.name]}> 是 {ref.name}，参考 @图片{i}。"
+            for i, ref in enumerate(references, 1)
+            if ref.type != "storyboard"
+        ]
+        image_lines.append(
+            f"<Picture 1> 是 @图片{picture} 的整张故事板，仅用于镜序和构图。"
+            "输出全幅连续运动画面，画面中无宫格、边框或拼贴。"
+        )
+        for name, label in labels.items():
+            declarations = declarations.replace(f"<{name}>", f"<{label}>")
+        declarations = "\n".join([*image_lines, declarations]).rstrip()
     prompt = builtin_templates.render(
         "reference_video/unit",
-        declarations=_render_segment_one(
-            [ref.name for ref in references],
-            bindings.speakers,
-            audio_no,
-            characters,
-            settings,
-            request_character_forms,
-        ),
-        body=_render_segment_two(text, subjects, characters, catalog),
+        v3_format=picture is not None or text.lstrip().startswith("summary:"),
+        declarations=declarations,
+        body=_render_segment_two(text, subjects, characters, catalog, labels=labels),
         style=normalize_style_value(project.get("style")),
         style_description=normalize_style_value(project.get("style_description")),
         co_present_characters=co_present_characters if len(co_present_characters) >= 2 else [],
@@ -162,6 +190,7 @@ def render_unit_prompt(
         audio_speakers=list(bindings.audio_speakers),
         audio_speaker_reference_index=audio_speaker_reference_index,
         warnings=warnings,
+        unbound_audio=unbound_audio,
     )
 
 
@@ -310,7 +339,9 @@ _MARK_SEPARATORS = _MARK_JOINERS + _MARK_TERMINATORS
 _MARK_SPACES = " \t\u3000"
 
 
-def _render_segment_two(text: str, subjects: Collection[str], characters: dict, catalog: ReferenceCatalog) -> str:
+def _render_segment_two(
+    text: str, subjects: Collection[str], characters: dict, catalog: ReferenceCatalog, *, labels: Mapping[str, str]
+) -> str:
     """单元正文段：画面描述做 mention 替换，发声记号就地重组为官方句式。
 
     ``subjects`` 是已登记的 mention 名（未经能力上限裁剪）——主体记号 ``<X>`` 表达「画面里的
@@ -337,13 +368,14 @@ def _render_segment_two(text: str, subjects: Collection[str], characters: dict, 
         pieces: list[str | None] = []
         for part in split_speech_line(line):
             if isinstance(part, str):
-                pieces.append(render_mentions_as_subjects(part, subjects))
+                pieces.append(render_mentions_as_subjects(part, subjects, labels=labels))
             elif not part.speaker:
                 pieces.append(None)
             elif part.speaker in characters:
-                pieces.append(f"<{_speaker_subject(part, catalog)}>说 {{{part.text}}}")
+                subject = _speaker_subject(part, catalog)
+                pieces.append(f"<{labels.get(subject, subject)}>说 {{{part.text}}}")
             else:
-                pieces.append(render_mentions_as_subjects(part.raw, subjects))
+                pieces.append(render_mentions_as_subjects(part.raw, subjects, labels=labels))
         lines.append(_join_line_pieces(pieces))
     return "\n".join(line for line in lines if line.strip())
 

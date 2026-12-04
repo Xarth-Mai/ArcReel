@@ -60,7 +60,7 @@ from lib.prompts.prompt_builders import (
 from lib.prompts.reference_image_numbering import PREVIOUS_STORYBOARD_ROLE, require_reference_image_limit
 from lib.references.reference_admission import SHEET_MISSING_CODE, UNREGISTERED_REFERENCE_CODE
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
-from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
+from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items, segment_storyboards_enabled
 
 ORIGINAL_MISSING_CODE = "asset_original_missing"
 
@@ -339,7 +339,8 @@ def storyboard_image_input(
     条目不存在或字段结构损坏抛 ``ValueError``。
     """
 
-    items, id_field, char_field, scene_field, prop_field = get_storyboard_items(script)
+    segment_board = segment_storyboards_enabled(project)
+    items, id_field, char_field, scene_field, prop_field = get_storyboard_items(script, include_reference=segment_board)
     resolved = (
         find_storyboard_item(items, id_field, resource_id) if item_index is None else (items[item_index], item_index)
     )
@@ -356,6 +357,39 @@ def storyboard_image_input(
     if catalog is None:
         catalog = build_reference_catalog(project)
     assembly = _Assembly(observation)
+    if segment_board:
+        import re
+        from math import ceil, isqrt
+
+        from lib.script.reference_video.text_parser import derive_references_from_text, strip_speech_marks
+
+        text = str(item.get("text") or "")
+        refs, missing = derive_references_from_text(text, project, catalog=catalog)
+        for ref in refs:
+            if ref.type == "product":
+                assembly.add_product(catalog, ref.name)
+            else:
+                assembly.add_sheet(catalog, ref.type, ref.name)
+        for name in missing:
+            assembly.gap(InputGap(UNREGISTERED_REFERENCE_CODE, name=name))
+        visual_text = "\n".join(strip_speech_marks(line) for line in text.splitlines())
+        shots = len(re.findall(r"^[ \t]*\[Shot [1-9][0-9]*\]", visual_text, re.MULTILINE))
+        columns = isqrt(max(shots - 1, 0)) + 1
+        rows = ceil(max(shots, 1) / columns)
+        prompt = (
+            f"绘制同一 Segment 的一张完整导演故事板，横版，{columns} 列 × {rows} 行，"
+            f"按从左到右、从上到下绘制 {max(shots, 1)} 个 Shot 的单帧构图。"
+            "每格对应一个镜头，剩余格位留空。沿用参考资产的身份、造型和空间，"
+            "逐格表现机位变化、人物站位、视线、道具状态和动作推进。画面内无文字。\n" + visual_text
+        )
+        if not text.strip():
+            assembly.gap(InputGap(PROMPT_PENDING_CODE, name=resource_id))
+        return StoryboardImageInput(
+            semantics=StoryboardImageSemantics(resource_id, prompt, style, style_description),
+            canvas_ratio="16:9",
+            references=tuple(assembly.references),
+            gaps=tuple(assembly.gaps),
+        )
     image_prompt = item.get("image_prompt")
     if image_prompt is None:
         assembly.gap(InputGap(PROMPT_PENDING_CODE, name=resource_id))

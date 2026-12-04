@@ -30,6 +30,7 @@ export default {
   'row_prompts': 'Prompts',
   'row_assets': 'Asset sheets',
   'row_boards': 'Storyboards',
+  'row_segment_storyboards': 'Storyboards',
   'row_boards_grid': 'Storyboards / grids',
   'row_voice': 'Narration audio',
   'row_videos': 'Videos',

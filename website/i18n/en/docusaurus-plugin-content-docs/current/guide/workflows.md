@@ -267,6 +267,14 @@ When a few shots in a group are missing storyboard images, you can generate them
 
 Instead of using an ordinary storyboard as the sole input, the workflow directly provides reference images such as asset images of characters, scenes, props, or merchandise.
 
+When using a finished screenplay, check on the content confirmation page that each unit's text includes the specified shots, cut points, and sound constraints. Prompt authoring uses the confirmed text to fill in camera direction and action continuity for per-unit preview and review
+
+After confirming the written shot plan, make a project-wide list of characters and their looks, locations, and key props. Reuse approved asset images and generate the missing ones from the list. If you have external voice reference videos, keep track of each source video's character. If the endpoint supports separate reference audio, extract the audio, upload it in the character details, and select reference-audio binding in the project settings
+
+Enable Segment storyboards + H3 REF2VA in project settings and select H3 Video Prism for reference-to-video. Once the assets are confirmed, generate one complete board in each video unit and review its shot order and composition. Six shots use three columns and two rows. ArcReel binds the complete board to the segment and shows its Picture number in the generation preview
+
+Reference-to-video prompt authoring uses the V3 Narrative Continuity structure for each unit, with a summary, continuity, eyelines, locked dialogue, shot timing, ending, and sound. The preview assigns subjects and voice references in actual request order
+
 #### Advantages {#reference-video-pros}
 
 - Makes more direct use of long-lived assets;

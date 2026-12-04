@@ -7,9 +7,10 @@ import { Switch } from "@/components/ui/switch";
 export interface GridStoryboardBarProps {
   checked: boolean;
   onToggle: (next: boolean) => void;
+  segment?: boolean;
 }
 
-export function GridStoryboardBar({ checked, onToggle }: GridStoryboardBarProps) {
+export function GridStoryboardBar({ checked, onToggle, segment }: GridStoryboardBarProps) {
   const { t } = useTranslation("dashboard");
   const reactId = useId();
   const labelId = `${reactId}-grid-label`;
@@ -20,10 +21,10 @@ export function GridStoryboardBar({ checked, onToggle }: GridStoryboardBarProps)
       <LayoutGrid aria-hidden className={cn("mt-0.5 size-4 shrink-0", checked ? "text-primary" : "text-muted-foreground")} />
       <div className="min-w-0 flex-1">
         <div id={labelId} className="text-sm font-medium text-foreground">
-          {t("grid_storyboard_label")}
+          {t(segment ? "segment_storyboard_label" : "grid_storyboard_label")}
         </div>
         <div id={descId} className="mt-0.5 text-xs text-muted-foreground">
-          {t("grid_storyboard_desc")}
+          {t(segment ? "segment_storyboard_desc" : "grid_storyboard_desc")}
         </div>
       </div>
       <Switch

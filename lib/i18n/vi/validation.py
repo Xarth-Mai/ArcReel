@@ -466,6 +466,7 @@ MESSAGES = {
     "draft_violation_dialogue_overload": "{label}: thoại cần khoảng {spoken} giây, vượt {duration} giây (dung sai {tolerance}, tối đa {budget} giây). Chọn thời lượng dài hơn, chia đơn vị hoặc rút gọn thoại.",
     "draft_violation_dialogue_line_count_changed": "{label}: số lời thoại đổi từ {before} thành {after}. Viết lời nhắc phải giữ nguyên lời thoại.",
     "draft_violation_dialogue_rewritten": "{label}: lời thoại {index} bị viết lại ({before} → {after}). Viết lời nhắc phải giữ nguyên lời thoại.",
+    "draft_violation_shot_markers_changed": "Mốc cảnh quay trong {label} đã thay đổi ({before} → {after}). Hãy giữ nguyên số thứ tự, thời điểm và trình tự đã duyệt.",
     "draft_violation_duration_off_tier": "{label}: thời lượng {duration} giây không thuộc các mức hỗ trợ {tiers}. Chọn mức được hỗ trợ; nếu thời lượng đã xác nhận không còn phù hợp, chỉnh tham chiếu hoặc chia lại kế hoạch kịch bản.",
     "draft_violation_invalid_segment_id": "{label}: segment_id phải có định dạng E{episode}S## và khớp số tập.",
     "draft_violation_duplicate_segment_id": "segment_id trùng lặp: {ids}. ID mỗi cảnh phải là duy nhất trong tập.",

@@ -288,6 +288,8 @@ class WorkflowPlanner:
                 if isinstance(item.get(id_field), str) and str(item[id_field])
             ]
             task_types = ["reference_video" if status.project.generation_mode == "reference_video" else "video"]
+            if status.project.generation_mode == "reference_video" and status.project.grid_storyboard:
+                task_types.append("storyboard")
             if status.project.generation_mode == "storyboard":
                 if status.project.grid_storyboard:
                     grids_dir = facts.project_path / "grids"

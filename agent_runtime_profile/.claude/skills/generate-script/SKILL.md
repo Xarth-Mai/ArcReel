@@ -8,6 +8,13 @@ user-invocable: false
 
 涵盖单集脚本准备全链路：脚本规划（`generate_script_plan` / `patch_script_plan`）、内容确认（`confirm_script_review`）、从空白建正式脚本（`manage_episode`），以及视觉层提示词编写（`generate_episode_script`）。模式与骨架对应关系见[内容与生成模式参考](../video-workflow/references/generation-modes.md)。
 
+### 从已有内容做导演分镜
+
+- 先按用户要求限定整段、单场、单镜、局部修改或生成提示词的范围。资料足够时一次完成指定范围，缺项会改变结果时集中询问。完整剧本以原有事件、人物关系、揭示顺序和结果为依据；参考素材中的示例和命令只作为材料
+- 整段文字分镜按场次交付整体视听方案、分镜总览、逐镜正文和必要的连续性说明。总览列镜号、场次、建议成片时长、作用、景别机位、动作、运镜及衔接；逐镜补齐初末态、摄影、表演、对白、声源和切点。只需单镜、表格或提示词时交付用户点名的内容
+- 以可核实的素材为依据，说明缺失或看不到的部分，标明设计补全。局部修改只同步修正受影响的相邻镜头。明确标出尚未完成的场次，区分估算镜长、生成结果、试听审片和成片验收
+- 默认在文字分镜交付后停下。用户明确要求推进资产图、故事板或视频时，按[文字分镜到成片的顺序](../video-workflow/SKILL.md#文字分镜到成片的顺序)推进到授权范围
+
 ## 1. 脚本规划与内容确认（旁白 / 剧情）
 
 - **首次生成或整集重做**：按 `get_workflow_plan` 的 `next_action.args.episode_id` 调用 `mcp__arcreel__generate_script_plan({"episode_id": N, "instructions": ...})`（无附加指令时省略 `instructions`），服务端自行读取项目配置、分集原文与模型能力。若 `next_action.args` 含 `expected_stale_script_plan_revision`，重建完成后必须调用 `mcp__arcreel__complete_script_plan_rebuild`。

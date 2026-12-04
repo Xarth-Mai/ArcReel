@@ -216,7 +216,7 @@ export interface ProjectFacts {
 }
 
 export function gridToggleVisible(facts: ProjectFacts): boolean {
-  return facts.generationRoute === "storyboard" && facts.contentMode !== "ad";
+  return facts.contentMode !== "ad";
 }
 
 type ProjectPatch = Partial<ProjectData> & { clear_style_image?: boolean };

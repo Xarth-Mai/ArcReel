@@ -32,6 +32,7 @@ export default {
   'row_prompts': 'Prompt',
   'row_assets': 'Ảnh tài sản',
   'row_boards': 'Ảnh phân cảnh',
+  'row_segment_storyboards': 'Bảng phân cảnh',
   'row_boards_grid': 'Ảnh phân cảnh / lưới',
   'row_voice': 'Lồng tiếng dẫn chuyện',
   'row_videos': 'Video',

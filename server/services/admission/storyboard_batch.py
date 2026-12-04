@@ -29,7 +29,7 @@ from lib.artifacts.artifact_activation import (
     resolve_usable_storyboard_video_inputs,
 )
 from lib.artifacts.artifact_manifest import ArtifactKey
-from lib.artifacts.generation_input import project_input_observation
+from lib.artifacts.generation_input import project_input_observation, storyboard_image_input
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.backends.image_errors import ImageCapabilityError
 from lib.config.resolver import ConfigResolver
@@ -75,6 +75,7 @@ from lib.script.storyboard_sequence import (
     StoryboardImageUnavailable,
     build_storyboard_dependency_plan,
     get_storyboard_items,
+    segment_storyboards_enabled,
 )
 from server.services.admission.cost_estimation import (
     BatchCostEstimate,
@@ -156,7 +157,7 @@ def load_episode_storyboard_script(
     """
 
     project = projects.load_project(project_name)
-    if is_reference_video_project(project):
+    if is_reference_video_project(project) and not segment_storyboards_enabled(project):
         raise StoryboardBatchRouteMismatch("参考生视频项目没有分镜图步骤")
     entry = find_episode(project, episode_id)
     recorded = entry.get("script_file") if entry is not None else None
@@ -306,7 +307,10 @@ def plan_storyboard_image_batch(
 ) -> StoryboardImageBatchPlan:
     """选出这一批的分镜图目标并逐项判准入；``requested_ids`` 为 ``None`` 时只选缺分镜图的分镜。"""
 
-    items, id_field, char_field, scene_field, prop_field = get_storyboard_items(script)
+    segment_board = segment_storyboards_enabled(project)
+    items, id_field, char_field, scene_field, prop_field = get_storyboard_items(script, include_reference=segment_board)
+    if segment_board:
+        items = [{**item, "image_prompt": item.get("text"), "segment_break": True} for item in items]
     items_by_id = {str(item[id_field]): item for item in items if item.get(id_field)}
     selection = select_generation_targets(
         candidates=[
@@ -330,14 +334,30 @@ def plan_storyboard_image_batch(
     targets: list[GenerationTargetState] = []
     missing_prompt: set[str] = set()
     reference_blocked: set[str] = set()
-    observation = project_input_observation(project_path) if image_limit[0] is not None else None
+    observation = project_input_observation(project_path) if segment_board or image_limit[0] is not None else None
+    segment_lanes: dict[str, ImageLane] = {}
     planned_ids = set(active_ids)
     for state in sorted(selection.targets, key=lambda state: index_by_id[state.unit_id]):
         item = items_by_id[state.unit_id]
-        reference_problem = next(
-            iter(reference_admission_problems(admit_storyboard_item(catalog, item), unit_id=state.unit_id)),
-            None,
-        )
+        if segment_board and observation is not None:
+            assembled = storyboard_image_input(
+                project, script, episode=episode, resource_id=state.unit_id, observation=observation
+            )
+            segment_lanes[state.unit_id] = "i2i" if assembled.references else "t2i"
+            reference_problem = (
+                GenerationProblem(
+                    code=GenerationProblemCode.UNIT_REQUEST_INVALID,
+                    detail="；".join(f"{gap.code}: {gap.name}" for gap in assembled.gaps),
+                    action=GenerationAction.FIX_INPUT,
+                )
+                if assembled.gaps
+                else None
+            )
+        else:
+            reference_problem = next(
+                iter(reference_admission_problems(admit_storyboard_item(catalog, item), unit_id=state.unit_id)),
+                None,
+            )
         problem = reference_problem
         if problem is not None:
             reference_blocked.add(state.unit_id)
@@ -386,7 +406,9 @@ def plan_storyboard_image_batch(
         targets=tuple(targets),
         preflight=builder.build(),
         lanes={
-            state.unit_id: _storyboard_image_lane(items, index_by_id[state.unit_id], reference_fields)
+            state.unit_id: segment_lanes[state.unit_id]
+            if segment_board
+            else _storyboard_image_lane(items, index_by_id[state.unit_id], reference_fields)
             for state in targets
         },
         missing_prompt=frozenset(missing_prompt),
@@ -407,7 +429,9 @@ async def load_storyboard_image_batch_plan(
 
     loaded = await run_sync_transaction(load_episode_storyboard_script, projects, project_name, episode_id)
     image_limit = await reference_image_limit(project_name, loaded.project, loaded.project_path)
-    items, id_field, *_ = get_storyboard_items(loaded.script)
+    items, id_field, *_ = get_storyboard_items(
+        loaded.script, include_reference=segment_storyboards_enabled(loaded.project)
+    )
     resource_ids = [str(item[id_field]) for item in items if item.get(id_field)]
     active_ids = await active_storyboard_ids(
         queue,

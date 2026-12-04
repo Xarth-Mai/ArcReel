@@ -46,6 +46,7 @@ from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, normalize_as
 from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, END_FRAME_RESOURCE_TYPE
 from lib.script.script_models import get_generated_assets
+from lib.script.storyboard_sequence import segment_storyboards_enabled
 
 __all__ = ["FileOwner", "FileReference", "FileRole", "ReferenceIndex", "is_infrastructure_path"]
 
@@ -301,6 +302,7 @@ class ReferenceIndex:
                 self._mark(track.get("file"), FileRole.REFERENCED, _PROJECT)
 
     def _index_scripts(self, project_dir: Path, project: Mapping[str, Any]) -> None:
+        segment_storyboards = segment_storyboards_enabled(project)
         for entry in _ledger(project):
             episode = entry["episode"]
             owner = FileOwner("episode", episode=episode)
@@ -313,9 +315,9 @@ class ReferenceIndex:
             self._mark(script_file, FileRole.STRUCTURE, owner)
             script = _read_json(project_dir / script_file)
             if isinstance(script, Mapping):
-                self._index_script_items(script, episode)
+                self._index_script_items(script, episode, segment_storyboards=segment_storyboards)
 
-    def _index_script_items(self, script: Mapping[str, Any], episode: int) -> None:
+    def _index_script_items(self, script: Mapping[str, Any], episode: int, *, segment_storyboards: bool) -> None:
         for array_key, id_field in _ITEM_ARRAYS:
             items = script.get(array_key)
             for item in items if isinstance(items, list) else ():
@@ -326,6 +328,8 @@ class ReferenceIndex:
                 if array_key == "video_units":
                     owner = FileOwner("reference_unit", id=item_id, episode=episode)
                     self._resources.update({("reference_videos", item_id), ("audio", item_id)})
+                    if segment_storyboards:
+                        self._resources.add(("storyboards", item_id))
                 else:
                     owner = FileOwner("segment", id=item_id, episode=episode)
                     self._resources.update((resource_type, item_id) for resource_type in _SEGMENT_RESOURCE_TYPES)

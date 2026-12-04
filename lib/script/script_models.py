@@ -769,7 +769,7 @@ class ReferenceResource(BaseModel):
 
     model_config = _STRICT_CONFIG
 
-    type: Literal["product", "character", "scene", "prop"] = Field(description="引用的资源类型")
+    type: Literal["product", "character", "scene", "prop", "storyboard"] = Field(description="引用的资源类型")
     name: str = Field(description="商品/角色/场景/道具名称，必须在 project.json 对应 bucket 中已注册")
 
 
