@@ -43,8 +43,8 @@ def warn_if_truncated(
         return False
     if finish_reason in truncation_values:
         _logger.warning(
-            "%s/%s 输出被截断（finish_reason=%s, output_tokens=%s）：已达模型输出上限。"
-            "考虑切换到更大输出上限的模型，或减少请求规模。",
+            "%s/%s 输出被截断（finish_reason=%s, output_tokens=%s）：本次生成达到输出上限。"
+            "可核对请求和模型登记的输出上限，或减少请求规模。",
             provider,
             model,
             finish_reason,
@@ -86,9 +86,7 @@ class TextOutputTruncatedError(NonRetryableError):
         self.provider_id = provider_id
         self.custom_model = custom_model
         detail = f"在 output_tokens={output_tokens} 处" if output_tokens is not None else ""
-        super().__init__(
-            f"{provider}/{model} 的输出{detail}被模型输出上限截断，内容不完整。请改用输出能力更高的文本模型。"
-        )
+        super().__init__(f"{provider}/{model} 的输出{detail}被截断，内容不完整。请核对本次请求和模型登记的输出上限。")
 
 
 class StructuredOutputExhaustedError(NonRetryableError):

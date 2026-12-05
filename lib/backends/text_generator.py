@@ -31,18 +31,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def effective_max_output_tokens(registered: int | None) -> int | None:
-    """文本请求实际生效的输出上限：取 min(模型登记的最大输出长度, 64000)，未登记时交由协议处理。"""
-    if registered is None or registered <= 0:
-        return None
-    return min(registered, DEFAULT_MAX_OUTPUT_TOKENS)
-
-
 class TextGenerator:
     """组合 TextBackend + Ledger，统一封装文本生成 + 记账。
 
-    每次请求的输出上限按 :func:`effective_max_output_tokens` 收口：调用方传入的值只能更低，
-    不能越过模型登记的最大输出长度与 64000 的共同上限。
+    请求上限采用模型登记值，调用方可以进一步收窄。分集批次另按保守预算估算。
     """
 
     def __init__(
@@ -63,7 +55,9 @@ class TextGenerator:
         self._provider_id = provider_id
         self._purpose = purpose
         self._user_id = user_id
-        self._max_output_tokens = effective_max_output_tokens(registered_max_output_tokens)
+        self._max_output_tokens = (
+            registered_max_output_tokens if registered_max_output_tokens and registered_max_output_tokens > 0 else None
+        )
         self._custom_model = custom_model
         self._reasoning_effort = reasoning_effort
 
@@ -79,7 +73,7 @@ class TextGenerator:
 
     @property
     def planning_output_budget(self) -> int:
-        return self._max_output_tokens or 8192
+        return min(self._max_output_tokens, DEFAULT_MAX_OUTPUT_TOKENS) if self._max_output_tokens else 8192
 
     @classmethod
     async def create(

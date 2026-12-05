@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -259,6 +259,8 @@ def assert_artifact_input_claims_usable(
 def assert_current_artifact_input_claims_usable(
     project_path: Path,
     claims: Sequence[ArtifactInputClaim],
+    *,
+    accept_script_update: Callable[[dict[str, Any]], bool] | None = None,
 ) -> None:
     """Recheck frozen input identities against one committed project snapshot.
 
@@ -277,6 +279,15 @@ def assert_current_artifact_input_claims_usable(
             raise ValueError("project.json is not valid UTF-8 JSON") from exc
         if not isinstance(project, Mapping):
             raise ValueError("project.json must contain an object")
+        if accept_script_update is not None:
+            script_claim = claims[0]
+            content, digest = read_artifact_content_snapshot(
+                ProjectArtifactManifestAdapter(project_path), script_claim.artifact_path
+            )
+            if digest != script_claim.content_digest and accept_script_update(
+                decode_script_content_snapshot(content, script_claim.artifact_path)
+            ):
+                claims = (replace(script_claim, content_digest=digest), *claims[1:])
         assert_artifact_input_claims_usable(project_path, project, claims)
 
 

@@ -12,7 +12,7 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
@@ -36,7 +36,7 @@ DEFAULT_FRAMES_PER_UNIT = 8
 _EXTRACT_CONCURRENCY = 3
 _SIGNALS_CACHE_DIR = Path(".cache") / "video_signals"
 
-type UnitStatus = Literal["ok", "video_missing", "video_unreadable"]
+type UnitStatus = Literal["ok", "video_missing", "video_unreadable", "time_out_of_range"]
 
 
 class InspectVideoUnitsRequest(BaseModel):
@@ -60,6 +60,12 @@ class InspectVideoUnitsRequest(BaseModel):
             "镜头数超过预算时，每个镜头至少一帧优先，实际帧数提到镜头数（至多 "
             f"{MAX_FRAMES_PER_UNIT}）"
         ),
+    )
+    at_seconds: list[Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_FRAMES_PER_UNIT,
+        description="只看这些源素材秒数对应的显示帧，覆盖自动抽帧；对本次所有单元使用同一组时刻",
     )
 
 
@@ -118,6 +124,7 @@ async def _inspect_unit(
     version: int | None,
     frames: int,
     limiter: asyncio.Semaphore,
+    at_seconds: list[float] | None = None,
 ) -> InspectedUnit:
     if video is None or version is None or cache_file is None:
         return InspectedUnit(unit_id=unit_id, version=version, status="video_missing")
@@ -125,8 +132,23 @@ async def _inspect_unit(
         try:
             frame_times = await probe_video_frame_times(video)
             signals, cached = await signals_for(video, frame_times, cache_file=cache_file)
+            if at_seconds is not None and max(at_seconds) > signals.duration_seconds + 0.001:
+                return InspectedUnit(
+                    unit_id=unit_id,
+                    version=version,
+                    status="time_out_of_range",
+                    signals=signals,
+                    signals_cached=cached,
+                    detail=f"请求时刻超过源素材时长 {signals.duration_seconds:.3f}s",
+                )
             sheets = await build_contact_sheets(
-                video, unit_id=unit_id, version=version, frames=frames, frame_times=frame_times, signals=signals
+                video,
+                unit_id=unit_id,
+                version=version,
+                frames=frames,
+                frame_times=frame_times,
+                signals=signals,
+                at_seconds=at_seconds,
             )
         except (MediaProbeError, ContactSheetError, SignalDetectionError) as exc:
             return InspectedUnit(unit_id=unit_id, version=version, status="video_unreadable", detail=str(exc))
@@ -142,13 +164,16 @@ async def inspect_video_units(
     services: Services,
 ) -> ToolOutcome[InspectVideoUnitsResult]:
     unit_ids = list(dict.fromkeys(request.value.unit_ids))
-    if len(unit_ids) > MAX_FRAMES_PER_CALL:
+    at_seconds = request.value.at_seconds
+    if len(unit_ids) * (len(at_seconds) if at_seconds is not None else 1) > MAX_FRAMES_PER_CALL:
         return tool_problem(
-            f"一次最多看 {MAX_FRAMES_PER_CALL} 帧，{len(unit_ids)} 个视频单元每个至少一帧已超出上限，请分批调用",
+            f"一次最多看 {MAX_FRAMES_PER_CALL} 帧，请减少选定的单元或时刻后分批调用",
             code="frame_budget_exceeded",
             params={"max_frames_per_call": MAX_FRAMES_PER_CALL},
         )
-    frames = min(request.value.frames, MAX_FRAMES_PER_CALL // len(unit_ids))
+    frames = (
+        len(at_seconds) if at_seconds is not None else min(request.value.frames, MAX_FRAMES_PER_CALL // len(unit_ids))
+    )
     try:
 
         def find_missing_units() -> tuple[dict[str, Any], list[str]]:
@@ -208,6 +233,7 @@ async def inspect_video_units(
                     version=version,
                     frames=frames,
                     limiter=limiter,
+                    at_seconds=at_seconds,
                 )
                 for unit_id, version, video in targets
             )
@@ -282,7 +308,7 @@ def inspect_video_units_images(value: InspectVideoUnitsResult) -> list[ToolImage
 def inspect_video_units_summary(value: InspectVideoUnitsResult) -> str:
     sheets = len(_sheets_in_order(value))
     unseen = [unit.unit_id for unit in value.units if unit.status != "ok"]
-    text = f"已为 {len(value.units) - len(unseen)} 个视频单元出 {sheets} 张联系表，共 {value.total_frames} 帧（每单元预算 {value.frame_budget_per_unit} 帧，镜头多的单元会超出预算），图片按 image 序号附在后面"
+    text = f"已为 {len(value.units) - len(unseen)} 个视频单元出 {sheets} 张联系表，共 {value.total_frames} 帧（每单元预算 {value.frame_budget_per_unit} 帧，自动抽帧可能为覆盖多镜增加帧数），图片按 image 序号附在后面"
     return f"{text}；没有可看的画面：{', '.join(unseen)}" if unseen else text
 
 

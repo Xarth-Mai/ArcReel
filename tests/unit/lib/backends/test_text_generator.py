@@ -107,7 +107,7 @@ class TestTextGenerator:
 
 
 class TestOutputTokenCeiling:
-    """文本请求的输出上限取 min(登记值, 64000)，未登记时省略请求上限。"""
+    """请求沿用模型登记上限，分集估算保持保守。"""
 
     @pytest.mark.parametrize(
         ("registered", "requested", "sent"),
@@ -117,7 +117,11 @@ class TestOutputTokenCeiling:
             (None, None, None),
             (None, 4000, 4000),
             (128000, 64000, 64000),
-            (128000, None, 64000),
+            (128000, None, 128000),
+            (393216, None, 393216),
+            (393216, 131072, 131072),
+            (393216, 500000, 393216),
+            (None, 100000, 64000),
             (8192, 4000, 4000),
         ],
     )

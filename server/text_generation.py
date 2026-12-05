@@ -17,6 +17,7 @@ from lib.artifacts.artifact_manifest import (
     ArtifactBasis,
 )
 from lib.artifacts.artifact_provenance import ScriptPlanPromptVariant, build_script_plan_request
+from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.backends.http_status_errors import TextWaitTimeout
 from lib.backends.providers import CallPurpose
 from lib.backends.text_backends.base import TextGenerationRequest as BackendTextGenerationRequest
@@ -47,17 +48,28 @@ from lib.infra.schema_guards import is_int, is_str
 from lib.infra.text_utils import strip_json_code_fences
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.project_manager import ProjectManager, find_episode, is_reference_video_project
-from lib.prompts.prompt_builders_reference import build_reference_units_split_prompt
+from lib.prompts.prompt_builders_reference import (
+    build_episode_direction_prompt,
+    build_reference_units_split_prompt,
+    render_episode_direction,
+)
 from lib.prompts.prompt_builders_script import build_narration_split_prompt, build_normalize_prompt
 from lib.script import script_review
 from lib.script.draft_violation import DraftViolation, violation_entries
 from lib.script.item_ids import ItemIdIssuer, max_item_number, raise_item_id_high_water
 from lib.script.plan_new_assets import (
     NEW_ASSETS_FIELD,
+    canonicalize_execution_asset_mentions,
     dedupe_new_assets,
     with_new_assets,
 )
 from lib.script.prompt_authoring_scope import PromptOverwriteRequired, prompt_overwrite_with_text
+from lib.script.reference_video.draft_validation import (
+    canonicalize_reference_plan_lines,
+    canonicalize_registered_dialogue,
+    project_director_shot_packing,
+    source_anchor_lines,
+)
 from lib.script.reference_video.script_preview import (
     WARN_UNIT_WITHOUT_SCENE,
 )
@@ -71,6 +83,7 @@ from lib.script.script_generator import (
     ScriptGenerator,
 )
 from lib.script.script_models import (
+    EpisodeDirection,
     build_drama_script_plan_model,
     build_narration_script_plan_model,
     build_reference_units_script_plan_model,
@@ -85,6 +98,7 @@ from lib.script.script_plan_validation import (
 )
 from lib.script.script_skeleton import resolve_kind_items
 from lib.script.storyboard_mentions import render_storyboard_mention_warnings, storyboard_mention_warnings
+from lib.script.storyboard_sequence import segment_storyboards_enabled
 from lib.workflow.operation_admission import (
     AdmissionReason,
     OperationAdmission,
@@ -95,6 +109,7 @@ from lib.workflow.operation_admission import (
     uses_reference_unit_authoring,
 )
 from lib.workflow.workflow_state import WorkflowStateService
+from server.services.tasks.director_repair import review_and_repair_direction
 from server.services.tasks.video_caps import reference_request_facts_lookup, storyboard_request_facts
 
 logger = logging.getLogger(__name__)
@@ -117,6 +132,7 @@ class TextGenerationRequest:
     rewrite: bool = False
     overwrite_revision: str | None = None
     regenerate: bool = False
+    repair_revision: str | None = None
 
     def __post_init__(self) -> None:
         if not is_int(self.episode, minimum=1):
@@ -133,7 +149,10 @@ class TextGenerationRequest:
         「本次请求与在跑任务是否同一件事」的比对按值相等判定，两种容器类型会让同一个请求
         判成不同，把幂等提交变成一次任务冲突。
         """
-        return {**asdict(self), "entry_ids": list(self.entry_ids)}
+        payload = {**asdict(self), "entry_ids": list(self.entry_ids)}
+        if self.repair_revision is None:
+            payload.pop("repair_revision")
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -929,11 +948,15 @@ async def fetch_reference_split_caps(
     """
     request_facts = reference_request_facts_lookup(project, config_resolver)
     with_ref_facts = require_video_request_facts(await request_facts("r2v"))
-    without_ref_facts = await request_facts("i2v")
     with_refs = planning_durations(with_ref_facts)
+    default = _project_default_duration(project)
+    has_board = segment_storyboards_enabled(project)
+    without_ref_facts = None if has_board else await request_facts("i2v")
     without_refs = planning_durations(without_ref_facts) if isinstance(without_ref_facts, VideoRequestFacts) else []
     unit_durations = sorted(set(with_refs) | set(without_refs))
-    default = _project_default_duration(project)
+    max_refs = with_ref_facts.max_reference_images
+    if has_board and max_refs is not None:
+        max_refs = max(0, max_refs - 1)
     return ReferenceSplitCaps(
         default_duration=default if default in unit_durations else None,
         durations=unit_durations,
@@ -941,7 +964,7 @@ async def fetch_reference_split_caps(
         text_durations=sorted(set(without_refs)),
         text_problem=without_ref_facts if isinstance(without_ref_facts, VideoRequestFactsFailure) else None,
         max_duration=max(unit_durations),
-        max_refs=with_ref_facts.max_reference_images,
+        max_refs=max_refs,
         voice=VoiceRenderSettings.from_request_facts(with_ref_facts),
         text_voice=(
             VoiceRenderSettings.from_request_facts(without_ref_facts)
@@ -960,7 +983,7 @@ def build_reference_units_from_flat(
     return [
         {
             "unit_id": unit_id,
-            "text": unit["text"],
+            "text": canonicalize_reference_plan_lines(unit["text"]),
             "duration_seconds": unit["duration_seconds"],
             "source_text": unit["source_text"],
         }
@@ -1068,6 +1091,74 @@ async def generate_reference_script_plan(
         scenes = cast(dict[str, Any], prompt_inputs["scenes"])
         props = cast(dict[str, Any], prompt_inputs["props"])
         split_caps = await fetch_reference_split_caps(project, config_resolver=config_resolver)
+        direction = None
+        direction_prompt = None
+        director_plan = None
+        formal_script_plan_path = script_review.official_reference_script_plan_path(project_path, episode)
+        scene_first = project.get("content_mode") == "drama" and segment_storyboards_enabled(project)
+        if request.repair_revision is not None and (not scene_first or request.dry_run):
+            raise TextGenerationError("定向返修需要 Segment 故事板短剧和已经保存的导演稿")
+        generator = None
+        if not request.dry_run:
+            formal_baseline = await asyncio.to_thread(script_review.content_fingerprint, formal_script_plan_path)
+            generator = await TextGenerator.create(
+                TextTaskType.SCRIPT, project_name=project_name, purpose=CallPurpose.SCRIPT_GENERATION
+            )
+        if scene_first:
+            direction_prompt = build_episode_direction_prompt(
+                novel_text=novel_text,
+                project_overview=cast(dict[str, Any], prompt_inputs["project_overview"]),
+                episode_outline=cast(dict[str, Any] | None, prompt_inputs["episode_outline"]),
+                characters=characters,
+                style=str(project.get("style_description") or project.get("style") or ""),
+                aspect_ratio=resolve_video_aspect_ratio(project, "reference_videos"),
+                target_language=cast(str, prompt_inputs["target_language"]),
+                instructions=instructions,
+            )
+            if generator is None:
+                director_plan = "实际运行时在此注入第一阶段整集导演设计及镜号"
+            else:
+
+                async def generate_direction(client: TextGenerator, prompt: str, schema: type[BaseModel]) -> dict:
+                    response = await client.generate(
+                        BackendTextGenerationRequest(prompt=prompt, response_schema=schema),
+                        project_name=project_name,
+                        require_complete=True,
+                    )
+                    return _parse_script_plan_json(response.text, schema, label="整集导演设计", top_shape="JSON")
+
+                if request.repair_revision is not None:
+                    base = await asyncio.to_thread(load_json_or_none, formal_script_plan_path)
+                    revision = script_review.fingerprint_of_revision(request.repair_revision)
+                    if (
+                        not isinstance(base, dict)
+                        or not isinstance(base.get("direction"), dict)
+                        or revision != formal_baseline
+                        or script_review.content_fingerprint_of_data(base) != revision
+                    ):
+                        raise TextGenerationError("导演稿返修基线已变化或不存在，请读取当前脚本规划")
+                    direction = EpisodeDirection.model_validate(base["direction"]).model_dump()
+                else:
+                    direction = await generate_direction(generator, direction_prompt, EpisodeDirection)
+                    direction.pop("coverage", None)
+                for scene in direction["scenes"]:
+                    scene["shots"] = [canonicalize_registered_dialogue(shot, characters) for shot in scene["shots"]]
+                reviewer = await TextGenerator.create(
+                    TextTaskType.OVERVIEW, project_name=project_name, purpose=CallPurpose.SCRIPT_GENERATION
+                )
+                direction = await review_and_repair_direction(
+                    direction,
+                    novel_text,
+                    characters,
+                    instructions,
+                    lambda prompt, schema: generate_direction(reviewer, prompt, schema),
+                    lambda prompt, schema: generate_direction(generator, prompt, schema),
+                )
+                director_plan = render_episode_direction(
+                    direction,
+                    source_language=cast(str | None, prompt_inputs["source_language"]),
+                    speech_rate_override=cast(float | None, prompt_inputs["speech_rate_override"]),
+                )
         prompt = build_reference_units_split_prompt(
             novel_text=novel_text,
             project_overview=cast(dict[str, Any], prompt_inputs["project_overview"]),
@@ -1093,18 +1184,19 @@ async def generate_reference_script_plan(
             episode_outline=cast(dict[str, Any] | None, prompt_inputs["episode_outline"]),
             next_episode_outline=cast(dict[str, Any] | None, prompt_inputs["next_episode_outline"]),
             instructions=instructions,
+            director_plan=director_plan,
         )
 
-        if request.dry_run:
+        if generator is None:
+            if direction_prompt is not None:
+                prompt = f"## 整集导演设计\n\n{direction_prompt}\n\n## 生成单元分组\n\n{prompt}"
             return TextGenerationResult(
                 f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}\n\nPrompt 长度: {len(prompt)} 字符"
             )
 
-        formal_script_plan_path = script_review.official_reference_script_plan_path(project_path, episode)
-        formal_baseline = await asyncio.to_thread(script_review.content_fingerprint, formal_script_plan_path)
-        schema = build_reference_units_script_plan_model(split_caps.durations)
-        generator = await TextGenerator.create(
-            TextTaskType.SCRIPT, project_name=project_name, purpose=CallPurpose.SCRIPT_GENERATION
+        director_shots = [shot for scene in direction["scenes"] for shot in scene["shots"]] if direction else []
+        schema = build_reference_units_script_plan_model(
+            split_caps.durations, director_shot_count=len(director_shots) if direction else None
         )
         result = await generator.generate(
             BackendTextGenerationRequest(
@@ -1118,9 +1210,25 @@ async def generate_reference_script_plan(
         )
         flat_units = flat["units"]
         new_assets = dedupe_new_assets(flat[NEW_ASSETS_FIELD])
+        boundaries = ""
 
+        if direction is not None:
+            boundaries = "\n分组边界：\n" + "\n".join(
+                f"- D{unit['shots'][-1]['number']} 后｜{unit['boundary_reason']}" for unit in flat_units
+            )
+            canonicalize_execution_asset_mentions(project, new_assets, flat_units)
+            flat_units = await asyncio.to_thread(
+                project_director_shot_packing,
+                director_shots,
+                flat_units,
+                source_anchor_lines(novel_text),
+                cast(str | None, prompt_inputs["source_language"]),
+                cast(float | None, prompt_inputs["speech_rate_override"]),
+            )
         raw_units = build_reference_units_from_flat(flat_units, unit_ids=[""] * len(flat_units))
         content = with_new_assets({"units": raw_units}, new_assets)
+        if direction is not None:
+            content["direction"] = direction
         validation, report = await _commit_generated_plan(
             projects,
             project_name,
@@ -1142,6 +1250,7 @@ async def generate_reference_script_plan(
                 raw_units,
                 soft_violations,
             )
+            + boundaries
             + report,
             blocking_issues=violation_entries(validation.blocking_issues),
         )

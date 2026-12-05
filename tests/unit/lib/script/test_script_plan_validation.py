@@ -296,3 +296,28 @@ def test_duplicate_scene_and_unit_ids_block_confirmation_before_confirm(tmp_path
     )
     assert [issue.code for issue in rv_result.blocking_issues] == ["duplicate_unit_id"]
     assert rv_result.blocking_issues[0].params == {"ids": ["E1U01"]}
+
+
+def test_unrendered_storyboard_unit_already_has_to_fit_the_reference_lane(tmp_path: Path):
+    from lib.script.reference_video.voice_settings import VoiceRenderSettings
+    from lib.script.script_plan_validation import ReferenceSplitCaps
+
+    voice = VoiceRenderSettings()
+    caps = ReferenceSplitCaps(None, [4, 8], [8], [4], None, 8, 2, voice, voice)
+    project = {
+        "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+        "generation_mode": "reference_video",
+        "grid_storyboard": True,
+    }
+    (tmp_path / "project.json").write_text(json.dumps(project), encoding="utf-8")
+    result = validate_script_plan(
+        "reference_video",
+        {"units": [{"unit_id": "E1U1", "text": "空房逐渐亮起来。", "duration_seconds": 4}]},
+        project=project,
+        project_path=tmp_path,
+        episode=1,
+        source=EpisodePlanSource(),
+        capabilities=caps,
+    )
+    assert [issue.code for issue in result.blocking_issues] == ["duration_off_tier"]
+    assert result.blocking_issues[0].params["tiers"] == [8]

@@ -103,6 +103,20 @@ async def test_fetch_reference_split_caps_splits_tiers_by_bucket(set_video_reque
     assert caps.tiers_for(has_references=False) == [4, 6, 8]
 
 
+async def test_storyboard_planning_reserves_the_board_and_only_uses_reference_tiers(set_video_request_facts) -> None:
+    from server import text_generation as mod
+
+    set_video_request_facts(
+        {
+            "r2v": _reference_facts("r2v", supported_durations=(8,), allowed_durations=(8,), max_reference_images=3),
+            "i2v": _reference_facts("i2v", supported_durations=(4,), allowed_durations=(4,)),
+        }
+    )
+    caps = await mod.fetch_reference_split_caps({"generation_mode": "reference_video", "grid_storyboard": True})
+    assert caps.durations == [8]
+    assert caps.max_refs == 2
+
+
 async def test_fetch_reference_split_caps_narrows_unit_duration_cap(set_video_request_facts) -> None:
     """上限随收窄后的档位走：海螺在 1080p 下只接受 6 秒，全集是 [6, 10]。
 
@@ -292,6 +306,91 @@ async def test_split_reference_video_units_dry_run(fake_ctx: ToolHarness, video_
     assert "张三" in prompt_text
     assert "8 秒" in prompt_text
     assert "紧跟它所对应的那句动作" in prompt_text
+
+
+@pytest.mark.parametrize("failure", [None, "order", "speaker", "source_line"])
+async def test_segment_drama_plans_scene_coverage_before_packing(
+    fake_ctx: ToolHarness, monkeypatch, video_request_facts, failure
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    rv_source(fake_ctx)
+    fake_ctx.pm.project_payload.update(content_mode="drama", grid_storyboard=True)
+    fake_ctx.pm.project_payload["characters"]["张三（值夜人）"] = {"description": "在村口值夜"}
+    fake_ctx.pm.mirror_to_disk()
+    path = rv_script_plan_path(fake_ctx)
+    direction = {
+        "arc": "从等不到人转为听见回应",
+        "scenes": [
+            {
+                "title": "村口",
+                "staging": "来路在石桥另一边，先辨清看向桥头的方向",
+                "shots": ["村外看向桥头，张三等在石阶", "从桥头回看，@ [张三（值夜人）]{你来啦。}"],
+            }
+        ],
+    }
+    final_id = 1 if failure == "order" else 2
+    frame = "@[李四]{你来啦。}" if failure == "speaker" else "桥头在远处"
+    units = [
+        {
+            "duration_seconds": 8,
+            "source_line": 1,
+            "setup": "@[张三（值夜人）]在@[村口]",
+            "shots": [{"number": 1, "start_ms": 0, "frame": "村外看向桥头"}],
+            "handoff": "仍面向桥头",
+            "boundary_reason": "下一镜留作独立反打测试",
+        },
+        {
+            "duration_seconds": 8,
+            "source_line": 2 if failure == "source_line" else 1,
+            "setup": "@[村口]侧面",
+            "shots": [{"number": final_id, "start_ms": 0, "frame": frame, "references": ["张三（值夜人）"]}],
+            "handoff": "望着桥头",
+            "boundary_reason": "本集结束",
+        },
+    ]
+    audit = {
+        "coverage": [
+            {
+                "source_line": 1,
+                "source_quote": _RV_NOVEL,
+                "fact": "值夜人等来回应",
+                "required": True,
+                "shots": [1, 2],
+                "evidence": "先看桥头来路，再反打",
+            }
+        ],
+        "blocking": [],
+    }
+    generate = AsyncMock(
+        side_effect=[SimpleNamespace(text=json.dumps(result)) for result in (direction, audit, {"units": units})]
+    )
+    use_text_generator(monkeypatch, AsyncMock(return_value=SimpleNamespace(generate=generate)))
+
+    result = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1})
+
+    first, review, second = (call.args[0] for call in generate.await_args_list)
+    assert "从等不到人转为听见回应" not in first.prompt
+    assert "从等不到人转为听见回应" in second.prompt
+    assert "[D2]（发声：现场台词，自然语速约" in second.prompt
+    assert f"L1: {_RV_NOVEL}" in review.prompt
+    assert f"L1: {_RV_NOVEL}" in second.prompt
+    assert "从桥头回看，@[张三（值夜人）]{你来啦。}" in second.prompt
+    if failure:
+        assert result.problem is not None
+        assert not path.exists()
+    else:
+        assert result.problem is None, result.problem
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        shot = "从桥头回看，@[张三（值夜人）]{你来啦。}"
+        assert saved["direction"]["scenes"][0]["shots"][1] == shot
+        assert saved["direction"]["coverage"] == [
+            {key: value for key, value in beat.items() if key != "source_quote"} for beat in audit["coverage"]
+        ]
+        assert saved["units"][1]["source_text"] == _RV_NOVEL
+        assert shot in saved["units"][1]["text"]
+        assert "本镜参考：@[张三（值夜人）]" in saved["units"][1]["text"]
 
 
 async def test_split_reference_video_units_happy_derives_structure(

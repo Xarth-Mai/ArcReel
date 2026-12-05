@@ -27,6 +27,7 @@ from lib.artifacts.visual_artifact_provenance import (
 from lib.asset_library.generation_inputs import ReferenceAssetChoice, ReferenceImageSource, reference_image_sources
 from lib.backends.backend_runtime import read_video_image_slots
 from lib.backends.provider_assets import ProviderInputImageRejectedError
+from lib.backends.video_frame_slots import validate_video_prompt_length
 from lib.config.resolver import VideoGenerationType
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.db.base import DEFAULT_USER_ID
@@ -342,7 +343,7 @@ async def execute_reference_video_task(
         hydration,
     ) = await run_sync_transaction(_load)
 
-    from lib.script.storyboard_sequence import segment_storyboards_enabled
+    from lib.script.storyboard_sequence import segment_prompt_limit, segment_storyboards_enabled
 
     execution_generation_type = reference_video_bucket(
         with_references=bool(segment_storyboards_enabled(project) or hydration.available or hydration.unreadable_files)
@@ -433,6 +434,10 @@ async def execute_reference_video_task(
         request_references=[entry.reference for entry in constrained_entries],
     )
     rendered_prompt = rendered.prompt
+    if segment_storyboards_enabled(project):
+        snapshot = request_facts.request_snapshot
+        limit = segment_prompt_limit(snapshot.effective.get("max_prompt_chars") if snapshot else None)
+        validate_video_prompt_length(rendered_prompt, limit=limit, provider=actual_provider_id, model=model_name)
     reference_audio_files, reference_audio_targets = _build_reference_audio_wiring(
         rendered, audio_paths, reference_audio_per_image=voice_settings.requires_reference_image
     )

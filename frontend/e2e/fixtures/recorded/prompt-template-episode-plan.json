@@ -98,6 +98,8 @@
           "text/episode_plan",
           "text/narration_prompt_authoring",
           "text/narration_script_plan",
+          "text/reference_video_direction_quality",
+          "text/reference_video_episode_direction",
           "text/reference_video_prompt_authoring",
           "text/reference_video_script_plan"
         ]
@@ -128,7 +130,7 @@
       },
       {
         "name": "text/episode_plan/outline_rule/drama/novel",
-        "source": "- 每一集另给出 story_beats（本集故事节点列表，按顺序）与 next_episode_teaser（下集预告语；最后一集若后续未知可为 null）。",
+        "source": "- 每一集另给出 story_beats（本集故事节点列表，按顺序）与 next_episode_teaser（下集预告语；最后一集若后续未知可为 null）。\n- 用可拍的行动和反应写故事节点。开场尽早让观众看见或听见谁想要什么、什么在阻挡他；后续按压力、选择、行动及后果串出因果链。集尾落在行动改变的局势、有代价的决定或即将发生的具体威胁。\n- 原文写到人物获得新能力、工具或关键信息时，继续找它首次被使用、遇到阻力或产生后果的情节，再判断这一拍在哪里收束。按完整行动链与实际可拍内容划分集数，可以章内收束或跨章。\n- 用必要对白、行动和观众看懂因果所需的反应估计每集篇幅。多个信息能通过同一场调度交代时合成一场；对白密集或选择有代价时给表演留时间。按本集的戏剧进展和集尾落点决定范围，生成任务和镜头数留给后续阶段。\n",
         "protected": false,
         "referenced_by": [
           "text/episode_plan"
@@ -136,7 +138,7 @@
       },
       {
         "name": "text/episode_plan/outline_rule/drama/screenplay",
-        "source": "- 每一集另给出 story_beats（本集故事节点列表，按顺序）与 next_episode_teaser（下集预告语；最后一集若后续未知可为 null）；剧本已写明本集节点 / 下集预告时照搬其原文，未写明再自行提炼。",
+        "source": "- 每一集另给出 story_beats（本集故事节点列表，按顺序）与 next_episode_teaser（下集预告语；最后一集若后续未知可为 null）；剧本已写明本集节点 / 下集预告时照搬其原文，未写明再自行提炼。\n- 剧本未分集时，按人物目标、压力、选择、行动及后果组织可拍的因果链。选择尽早出现具体冲突的开场，集尾落在行动改变的局势、有代价的决定或即将发生的具体威胁；读到新能力、工具或信息的首次运用、阻力或后果，再按完整节拍切分。已有作者分集时只据原稿提炼，不移动切点。\n- 剧本未分集时，根据对白与动作的自然时长、观众理解因果所需的反应及局势变化判断本集范围；动作与对白可以在同一场同时发生，视频任务与镜头数由后续阶段决定。\n",
         "protected": false,
         "referenced_by": [
           "text/episode_plan"

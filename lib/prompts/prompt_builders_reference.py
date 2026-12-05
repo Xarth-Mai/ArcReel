@@ -16,8 +16,63 @@ from lib.infra.text_metrics import reading_unit_noun
 from lib.prompts.prompt_builders_script import outline_slot, overview_slot, project_asset_appearances
 from lib.prompts.prompt_rules.asset_appearance import asset_reference_names
 from lib.prompts.prompt_templates.builtin import builtin_templates
+from lib.script.reference_video.draft_validation import (
+    dialogue_spoken_seconds,
+    normative_lines,
+    render_source_anchor_lines,
+)
 from lib.script.script_models import get_generated_assets
 from lib.speech.speech_rate import speech_rate_units_per_second
+
+
+def build_episode_direction_prompt(
+    *,
+    novel_text: str,
+    project_overview: dict,
+    episode_outline: dict | None,
+    characters: dict,
+    style: str,
+    aspect_ratio: str,
+    target_language: str,
+    instructions: str | None,
+) -> str:
+    return builtin_templates.render(
+        "text/reference_video_episode_direction",
+        novel_text=novel_text,
+        project_overview=overview_slot(project_overview),
+        episode_outline=outline_slot(episode_outline),
+        character_names=asset_reference_names("character", characters),
+        style=style,
+        aspect_ratio=aspect_ratio,
+        target_language=target_language,
+        instructions=instructions,
+    )
+
+
+def render_episode_direction(
+    direction: dict,
+    *,
+    include_shots: bool = True,
+    source_language: str | None = None,
+    speech_rate_override: float | None = None,
+) -> str:
+    count = sum(len(scene["shots"]) for scene in direction["scenes"])
+    lines = [f"全剧镜头范围 D1–D{count}，共 {count} 镜", direction["arc"]]
+    number = 0
+    for scene in direction["scenes"]:
+        end = number + len(scene["shots"])
+        lines.append(f"\n## {scene['title']}（D{number + 1}–D{end}）\n{scene['staging']}")
+        if include_shots:
+            for index, shot in enumerate(scene["shots"], start=number + 1):
+                speech = normative_lines(shot)
+                estimate = ""
+                if speech:
+                    modes = dict.fromkeys("现场台词" if speaker else "后期独白" for _, speaker, _ in speech)
+                    seconds = dialogue_spoken_seconds(shot, source_language, speech_rate_override)
+                    estimate = f"（发声：{'、'.join(modes)}，自然语速约 {seconds:.1f} 秒）"
+                lines.append(f"[D{index}]{estimate} {shot}")
+        number = end
+    return "\n".join(lines)
 
 
 def _candidate_names(characters: dict | None, scenes: dict | None, props: dict | None) -> dict:
@@ -56,6 +111,7 @@ def build_reference_units_split_prompt(
     episode_outline: dict | None = None,
     next_episode_outline: dict | None = None,
     instructions: str | None = None,
+    director_plan: str | None = None,
 ) -> str:
     """Step-1 video_unit 拆分 prompt：源文 → 扁平 unit 表（时长 + 原文锚 + 引用语法正文）。
 
@@ -87,6 +143,7 @@ def build_reference_units_split_prompt(
         episode_outline / next_episode_outline: 分集账本大纲（``episode_outline_context``
             的返回值），用于约束本集内容边界；为 None 时不插入该段。
         instructions: 附加指令正文；空 / None 时不渲染该分节。
+        director_plan: 整板路线先产出的跨场镜头序列；仅在执行分组时注入。
     """
     normalized_durations = sorted({int(d) for d in supported_durations})
     if not normalized_durations:
@@ -126,7 +183,7 @@ def build_reference_units_split_prompt(
         project_overview=overview_slot(project_overview),
         assets=project_asset_appearances(characters, scenes, props),
         **_candidate_names(characters, scenes, props),
-        novel_text=novel_text,
+        novel_text=render_source_anchor_lines(novel_text) if director_plan else novel_text,
         episode_outline=outline_slot(episode_outline),
         next_episode_outline=outline_slot(next_episode_outline),
         episode=episode,
@@ -136,12 +193,13 @@ def build_reference_units_split_prompt(
         speech_rate=f"{speech_rate:g}",
         speech_unit=reading_unit_noun(source_language),
         max_duration=max_duration,
-        max_reference_images=max_reference_images,
+        max_reference_images=str(max_reference_images) if max_reference_images is not None else None,
         max_speakers=reference_max_speakers if reference_max_speakers == text_max_speakers else None,
         reference_max_speakers=reference_max_speakers if reference_max_speakers != text_max_speakers else None,
         text_max_speakers=text_max_speakers if reference_max_speakers != text_max_speakers else None,
         episode_target_duration=episode_target_duration,
         instructions=instructions,
+        director_plan=director_plan,
     )
 
 
@@ -156,6 +214,8 @@ def render_reference_units_for_prompt_authoring(units: list[dict], *, episode_un
         uid = unit["unit_id"]
         block = f"#### unit {uid}（时长 {duration}s）\n{body}"
         if episode_units is not None:
+            if source_text := unit.get("source_text"):
+                block += f"\n\n原文校对片段（只读，不输出）：\n{source_text}"
             board = "已绑定" if get_generated_assets(unit).get("storyboard_image") else "待绑定"
             block += f"\n\n整张故事板：{board}，画格按本段镜号对应"
             index = positions[uid]
@@ -190,6 +250,8 @@ def build_reference_video_prompt(
     target_language: str = "中文",
     instructions: str | None = None,
     episode_units: list[dict] | None = None,
+    max_prompt_chars: int | None = None,
+    director_context: str | None = None,
 ) -> str:
     """构建参考生视频 prompt_authoring（提示词编写）的 LLM Prompt。
 
@@ -218,5 +280,7 @@ def build_reference_video_prompt(
         segment_storyboards=episode_units is not None,
         episode=episode,
         max_refs=str(max_refs) if max_refs is not None else None,
+        max_prompt_chars=max_prompt_chars,
+        director_context=director_context,
         instructions=instructions,
     )

@@ -90,6 +90,22 @@ async def test_inspecting_current_versions_returns_one_contact_sheet_image_per_u
         assert _dominant(envelope.images[sheet["image"] - 1].data) == expected
 
 
+async def test_cut_review_returns_displayed_frames_and_refuses_out_of_range_times(tmp_path: Path) -> None:
+    ctx = _harness(tmp_path, ["E1S01"])
+    _install(ctx, "E1S01", "red")
+
+    outcome, envelope = await _inspect(ctx, {"unit_ids": ["E1S01"], "at_seconds": [1, 0, 0.51, 0.52, 0.501]})
+    assert outcome.problem is None
+    unit = envelope.structured["inspect_video_units"]["units"][0]
+    assert unit["sheets"][0]["times"] == [0.0, 0.48, 0.52, 0.96]
+
+    outcome, envelope = await _inspect(ctx, {"unit_ids": ["E1S01"], "at_seconds": [1.1]})
+    assert outcome.problem is None
+    unit = envelope.structured["inspect_video_units"]["units"][0]
+    assert unit["status"] == "time_out_of_range"
+    assert not envelope.images
+
+
 async def test_naming_an_older_version_shows_that_versions_picture(tmp_path: Path) -> None:
     ctx = _harness(tmp_path, ["E1S01"])
     _install(ctx, "E1S01", "red")

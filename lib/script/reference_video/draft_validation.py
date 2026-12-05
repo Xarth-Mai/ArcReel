@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Collection, Container
+from collections.abc import Collection, Container, Iterable
 from typing import Any
 
 from lib.project.asset_types import asset_name_comparison_key
@@ -36,6 +36,14 @@ SPEECH_OVERFLOW_TOLERANCE = 0.20
 _SHOT_MARKER = re.compile(
     r"^[ \t]*\[Shot ([1-9][0-9]*)\](?:[ \t]+At[ \t]+([0-9]{2}:[0-9]{2}\.[0-9]{3}))?", re.MULTILINE
 )
+_DIRECTOR_SHOT_ID = re.compile(r"\[D([1-9][0-9]*)\]")
+_PLANNED_SHOT_REFS = re.compile(r"(?m)^[ \t]*本镜参考：[^\r\n]+")
+_PLAN_INLINE_MARKER = re.compile(
+    r'(?P<literal>@\[[^\]\r\n]*\]|\{[^{}]*\}|｛[^｛｝]*｝|“[^”\r\n]*”|"[^"\r\n]*")'
+    r"|(?<=[^ \t\r\n])[ \t]*(?=\[Shot [1-9][0-9]*\][ \t]+(?:At[ \t]+)?[0-9]{2}:[0-9]{2}\.[0-9]{3}\b"
+    r"|(?:故事板定格|本镜末态|段末交接|可交接状态|下一段接手状态|台本)[:：])"
+)
+_PLAN_SHOT_RANGE = re.compile(r"(?m)^([ \t]*\[Shot [1-9][0-9]*\])[ \t]+(?=[0-9]{2}:[0-9]{2}\.[0-9]{3}\b)")
 _V3_SECTIONS = (
     "summary",
     "retention_analysis",
@@ -356,6 +364,19 @@ def validate_dialogue_load(
         )
 
 
+def canonicalize_reference_plan_lines(text: str) -> str:
+    """恢复生成稿压平的镜头行和故事板定格行，保留台词与时码。"""
+    text = _PLAN_INLINE_MARKER.sub(lambda marker: marker["literal"] or "\n", text)
+    return _PLAN_SHOT_RANGE.sub(r"\1 At ", text)
+
+
+def canonicalize_registered_dialogue(text: str, names: Iterable[str]) -> str:
+    text = re.sub(r"@[ \t]+(?=\[[^\]\n]+\][ \t]*[:：]?[ \t]*\{)", "@", text)
+    for name in names:
+        text = text.replace(f"@{name}{{", f"@[{name}]{{")
+    return re.sub(r"@([^\s@\[\]{}，。；：！？:]+)(?=\{)", r"@[\1]", text)
+
+
 def validate_shot_timeline(label: str, text: str, duration_seconds: int) -> None:
     markers = list(_SHOT_MARKER.finditer(text))
     if not any(marker[2] for marker in markers):
@@ -381,6 +402,7 @@ def validate_shot_timeline(label: str, text: str, duration_seconds: int) -> None
             code="shot_timeline_invalid",
             label=label,
             line=text.count("\n", 0, marker.start()),
+            params={"label": label, "number": number, "duration": duration_seconds},
         )
 
 
@@ -399,6 +421,103 @@ def assert_shot_markers_preserved(label: str, script_plan_text: str, prompt_auth
         )
 
 
+def validate_director_shot_packing(director_shots: list[str], units: list[dict]) -> None:
+    packed_shots: list[str] = []
+    for unit in units:
+        text = canonicalize_reference_plan_lines(unit["text"])
+        validate_shot_timeline("导演镜头分组", text, unit["duration_seconds"])
+        markers = list(_SHOT_MARKER.finditer(text))
+        if not markers or any(not marker[2] for marker in markers):
+            raise ValueError("导演镜头分组要求每镜有段内时码")
+        for index, marker in enumerate(markers):
+            end = markers[index + 1].start() if index + 1 < len(markers) else len(text)
+            shot = text[marker.start() : end]
+            expected_id = f"D{len(packed_shots) + 1}"
+            if re.findall(r"\[(D[1-9][0-9]*)\]", shot.splitlines()[0]) != [expected_id]:
+                raise ValueError(f"导演镜头分组缺少或重排了镜号 [{expected_id}]")
+            packed_shots.append(shot)
+    if len(packed_shots) != len(director_shots):
+        raise ValueError(f"导演镜头分组改变了全剧镜头数量（{len(director_shots)} → {len(packed_shots)}）")
+    for number, (planned, packed) in enumerate(zip(director_shots, packed_shots, strict=True), start=1):
+        assert_dialogue_preserved(f"导演镜头 D{number}", planned, packed)
+    assert_dialogue_preserved("整集导演镜头", "\n".join(director_shots), "\n".join(unit["text"] for unit in units))
+
+
+def source_anchor_lines(source: str) -> list[str]:
+    return [line for line in source.split("\n") if line.strip()]
+
+
+def render_source_anchor_lines(source: str) -> str:
+    return "\n".join(f"L{index}: {line}" for index, line in enumerate(source_anchor_lines(source), 1))
+
+
+def render_direction_coverage(direction: dict | None, text: str) -> str:
+    shot_ids = {
+        int(number)
+        for marker in _SHOT_MARKER.finditer(text)
+        for number in _DIRECTOR_SHOT_ID.findall(text[marker.end() :].split("\n", 1)[0])
+    }
+    lines = []
+    for beat in (direction or {}).get("coverage", []):
+        local = [f"D{number}" for number in beat["shots"] if number in shot_ids]
+        if beat["required"] and local:
+            lines.append(f"L{beat['source_line']}｜{'、'.join(local)}｜{beat['fact']}")
+    return "\n".join(lines)
+
+
+def project_director_shot_packing(
+    director_shots: list[str],
+    placements: list[dict],
+    source_lines: list[str],
+    source_language: str | None = None,
+    speech_rate_override: float | None = None,
+) -> list[dict]:
+    ordered = [shot["number"] for unit in placements for shot in unit["shots"]]
+    if ordered != list(range(1, len(director_shots) + 1)):
+        raise ValueError(f"生成分组改变了整集导演镜序：{ordered}")
+
+    projected = []
+    for unit in placements:
+        source_line = unit["source_line"]
+        if not 1 <= source_line <= len(source_lines):
+            raise ValueError(f"生成分组引用了不存在的原文行 L{source_line}")
+        lines = [unit["setup"]]
+        speech_windows = [
+            (shot["number"], shot["start_ms"], needed)
+            for shot in unit["shots"]
+            if (
+                needed := dialogue_spoken_seconds(
+                    director_shots[shot["number"] - 1], source_language, speech_rate_override
+                )
+            )
+        ]
+        end_times = [start for _, start, _ in speech_windows[1:]] + [unit["duration_seconds"] * 1000]
+        for (number, start_ms, needed), end_ms in zip(speech_windows, end_times, strict=False):
+            window_seconds = (end_ms - start_ms) / 1000
+            if needed > window_seconds * (1 + SPEECH_OVERFLOW_TOLERANCE):
+                raise ValueError(f"导演镜头 D{number} 的原对白可用 {window_seconds:g} 秒，自然发声约需 {needed:.1f} 秒")
+        for local_number, shot in enumerate(unit["shots"], start=1):
+            number = shot["number"]
+            planned = director_shots[number - 1]
+            seconds, millis = divmod(shot["start_ms"], 1000)
+            minutes, seconds = divmod(seconds, 60)
+            lines.append(f"[Shot {local_number}] At {minutes:02}:{seconds:02}.{millis:03}, [D{number}]")
+            lines.append(planned)
+            if references := shot.get("references"):
+                lines.append("本镜参考：" + "、".join(f"@[{name}]" for name in dict.fromkeys(references)))
+            lines.append(f"故事板定格：{shot['frame']}")
+        lines.append(f"段末交接：{unit['handoff']}")
+        projected.append(
+            {
+                "text": "\n".join(lines),
+                "duration_seconds": unit["duration_seconds"],
+                "source_text": source_lines[source_line - 1],
+            }
+        )
+    validate_director_shot_packing(director_shots, projected)
+    return projected
+
+
 def validate_v3_storyboard_prompt(label: str, text: str, duration_seconds: int) -> None:
     pattern = "|".join(map(re.escape, _V3_SECTIONS))
     sections = list(re.finditer(rf"^[ \t]*({pattern})(?=[:：]|\s+—|\s*$)", text, re.MULTILINE))
@@ -407,11 +526,17 @@ def validate_v3_storyboard_prompt(label: str, text: str, duration_seconds: int) 
             f"{label} 请按规定顺序写齐 V3 小节：{'、'.join(_V3_SECTIONS)}",
             code="v3_sections_invalid",
             label=label,
+            params={"label": label, "sections": "、".join(_V3_SECTIONS)},
         )
     execution = text[sections[5].end() : sections[6].start()]
     shots = list(_SHOT_MARKER.finditer(execution))
     if not shots:
-        raise DraftViolation(f"{label} 的 SHOT EXECUTION 缺少逐镜正文", code="v3_shots_missing", label=label)
+        raise DraftViolation(
+            f"{label} 的 SHOT EXECUTION 缺少逐镜正文",
+            code="v3_shots_missing",
+            label=label,
+            params={"label": label},
+        )
     validate_shot_timeline(label, execution, duration_seconds)
     ends = [shot.start() for shot in shots[1:]] + [len(execution)]
     for shot, end in zip(shots, ends, strict=True):
@@ -422,21 +547,26 @@ def validate_v3_storyboard_prompt(label: str, text: str, duration_seconds: int) 
                 f"{label} 的第 {shot[1]} 镜缺少：{'、'.join(missing)}",
                 code="v3_shot_fields_missing",
                 label=label,
+                params={"label": label, "number": shot[1], "fields": "、".join(missing)},
             )
 
 
 def canonicalize_v3_shot_headings(plan: str, text: str) -> str:
-    """恢复模型压平的 V3 换行，沿用定稿镜号和时码。"""
+    """恢复 V3 换行并带入定稿镜号、时码与绑定。"""
     normalized = _V3_INLINE_MARKER.sub(
         lambda m: "\n" + m[1] if m[1] and m.start() and text[m.start() - 1] not in "\r\n" else m[0], text
     )
-    expected = _SHOT_MARKER.findall(plan)
+    expected = list(_SHOT_MARKER.finditer(plan))
+    if _PLANNED_SHOT_REFS.search(plan):
+        normalized = _PLANNED_SHOT_REFS.sub("", normalized)
     actual = list(_V3_SHOT_HEADING.finditer(normalized))
-    if not expected or [s[0] for s in expected] != [s[1] for s in actual]:
+    if not expected or [s[1] for s in expected] != [s[1] for s in actual]:
         return normalized
 
     edits = []
-    for (number, cut), row in zip(expected, actual, strict=True):
+    shot_ends = [marker.start() for marker in expected[1:]] + [len(plan)]
+    for marker, end, row in zip(expected, shot_ends, actual, strict=True):
+        number, cut = marker.groups()
         tail = row[2]
         start = _V3_SHOT_START.match(tail)
         if start:
@@ -446,10 +576,22 @@ def canonicalize_v3_shot_headings(plan: str, text: str) -> str:
                 return normalized
             tail = tail[start.end() :]
         prefix = f"[Shot {number}] At {cut}," if cut else f"[Shot {number}]"
-        edits.append((row.start(), row.end(), f"{prefix} {tail.strip()}".rstrip()))
+        director_id = _DIRECTOR_SHOT_ID.search(plan[marker.end() :].split("\n", 1)[0])
+        if director_id:
+            prefix += f" {director_id[0]}"
+            tail = _DIRECTOR_SHOT_ID.sub("", tail)
+        header = f"{prefix} {tail.strip()}".rstrip()
+        if refs := _PLANNED_SHOT_REFS.search(plan, marker.end(), end):
+            header += "\n" + refs[0].strip()
+        edits.append((row.start(), row.end(), header))
     for start, end, item in reversed(edits):
         normalized = normalized[:start] + item + normalized[end:]
     return normalized
+
+
+def format_dialogue_line(line: tuple[str, str, str]) -> str:
+    _, speaker, spoken = line
+    return f"@[{speaker}]{{{spoken}}}" if speaker else f"{{{spoken}}}"
 
 
 def assert_dialogue_preserved(label: str, script_plan_text: str, prompt_authoring_text: str) -> None:
@@ -459,10 +601,6 @@ def assert_dialogue_preserved(label: str, script_plan_text: str, prompt_authorin
     重排一律响亮失败，不静默接受——台词不配画面时正确的出路是报错回到 script_plan，而不是让 prompt_authoring
     自行把台词改成好配的样子。
     """
-
-    def _speech_syntax(line: tuple[str, str, str]) -> str:
-        _kind, speaker, spoken = line
-        return f"@[{speaker}]{{{spoken}}}" if speaker else f"{{{spoken}}}"
 
     before = normative_lines(script_plan_text)
     after = normative_lines(prompt_authoring_text)
@@ -483,7 +621,12 @@ def assert_dialogue_preserved(label: str, script_plan_text: str, prompt_authorin
                 f"现：{new[1] or '画外音'}「{new[2]}」）；prompt_authoring 只做提示词编写，台词须逐字保留",
                 code="dialogue_rewritten",
                 label=label,
-                params={"label": label, "index": index, "before": _speech_syntax(old), "after": _speech_syntax(new)},
+                params={
+                    "label": label,
+                    "index": index,
+                    "before": format_dialogue_line(old),
+                    "after": format_dialogue_line(new),
+                },
             )
 
 
@@ -493,6 +636,7 @@ __all__ = [
     "DraftViolations",
     "assert_dialogue_preserved",
     "assert_shot_markers_preserved",
+    "canonicalize_reference_plan_lines",
     "collect_violations",
     "dialogue_speakers",
     "dialogue_spoken_seconds",

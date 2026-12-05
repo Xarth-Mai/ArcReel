@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from typing import cast
 
 from openai import AsyncOpenAI, Omit
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -393,13 +394,13 @@ class SubscriptionTextBackend:
 
     @property
     def capabilities(self) -> set[TextCapability]:
-        return {TextCapability.TEXT_GENERATION, TextCapability.STRUCTURED_OUTPUT}
+        return {TextCapability.TEXT_GENERATION, TextCapability.STRUCTURED_OUTPUT, TextCapability.VISION}
 
     async def generate(self, request: TextGenerationRequest) -> TextGenerationResult:
         async with AsyncOpenAI(
             api_key=self.session.access_token,
             base_url="https://api.openai.com/v1",
-            default_headers={"OpenAI-Organization": Omit(), "OpenAI-Project": Omit()},
+            default_headers=cast(Mapping[str, str], {"OpenAI-Organization": Omit(), "OpenAI-Project": Omit()}),
             max_retries=0,
             http_client=self.session.http_client(),
         ) as client:
@@ -414,9 +415,10 @@ def _build_text(spec: TextAssemblySpec) -> TextBackend:
     if isinstance(spec, SubscriptionTextSpec):
         backend: TextBackend = SubscriptionTextBackend(model, spec.session)
     elif isinstance(spec, CustomTextSpec):
-        backend = spec.build_backend(spec.connection, model, spec.paths)
-        if not isinstance(backend, CustomTextBackend):
+        custom_backend = spec.build_backend(spec.connection, model, spec.paths)
+        if not isinstance(custom_backend, CustomTextBackend):
             raise ValueError(f"expected text endpoint: {spec.endpoint}")
+        backend = custom_backend
     else:
         backend = build_builtin_text(
             spec.config, model, spec.snapshot.provider_id, spec.registry_backend, endpoint=spec.endpoint

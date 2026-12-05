@@ -5,6 +5,7 @@
 """
 
 import json as _json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -801,6 +802,27 @@ async def test_conversion_reads_legacy_script_plan_draft_without_source_text(pla
     assert list(_formal_units(project)) == ["E1U1"]
 
 
+async def test_director_context_survives_script_confirmation(plan_only_reference_project: Path):
+    project = plan_only_reference_project
+    settings_path = project / "project.json"
+    settings = _json.loads(settings_path.read_text())
+    settings_path.write_text(_json.dumps({**settings, "grid_storyboard": True}))
+    direction = {
+        "arc": "原先隔门听声，后来走进同一空间",
+        "scenes": [{"title": "门口", "staging": "门里门外由铜铃声相连", "shots": ["侧拍扶门"]}],
+    }
+    unit = {**SCRIPT_PLAN_UNIT, "source_text": "原文"}
+    _write_script_plan(project, _json.dumps({"units": [unit], "direction": direction}))
+
+    await _materialize(ScriptGenerator(project))
+
+    assert _json.loads(_script_path(project).read_text())["direction"] == direction
+    prompt = await ScriptGenerator(project).build_prompt(episode=1)
+    assert direction["arc"] in prompt
+    assert "门里门外由铜铃声相连" in prompt
+    assert "原文校对片段（只读，不输出）：\n原文" in prompt
+
+
 @pytest.mark.asyncio
 async def test_reference_script_plan_legacy_md_prompts_resplit(plan_only_reference_project: Path):
     """仅存在结构化前的旧 .md 拆分表时，给出明确的「重跑拆分」提示而非笼统缺文件错误。"""
@@ -1129,7 +1151,10 @@ async def test_reference_authoring_retries_when_a_planned_shot_is_dropped(refere
     assert _formal_units(reference_project)["E1U01"]["text"] == authored
 
 
-async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_structure(reference_project):
+@pytest.mark.parametrize("defect", ["missing_sections", "summary_only", "over_budget", "workflow_budget"])
+async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_structure(
+    reference_project, set_video_request_facts, defect
+):
     settings_path = reference_project / "project.json"
     settings = _json.loads(settings_path.read_text(encoding="utf-8"))
     settings_path.write_text(_json.dumps({**settings, "grid_storyboard": True}), encoding="utf-8")
@@ -1151,16 +1176,54 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
         "Negative prompt: 无字幕。\noverall_soundscape: 木门回声。\nnon_diegetic_music: None."
     )
     generator = _idle_generator()
-    generator.generate.side_effect = [
-        MagicMock(text=_prompt_authoring_response(plan)),
-        MagicMock(text=_prompt_authoring_response(v3.replace("\n", " "))),
-    ]
+    budget_candidate: tuple[str, int] | None = None
+    if defect == "summary_only":
+        _write_formal_units(
+            reference_project,
+            [
+                {**SCRIPT_PLAN_UNIT, "text": v3, "duration_seconds": 15},
+                {**SCRIPT_PLAN_UNIT, "unit_id": "E1U02", "text": "下段从扶住门把接起", "pending_authoring": False},
+            ],
+        )
+        first_text, second_text = _prompt_authoring_response("summary: 扶门。"), v3
+    else:
+        candidate = plan
+        if defect in {"over_budget", "workflow_budget"}:
+            from lib.custom_provider.capabilities import custom_video_snapshot
+
+            provider_limit = 1500 if defect == "over_budget" else 9000
+            expected_limit = min(provider_limit, 7000)
+            candidate = v3.replace("木门回声。", "木门回声。" + "回" * (expected_limit - len(v3)))
+            budget_candidate = (candidate, expected_limit)
+            snapshot = custom_video_snapshot(
+                model_id="viduq3-turbo", endpoint="vidu-video-q3-turbo", overrides={"max_prompt_chars": provider_limit}
+            )
+            if defect == "workflow_budget":
+                snapshot = replace(snapshot, effective={**snapshot.effective, "max_prompt_chars": provider_limit})
+            assert len(candidate) == expected_limit
+            set_video_request_facts(
+                make_video_request_facts(route="reference_video", generation_type="r2v", request_snapshot=snapshot)
+            )
+        first_text = _prompt_authoring_response(candidate)
+        second_text = (
+            v3 if defect in {"over_budget", "workflow_budget"} else _prompt_authoring_response(v3.replace("\n", " "))
+        )
+    generator.generate.side_effect = [MagicMock(text=first_text), MagicMock(text=second_text)]
     await ScriptGenerator(reference_project, generator=generator).generate(1)
     assert generator.generate.await_count == 2
-    first, second = (call.args[0].prompt for call in generator.generate.await_args_list)
-    assert "只读衔接参考（后段开场 E1U02" in first
-    assert "整张故事板：待绑定" in first
-    assert "v3_sections_invalid" in second
+    first, second = (call.args[0] for call in generator.generate.await_args_list)
+    assert "只读衔接参考（后段开场 E1U02" in first.prompt
+    assert "整张故事板：待绑定" in first.prompt
+    if defect == "summary_only":
+        assert second.response_schema is None
+        assert v3 in second.prompt
+    elif budget_candidate is not None:
+        candidate, expected_limit = budget_candidate
+        assert second.response_schema is None
+        assert candidate in second.prompt
+        assert f"上限 {expected_limit}" in second.prompt, second.prompt[:450]
+    else:
+        assert "v3_sections_invalid" in second.prompt
     assert _formal_units(reference_project)["E1U01"]["text"] == v3
     assert _formal_units(reference_project)["E1U02"]["text"] == "下段从扶住门把接起"
 

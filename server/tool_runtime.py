@@ -1395,11 +1395,18 @@ class GenerateScriptPlanRequest(BaseModel):
         default=None, description="仅接受本集规范集原文路径 source/episode_N.txt，可省略"
     )
     instructions: _TextInstructions | SkipJsonSchema[None] = None
+    repair_revision: str | SkipJsonSchema[None] = Field(
+        default=None, description="按当前脚本规划的 revision 预审并定向返修现有导演稿，仅用于 Segment 故事板短剧"
+    )
     dry_run: bool = Field(default=False, description=_DRY_RUN_DESCRIPTION)
 
     def text_request(self) -> TextGenerationRequest:
         return TextGenerationRequest(
-            episode=self.episode_id, source=self.source, instructions=self.instructions, dry_run=self.dry_run
+            episode=self.episode_id,
+            source=self.source,
+            instructions=self.instructions,
+            dry_run=self.dry_run,
+            repair_revision=self.repair_revision,
         )
 
 
@@ -1456,6 +1463,10 @@ async def generate_script_plan(
     try:
         project = await asyncio.to_thread(services.projects.load_project, scope.project_name)
         content_mode = project.get("content_mode", "narration")
+        if text_request.repair_revision is not None and (
+            content_mode != "drama" or not is_reference_video_project(project)
+        ):
+            raise TextGenerationError("定向返修需要 Segment 故事板短剧")
         if content_mode not in {"narration", "drama", "ad"}:
             raise TextGenerationError(f"不支持的创作类型: {content_mode}")
         await asyncio.to_thread(
@@ -4009,6 +4020,7 @@ async def execute_queued_text_task(
             rewrite=bool(payload.get("rewrite")),
             overwrite_revision=payload.get("overwrite_revision"),
             regenerate=bool(payload.get("regenerate")),
+            repair_revision=payload.get("repair_revision"),
         )
         handlers = {
             _TEXT_EPISODE_SCRIPT: ("generate_episode_script", generate_episode_script_handler),

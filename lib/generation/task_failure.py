@@ -43,6 +43,7 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "image_resolution_not_supported",
         "image_seedream_edits_unavailable",
         "ref_payload_floor_exceeded",
+        "segment_storyboard_audio_unbound",
         "video_capability_missing_t2v",
         "video_duration_invalid",
         "video_duration_not_supported",
@@ -55,7 +56,6 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "video_prompt_too_long",
         "video_reference_images_exceeded",
         "video_reference_images_required",
-        "video_reference_images_too_small",
         "video_reference_images_unreadable",
         "video_reference_images_unsupported",
         "video_reference_images_with_frames_unsupported",
@@ -89,6 +89,7 @@ REFERENCE_PROJECTION_FAILURE_CODES: frozenset[str] = frozenset(
         "video_capability_missing_i2v",
         "video_capability_missing_r2v",
         "video_capability_reference_unavailable",
+        "video_reference_images_too_small",
     }
 )
 

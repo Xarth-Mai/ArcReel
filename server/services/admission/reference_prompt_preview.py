@@ -4,12 +4,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from arcreel_market_core.video_backend_contract import VideoCapabilityError
+from lib.backends.video_frame_slots import validate_video_prompt_length
 from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE
 from lib.i18n import render_message
 from lib.i18n.display_names import DisplayNames
 from lib.script.reference_video.prompt_render import render_video_unit_prompt, resolve_reference_audio_paths
 from lib.script.reference_video.request_projection import ReferenceUnitRequestProjection
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
+from lib.script.storyboard_sequence import segment_prompt_limit, segment_storyboards_enabled
 
 
 def reference_prompt_preview_facts(
@@ -56,6 +59,21 @@ def reference_prompt_preview_facts(
     if rendered.unbound_audio:
         result["unavailable"] = "segment_storyboard_audio_unbound"
         result["unavailable_params"] = {"names": "、".join(rendered.unbound_audio)}
+        return result
+    snapshot = request_facts.request_snapshot
+    limit = snapshot.effective.get("max_prompt_chars") if snapshot else None
+    if segment_storyboards_enabled(project):
+        limit = segment_prompt_limit(limit)
+    try:
+        validate_video_prompt_length(
+            rendered.prompt,
+            limit=limit if type(limit) is int else None,
+            provider=request_facts.provider_id,
+            model=request_facts.model_id,
+        )
+    except VideoCapabilityError as exc:
+        result["unavailable"] = exc.code
+        result["unavailable_params"] = exc.params
         return result
     result["text"] = rendered.prompt
     result["references"] = [

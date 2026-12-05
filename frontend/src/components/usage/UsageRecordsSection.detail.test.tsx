@@ -323,8 +323,8 @@ describe("UsageRecordsSection detail", () => {
   it.each([
     {
       code: "ref_payload_floor_exceeded", params: {},
-      zh: "参考图过大或过多，压缩到最低画质仍超出供应商请求体上限，请减少参考图数量或降低分辨率后重试",
-      en: "Reference images are too large or too many; even compressed to the lowest quality they still exceed the provider's request size limit. Please reduce the number of reference images or their resolution and try again",
+      zh: "参考图过大或过多，已达到当前压缩限制。请减少参考图数量或优化图片文件大小后重试。",
+      en: "The reference images exceed the request size limit at the current compression limit. Use fewer references or optimize their file sizes and try again.",
     },
     {
       code: "ark_agent_plan_tts_unreachable", params: {},

@@ -823,6 +823,32 @@ class ReferenceVideoUnit(BaseModel):
         return self
 
 
+class SceneDirection(BaseModel):
+    model_config = _STRICT_CONFIG
+
+    title: str = Field(min_length=1)
+    staging: str = Field(min_length=1, description="场景目标、空间与走位、视角和出入场的视听衔接")
+    shots: list[str] = Field(min_length=1, description="按最终剪辑次序排列的一镜一条，发声用标准引用语法")
+
+
+class NarrativeBeat(BaseModel):
+    model_config = _STRICT_CONFIG
+
+    source_line: int = Field(ge=1)
+    fact: str = Field(min_length=1)
+    required: bool
+    shots: list[int]
+    evidence: str = Field(min_length=1)
+
+
+class EpisodeDirection(BaseModel):
+    model_config = _STRICT_CONFIG
+
+    arc: str = Field(min_length=1, description="整集的情绪与叙事弧线、主要视角和节奏")
+    scenes: list[SceneDirection] = Field(min_length=1, description="按观众看到的顺序排列的场次")
+    coverage: SkipJsonSchema[list[NarrativeBeat]] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+
 class ReferenceVideoScript(BaseModel):
     """参考生视频剧集脚本。
 
@@ -842,6 +868,7 @@ class ReferenceVideoScript(BaseModel):
     hook: SkipJsonSchema[str | None] = Field(default=None, description="集尾钩子（来自分集账本）")
     next_episode_teaser: SkipJsonSchema[str | None] = Field(default=None, description="下集预告语（来自分集账本）")
     video_units: list[ReferenceVideoUnit] = Field(description="视频单元列表")
+    direction: SkipJsonSchema[EpisodeDirection | None] = Field(default=None, description="确认的场次与整集镜序")
 
 
 def resolve_content_mode(script: dict[str, Any], project: dict[str, Any]) -> str:
@@ -882,6 +909,7 @@ class ReferenceScriptPlanDraft(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     units: list[ReferenceScriptPlanUnit] = Field(description="video_unit 列表")
+    direction: EpisodeDirection | None = Field(default=None, description="打包前的整集导演设计与镜头顺序")
     new_assets: list[PlanNewAsset] = Field(
         default_factory=list, description="本集规划引用的、尚未登记的角色 / 场景 / 道具及其处理决定"
     )
@@ -916,6 +944,28 @@ class ReferenceScriptPlanFlatDraft(BaseModel):
     new_assets: list[PlanNewAsset] = Field(
         default_factory=list, description="本集规划引用的、尚未登记的角色 / 场景 / 道具及其处理决定"
     )
+
+
+class DirectorShotPlacement(BaseModel):
+    model_config = _STRICT_CONFIG
+
+    number: int = Field(ge=1, description="整集导演镜号 D 后的整数")
+    start_ms: int = Field(ge=0, description="从该生成单元零点起算的镜头起点，单位毫秒")
+    frame: str = Field(min_length=1, description="该镜故事板定格的可见构图与证据")
+    references: list[Annotated[str, Field(pattern=r"^[^\]\r\n]+$")]] = Field(
+        default_factory=list, description="该镜实际入画且需要绑定的资产名，不加引用符号"
+    )
+
+
+class DirectedReferenceUnitPlacement(BaseModel):
+    model_config = _STRICT_CONFIG
+
+    duration_seconds: int = Field(ge=REFERENCE_UNIT_DURATION_RANGE[0], le=REFERENCE_UNIT_DURATION_RANGE[1])
+    source_line: int = Field(ge=1, description="定位主要动作的原文行号，由程序复制原文")
+    setup: str = Field(min_length=1, description="开场人物、空间和关键动作的可见状态")
+    shots: list[DirectorShotPlacement] = Field(min_length=1, description="连续且不重复的导演镜头")
+    handoff: str = Field(min_length=1, description="段末可见状态及相邻镜头的接续")
+    boundary_reason: str = Field(min_length=1, description="为何需要在末镜后另起生成任务，或本集在此结束")
 
 
 class ReferencePromptAuthoringFlatUnit(BaseModel):
@@ -1121,7 +1171,9 @@ def with_new_assets_field(model: type[BaseModel]) -> type[BaseModel]:
     )
 
 
-def build_reference_units_script_plan_model(supported_durations: list[int]) -> type[BaseModel]:
+def build_reference_units_script_plan_model(
+    supported_durations: list[int], *, director_shot_count: int | None = None
+) -> type[BaseModel]:
     """构造 unit 时长被 ``supported_durations`` 枚举硬约束的参考生视频 script_plan 模型（扁平形状）。
 
     unit 是一次生成调用的单元，拆分阶段决定的就是发给供应商的那个秒数，故枚举约束加在
@@ -1132,8 +1184,20 @@ def build_reference_units_script_plan_model(supported_durations: list[int]) -> t
     prompt_authoring 无对应工厂：它不产出时长，没有需要按能力收窄的枚举字段，直接用静态
     ``ReferenceAuthoringResponse``。
     """
+    unit_model: type[BaseModel] = ReferenceScriptPlanFlatUnit
+    if director_shot_count is not None:
+        shot = create_model(
+            "DirectorShotPlacement",
+            __base__=DirectorShotPlacement,
+            number=(_duration_literal(list(range(1, director_shot_count + 1))), Field(description="全剧导演镜号")),
+        )
+        unit_model = create_model(
+            "DirectedReferenceUnitPlacement",
+            __base__=DirectedReferenceUnitPlacement,
+            shots=(_list_of(shot), Field(min_length=1, description="连续且不重复的导演镜头")),
+        )
     unit = _constrained_duration_item(
-        ReferenceScriptPlanFlatUnit,
+        unit_model,
         _duration_literal(supported_durations),
         "该单元时长（秒），必须取 supported_durations 中的值",
     )

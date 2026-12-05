@@ -52,14 +52,15 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 用户按导演分镜方法推进参考生视频时，已提供的剧本作为输入。按以下顺序交付，结合 `get_workflow_plan` 检查各动作准入；默认交付文字分镜，用户要求做到哪一步就停在哪一步
 
-1. **完成文字分镜**：按 [generate-script](../generate-script/SKILL.md#从已有内容做导演分镜) 分镜并确认。未分到的集或场次记为未覆盖
-2. **列全剧资产图清单并出图**：用 `get_project_content` 确定集范围，读取各集已确认内容，与可读的原剧本和 `get_asset_sheet_status` 核对。按人物及造型衍生、场景、重要道具归并同一资产，列出名称、集和镜号、所需版本与已有或缺失状态。已有合格图直接复用，缺登记的资产按 [manage-project](../manage-project/SKILL.md) 补齐后，按清单分类型把缺图名称传给 `generate_assets`，逐项回读状态和版本。只覆盖部分集时说明实际范围
+1. **完成文字分镜**：按 [generate-script](../generate-script/SKILL.md#从已有内容做导演分镜) 分镜并确认。整板剧情项目的原生规划先保存完整场戏与跨场镜头，再按 H3 档位组织执行单元。以原文和整集方案复核观看视角、地标、行动因果、发声与情绪节拍，分组出错回到规划改，未分到的集或场次记为未覆盖
+2. **列全剧资产图清单并出图**：用 `get_project_content` 确定集范围，读取各集已确认内容，与可读的原剧本和 `get_asset_sheet_status` 核对。按场景和镜号盘点人物造型、场景和所有反复入镜、被使用或会变状态的物件。列稳定资产名、首次及全部出镜、所在位置或持有人、状态变化、是否需要独立参考图。固定背景陈设记录由哪张场景图锁定。出图前沿用已确认的项目画风；确实缺少画风时先确认一次。已有合格图直接复用，缺登记的资产按 [manage-project](../manage-project/SKILL.md) 补齐后，按清单分类型把缺图名称传给 `generate_assets`，逐项回读状态和版本。只覆盖部分集时说明实际范围
 3. **按分镜做故事板**：启用「Segment 故事板 + H3 REF2VA」后，资产图确认即调用 `generate_storyboards`。`segment_ids` 传 Segment 的 `unit_id`，省略时补缺。每段生成和保存一张整板，六镜用横版三列两行。核对人物造型、场景、道具和格位，整板作为 Picture 引用进入预览
-4. **编写 V3 提示词**：复核各 Clip 的故事板格位、实际附件和锁定台词后再调用 `generate_episode_script`。只有用户要求生成时，才继续提交后续视频任务
+4. **编写 V3 提示词**：复核各 Clip 的故事板格位、实际附件和锁定台词后再调用 `generate_episode_script`。提交 H3 前，先让独立审阅者按实际镜长顺看整集故事板或动态预演，复述哪里发生了什么、人物看见什么才作出行动、情绪是否在前后镜头累积。再对照原文、导演稿与对白窗定位漏镜和跳切；关键偏差修回最早出错的阶段后复审。由用户要求生成且预审通过时才提交本集视频
 
 ### 原生规划操作
 
 - **`prepare_script_plan`**：直接消费 `next_action.args.episode_id`、`script_plan_kind` 与 `required_artifact`（不要自行按模式反推），调用 `mcp__arcreel__generate_script_plan({"episode_id": N, ...})` 产出对应 `script_plan_*` 文件及 `new_assets`；局部修改用 `mcp__arcreel__get_script_plan_content` + `mcp__arcreel__patch_script_plan`。若 `next_action.args` 含 `expected_stale_script_plan_revision`，重建完成后必须调用 `mcp__arcreel__complete_script_plan_rebuild`。
+- 已保存的整板短剧导演稿存在叙事缺口时，从 `get_script_plan_content` 读取当前 `revision`，以 `generate_script_plan({"episode_id": N, "repair_revision": revision})` 发起定向返修。原生流程按原文、当前镜序和授权范围合并候选并独立复审；失败时沿用原规划，将复审的具体缺口带回相应制作阶段
 - **`confirm_script_plan`**：三种结构化 `script_plan`（`drama` / `narration` / `reference_video`）均须显式确认后才转为正式脚本。先向用户列出 `new_assets` 处理决定（需改用 `patch_script_plan` 的 `set_new_assets`），获同意后调用 `mcp__arcreel__confirm_script_review({"episode_id": N})`。若该集已有正式脚本（整集重做），先将 `script_overwrite_required` 返回的丢失清单转述给用户，获同意后再带 `overwrite_revision` 确认。
 - **`generate_script` / `author_prompts`**：按 [generate-script](../generate-script/SKILL.md) 调用 `mcp__arcreel__generate_episode_script` 补齐待编写条目的视觉层提示词（默认只补缺、保留手写内容）。内容确认后的正文修订一律在正式脚本上用 `mcp__arcreel__get_episode_script` + `mcp__arcreel__patch_episode_script` 完成（剧情改 `utterances` / `source_text`，旁白改 `novel_text`，参考生视频改 `text` / `source_text`）。
 
@@ -79,6 +80,8 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」派发 `review-images` 并将结论交用户确认。
 
 ## 6. `generate_videos` 与 `repair_video_units` / `patch_episode_script`
+
+采用本流程做完整视频时，按[样片、图文稿和交付验收](references/production-delivery.md)执行。先选从开头连续、合计约一分钟的完整 Segment（不足一分钟用全量），按原生准入生成并剪成样片。样片通过质检后，请用户只确认一次视频效果，确认后连续生成其余单元。用户已明确同意跳过样片确认时，仍先完成相同质检和记录。分批时在每个选定批次独立检查准入。用户只要求分镜、图或提示词稿时，止于要求的产物。
 
 - **修正脚本**：收到 `repair_video_units` 或 `patch_episode_script` 时，用 `mcp__arcreel__get_episode_script`（或直接用 `next_action.args.base_revision`）加一次 `mcp__arcreel__patch_episode_script` 批量修完 `requested_ids`，再按需点名重做。
 - **整批准入与档位确认**：只有 `steps[].admission.decision == "admitted"` 才入队；`confirm_request_duration` 按 `admission.confirmation.tiers[]` 向用户展示单元、档位与费用，获确认后带 `confirmed_request_durations` 重查计划与提交；`blocked` 时逐单元报告原因与 `action`，修完后整批重来，不拆批先跑一半。

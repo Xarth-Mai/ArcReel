@@ -233,6 +233,7 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "video_reference_audio_exceeded": GenerationAction.FIX_INPUT,
     "video_reference_audio_format_unsupported": GenerationAction.FIX_INPUT,
     "video_reference_audio_slots_insufficient": GenerationAction.FIX_INPUT,
+    "segment_storyboard_audio_unbound": GenerationAction.GENERATE_DEPENDENCY,
     "cascade_blocked_dependency": GenerationAction.GENERATE_DEPENDENCY,
     "image_reference_images_unreadable": GenerationAction.GENERATE_DEPENDENCY,
     "video_start_image_unreadable": GenerationAction.GENERATE_DEPENDENCY,

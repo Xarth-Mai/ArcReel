@@ -19,6 +19,7 @@ from typing import Any, Optional, cast
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from arcreel_market_core.video_backend_contract import VideoCapabilityError
 from lib.artifacts.artifact_activation import (
     ArtifactInputClaim,
     active_artifact_currency_resolver,
@@ -33,6 +34,7 @@ from lib.artifacts.artifact_provenance import (
 from lib.backends.providers import CallPurpose
 from lib.backends.text_backends.base import TextGenerationRequest, TextTaskType
 from lib.backends.text_generator import TextGenerator
+from lib.backends.video_frame_slots import validate_video_prompt_length
 from lib.config.resolver import ConfigResolver, VideoGenerationType, video_bucket_for_generation_mode
 from lib.db import async_session_factory
 from lib.episode.episode_ids import episode_title
@@ -65,7 +67,7 @@ from lib.prompts.prompt_builders_ad import (
     build_ad_reference_prompt_authoring_prompt,
     build_ad_shot_prompt_authoring_prompt,
 )
-from lib.prompts.prompt_builders_reference import build_reference_video_prompt
+from lib.prompts.prompt_builders_reference import build_reference_video_prompt, render_episode_direction
 from lib.prompts.prompt_builders_script import (
     build_drama_prompt,
     build_narration_prompt,
@@ -96,12 +98,14 @@ from lib.script.reference_video.draft_validation import (
     canonicalize_v3_shot_headings,
     dialogue_speakers,
     dialogue_spoken_seconds,
+    render_direction_coverage,
     validate_dialogue_load,
     validate_unit_text,
     validate_v3_storyboard_prompt,
     violation_items,
 )
 from lib.script.reference_video.duration_slots import resolve_duration_slot
+from lib.script.reference_video.prompt_render import render_video_unit_prompt, resolve_reference_audio_paths
 from lib.script.reference_video.request_projection import ReferenceUnitHydration
 from lib.script.reference_video.unit_capabilities import hydrate_reference_units
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
@@ -147,7 +151,7 @@ from lib.script.script_review import (
 )
 from lib.script.script_skeleton import resolve_declared_kind, resolve_kind_items, rewrite_episode_prefix
 from lib.script.script_structure_validator import validate_script_structure
-from lib.script.storyboard_sequence import segment_storyboards_enabled
+from lib.script.storyboard_sequence import segment_prompt_limit, segment_storyboards_enabled
 from lib.speech.speech_composition import require_script_unit_admitted
 from lib.speech.speech_rate import project_speech_rate_override
 from lib.video_runtime.resolution import read_video_request_facts
@@ -348,6 +352,7 @@ class ScriptGenerator:
         self.config_resolver = config_resolver
         self._script_plan_fingerprint: str | None = None
         self._script_plan_new_assets: object = None
+        self._script_plan_direction: dict | None = None
         self._artifact_basis: ArtifactBasisDescriptor | None = None
         self._script_plan_input_claim: ArtifactInputClaim | None = None
 
@@ -743,6 +748,7 @@ class ScriptGenerator:
         """
         self._script_plan_fingerprint = None
         self._script_plan_new_assets = None
+        self._script_plan_direction = None
         self._artifact_basis = None
         self._script_plan_input_claim = None
         plan_kind, plan_entries = await self._load_plan_entries_for_materialization(episode)
@@ -773,6 +779,8 @@ class ScriptGenerator:
         script_data = build_materialized_script(
             self.project_json, episode, plan_kind=plan_kind, plan_entries=plan_entries, title=None
         )
+        if self._script_plan_direction is not None:
+            script_data["direction"] = self._script_plan_direction
         items_key = plan_variant(plan_kind).skeleton_kind
         id_field = entry_id_field(plan_kind)
         previous = await asyncio.to_thread(formal_script_overwrite, self.project_path, self.project_json, episode)
@@ -1278,6 +1286,7 @@ class ScriptGenerator:
         except ValidationError as e:
             raise ValueError(f"script_plan_reference_units.json 结构校验失败: {e}") from e
 
+        self._script_plan_direction = draft.direction.model_dump() if draft.direction is not None else None
         units = [u.model_dump() for u in draft.units]
         if not units:
             raise ValueError("script_plan_reference_units.json units 为空")
@@ -1534,6 +1543,15 @@ class ScriptGenerator:
     ) -> str:
         segment_board = segment_storyboards_enabled(self.project_json)
         max_refs = self._resolve_max_refs(facts)
+        r2v = facts.result("r2v")
+        snapshot = r2v.request_snapshot if isinstance(r2v, VideoRequestFacts) else None
+        prompt_limit = snapshot.effective.get("max_prompt_chars") if snapshot else None
+        direction = targets.script.get("direction") if segment_board else None
+        context = render_episode_direction(direction, include_shots=False) if direction else None
+        if context:
+            coverage = render_direction_coverage(direction, "\n".join(str(unit["text"]) for unit in targets.entries))
+            if coverage:
+                context += "\n\n本批必须在所属镜号保留的叙事信息（用于核对，不写入送模标题）：\n" + coverage
         return build_reference_video_prompt(
             project_overview=self.project_json.get("overview", {}),
             style=self.project_json.get("style", ""),
@@ -1548,6 +1566,8 @@ class ScriptGenerator:
             target_language=self.project_json.get("source_language") or "中文",
             instructions=instructions,
             episode_units=list(targets.items) if segment_board else None,
+            max_prompt_chars=segment_prompt_limit(prompt_limit) if segment_board else None,
+            director_context=context,
         )
 
     @staticmethod
@@ -1598,6 +1618,8 @@ class ScriptGenerator:
         written: set[str] = set()
         failures: dict[str, dict[str, str]] = {}
         round_targets = targets
+        summary_only = False
+        over_budget_drafts: dict[str, str] = {}
         reason = ""
         conflict = "formal_revision_conflict: 正式脚本已变化，已停止写回"
         caps_changed = "视频模型配置已变化，已停止写回，请重新发起编写"
@@ -1619,22 +1641,53 @@ class ScriptGenerator:
                     break
                 require_current_capabilities(await asyncio.to_thread(self._load_project_json))
                 prompt = self._build_reference_prompt_authoring_prompt(episode, round_targets, facts, instructions)
-                if attempt:
+                plain_entry = None
+                if attempt and segment_storyboards_enabled(self.project_json) and len(round_targets.entries) == 1:
+                    entry = round_targets.entries[0]
+                    oversized = over_budget_drafts.get(entry["unit_id"])
+                    draft = oversized or (entry["text"] if summary_only else "")
+                    if draft.lstrip().startswith("summary:") and "\nSHOT EXECUTION" in draft:
+                        plain_entry = entry
+                        budget_feedback = failures[entry["unit_id"]]["message"] if oversized else ""
+                        prompt = (
+                            "下面是待精简的 V3 视频导演稿。直接输出从 summary: 到 non_diegetic_music: 的完整纯文本。"
+                            "保留全部小节、镜头编号与时码、资产引用、方括号功能小节、逐字台词和发声窗。"
+                            "先合并重复的总述、风格与约束，逐镜保留完整动作过程。正常换行。"
+                            f"\n{budget_feedback}"
+                            f"\n附加要求：{instructions or '沿用原稿语言、画风和声音设计。'}"
+                            f"\n\n{draft}"
+                        )
+                if attempt and plain_entry is None:
                     feedback = [failures[uid] for uid in round_targets.ids]
                     prompt += "\n请修正以下单元：" + json.dumps(feedback, ensure_ascii=False)
                 result = await self._generate_text(
                     TextGenerationRequest(
                         prompt=prompt,
-                        response_schema=ReferenceAuthoringResponse,
+                        response_schema=ReferenceAuthoringResponse if plain_entry is None else None,
                     ),
                     require_complete=True,
                 )
 
                 if await run_noninterruptible_async(self._fetch_video_request_facts()) != facts:
                     raise PromptAuthoringTargetError(caps_changed)
-                accepted, round_failures = await run_noninterruptible_sync(
-                    validate_response, round_targets, result.text
-                )
+                response = result.text
+                summary_only = "summary:" in response and "SHOT EXECUTION" not in response.upper()
+                if plain_entry is not None:
+                    response = json.dumps({"units": [{"unit_id": plain_entry["unit_id"], "text": response}]})
+                accepted, round_failures = await run_noninterruptible_sync(validate_response, round_targets, response)
+                if not attempt and any(
+                    failure["code"] == "video_prompt_too_long" for failure in round_failures.values()
+                ):
+                    try:
+                        candidates = ReferenceAuthoringResponse.model_validate_json(strip_json_code_fences(response))
+                    except ValidationError:
+                        pass
+                    else:
+                        over_budget_drafts = {
+                            item.unit_id: item.text
+                            for item in candidates.units
+                            if round_failures.get(item.unit_id, {}).get("code") == "video_prompt_too_long"
+                        }
                 failures.update(round_failures)
                 if not accepted and await run_noninterruptible_sync(content_fingerprint, path) != formal_baseline:
                     reason = conflict
@@ -1747,6 +1800,7 @@ class ScriptGenerator:
                 }
         max_refs = self._resolve_max_refs(facts)
         hydrations = hydrate_reference_units(project, self.project_path, (merged for _, merged in candidates))
+        audio_ready = resolve_reference_audio_paths(project, self.project_path) if segment_board else None
         accepted = {}
         for (unit, merged), hydration in zip(candidates, hydrations, strict=True):
             uid = unit["unit_id"]
@@ -1766,6 +1820,27 @@ class ScriptGenerator:
                 assert_shot_markers_preserved(label, unit["text"], merged["text"])
                 if segment_board:
                     validate_v3_storyboard_prompt(label, merged["text"], unit["duration_seconds"])
+                    snapshot = caps.request_snapshot
+                    limit = segment_prompt_limit(snapshot.effective.get("max_prompt_chars") if snapshot else None)
+                    rendered = render_video_unit_prompt(
+                        merged,
+                        project,
+                        VoiceRenderSettings.from_request_facts(caps, audio_ready=audio_ready),
+                        request_references=list(hydration.declared_references),
+                    )
+                    try:
+                        validate_video_prompt_length(
+                            rendered.prompt, limit=limit, provider=caps.provider_id, model=caps.model_id
+                        )
+                    except VideoCapabilityError as exc:
+                        count = len(rendered.prompt)
+                        raise DraftViolation(
+                            f"{label} 装配后 {count} 字符，上限 {limit}。需减少至少 {count - limit} 字符；"
+                            "合并重复总述和音效，保留对白、切点、逐镜动作和参考绑定",
+                            code=exc.code,
+                            label=label,
+                            params=exc.params,
+                        ) from exc
                 tiers = (
                     None
                     if segment_board

@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from lib.script.storyboard_sequence import segment_storyboard_frame_text, segment_storyboard_shot_count
 from tests.fakes import use_text_generator
 from tests.integration.server.agent_tool_support import (
     _DRAMA_NOVEL,
@@ -169,6 +170,33 @@ async def test_reference_plan_accepts_a_skipped_speaker_and_new_mentions(
     assert out.problem is None, out
     saved = json.loads(rv_script_plan_path(fake_ctx).read_text(encoding="utf-8"))
     assert [item["name"] for item in saved["new_assets"]] == ["货郎", "路人"]
+
+
+async def test_reference_plan_recovers_inline_shots_for_storyboard(
+    fake_ctx: ToolHarness, monkeypatch, video_request_facts
+) -> None:
+    rv_source(fake_ctx)
+    unit = rv_unit(
+        "开场 @[张三] 在 @[村口] 等人。 [Shot 1] At 00:00.000 固定机位。故事板定格：张三望向路口。 "
+        "[Shot 2] 00:03.000-00:08.000：张三转身，牌子上写着“[Shot 9] At 00:00.000”。"
+        "@[张三]{慢慢来。} 故事板定格：张三抬手示意。段末交接：张三的手仍抬着。"
+    )
+
+    out = await run_rv_split(fake_ctx, monkeypatch, [unit])
+
+    assert out.problem is None
+    assert not out.value.blocking_issues
+    saved = json.loads(rv_script_plan_path(fake_ctx).read_text(encoding="utf-8"))["units"][0]
+    assert saved["source_text"] == unit["source_text"]
+    assert segment_storyboard_shot_count(saved["text"]) == 2
+    assert "\n[Shot 2] At 00:03.000-00:08.000" in saved["text"]
+    assert "@[张三]{慢慢来。}" in saved["text"]
+    assert "“[Shot 9] At 00:00.000”" in saved["text"]
+    frames = segment_storyboard_frame_text(saved["text"])
+    assert "故事板定格：张三望向路口。" in frames
+    assert "故事板定格：张三抬手示意。" in frames
+    assert frames.index("张三转身") < frames.index("故事板定格：张三抬手示意。")
+    assert "段末交接" not in frames
 
 
 async def test_reference_plan_reports_an_unlisted_speaker(

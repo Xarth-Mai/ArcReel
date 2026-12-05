@@ -494,7 +494,7 @@ class TestCheckTruncation:
         assert exc.model == "doubao"
         assert exc.output_tokens == 8192
         assert "ark/doubao" in str(exc)
-        assert "输出能力更高的文本模型" in str(exc)
+        assert "核对本次请求和模型登记的输出上限" in str(exc)
         assert "output_tokens=8192" in str(exc)
 
     def test_structured_truncation_without_output_tokens_omits_placeholder(self):

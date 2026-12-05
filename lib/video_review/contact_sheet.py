@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import io
 import math
+from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -187,6 +188,7 @@ async def build_contact_sheets(
     frames: int,
     frame_times: Sequence[float] | None = None,
     signals: VideoSignals | None = None,
+    at_seconds: Sequence[float] | None = None,
 ) -> tuple[ContactSheet, ...]:
     """为一个视频版本抽约 ``frames`` 帧，按顺序拼成一张或几张联系表。
 
@@ -200,7 +202,10 @@ async def build_contact_sheets(
         ContactSheetError: 抽帧失败或超时。
     """
     times = frame_times if frame_times is not None else await probe_video_frame_times(video_path)
-    indices = plan_frame_indices(times, signals, frames, max_count=MAX_SHOT_FRAMES)
+    if at_seconds is None:
+        indices = plan_frame_indices(times, signals, frames, max_count=MAX_SHOT_FRAMES)
+    else:
+        indices = sorted({max(0, bisect_right(times, value + 1e-9) - 1) for value in at_seconds})
     images = await _extract_frames(video_path, indices)
     chunks = [
         (

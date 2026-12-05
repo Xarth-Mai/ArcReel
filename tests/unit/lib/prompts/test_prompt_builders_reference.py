@@ -125,6 +125,13 @@ def test_build_reference_video_prompt_max_refs_none_skips_rule():
     assert "模型上限" not in _prompt_authoring_prompt(max_refs=None)
 
 
+def test_reference_authoring_uses_the_configured_final_request_budget():
+    prompt = _prompt_authoring_prompt(max_prompt_chars=8123)
+    assert "最终送模提示词上限为 8123 字符" in prompt
+    assert "系统追加的附件、声音和画风声明" in prompt
+    assert "最终送模提示词上限" not in _prompt_authoring_prompt()
+
+
 def test_build_reference_units_split_prompt_contains_constraints_and_candidates():
     prompt = _split_prompt(
         novel_text="李明推门走进酒馆",
@@ -319,22 +326,24 @@ def test_render_reference_units_for_prompt_authoring_mechanical():
 
 
 class TestEpisodeTargetDurationInjection:
-    """单集目标时长把打包效率从「贴近单次上限」改为「在目标内打包」。"""
+    """单集目标时长与镜内自然表演的时长约束分开。"""
 
     def test_split_prompt_carries_the_shared_rule(self):
         prompt = _split_prompt(episode_target_duration=120)
         assert (
-            "按本集目标时长打包——本集成片目标时长约 120 秒：据此决定本集的单元数与拆分粒度，让各单元时长合计向该目标靠拢。"
-            "这是软目标、不是硬上限：不要靠注水 / 切碎凑满，也不要为压进目标删减必要情节；"
-            "单个 unit 在目标之内可长可短，不必贴近单次上限 8 秒，也不要默认选最短 / 保守值。"
+            "按本集目标时长组织单元——本集成片目标时长约 120 秒：据此决定本集的单元数与拆分粒度，让各单元时长合计向该目标靠拢。"
+            "这是软目标、不是硬上限：不要靠注水 / 切碎凑满，也不要为压进目标删减必要情节。"
         ) in prompt
 
     def test_split_prompt_omits_the_rule_without_a_target(self):
         assert "本集成片目标时长" not in _split_prompt()
 
     def test_packing_no_longer_pushes_units_toward_the_per_call_ceiling(self):
-        assert "使 unit 时长贴近 8 秒" in _split_prompt()
-        assert "使 unit 时长贴近 8 秒" not in _split_prompt(episode_target_duration=120)
+        for target in (None, 120):
+            prompt = _split_prompt(episode_target_duration=target)
+            assert "必须取支持档位（8）中的值" in prompt
+            assert "动作、对白和运镜并行计时" in prompt
+            assert "使 unit 时长贴近" not in prompt
 
     def test_the_rule_coexists_with_the_default_duration_preference(self):
         """两条约束尺度不同（整集体量 vs 单 unit 秒数），须同时呈现而非互相取代。"""

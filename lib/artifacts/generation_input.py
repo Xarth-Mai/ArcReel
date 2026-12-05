@@ -60,7 +60,15 @@ from lib.prompts.prompt_builders import (
 from lib.prompts.reference_image_numbering import PREVIOUS_STORYBOARD_ROLE, require_reference_image_limit
 from lib.references.reference_admission import SHEET_MISSING_CODE, UNREGISTERED_REFERENCE_CODE
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
-from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items, segment_storyboards_enabled
+from lib.script.storyboard_sequence import (
+    find_storyboard_item,
+    get_storyboard_items,
+    segment_storyboard_frame_text,
+    segment_storyboard_grid,
+    segment_storyboard_neighbor_context,
+    segment_storyboard_shot_count,
+    segment_storyboards_enabled,
+)
 
 ORIGINAL_MISSING_CODE = "asset_original_missing"
 
@@ -358,13 +366,11 @@ def storyboard_image_input(
         catalog = build_reference_catalog(project)
     assembly = _Assembly(observation)
     if segment_board:
-        import re
-        from math import ceil, isqrt
-
+        from lib.script.reference_video.draft_validation import render_direction_coverage
         from lib.script.reference_video.text_parser import derive_references_from_text, strip_speech_marks
 
         text = str(item.get("text") or "")
-        refs, missing = derive_references_from_text(text, project, catalog=catalog)
+        refs, missing = derive_references_from_text(text, dict(project), catalog=catalog)
         for ref in refs:
             if ref.type == "product":
                 assembly.add_product(catalog, ref.name)
@@ -373,15 +379,34 @@ def storyboard_image_input(
         for name in missing:
             assembly.gap(InputGap(UNREGISTERED_REFERENCE_CODE, name=name))
         visual_text = "\n".join(strip_speech_marks(line) for line in text.splitlines())
-        shots = len(re.findall(r"^[ \t]*\[Shot [1-9][0-9]*\]", visual_text, re.MULTILINE))
-        columns = isqrt(max(shots - 1, 0)) + 1
-        rows = ceil(max(shots, 1) / columns)
-        prompt = (
-            f"绘制同一 Segment 的一张完整导演故事板，横版，{columns} 列 × {rows} 行，"
-            f"按从左到右、从上到下绘制 {max(shots, 1)} 个 Shot 的单帧构图。"
-            "每格对应一个镜头，剩余格位留空。沿用参考资产的身份、造型和空间，"
-            "逐格表现机位变化、人物站位、视线、道具状态和动作推进。画面内无文字。\n" + visual_text
+        shots = segment_storyboard_shot_count(visual_text)
+        columns, rows = segment_storyboard_grid(shots)
+        people = [ref.name for ref in refs if ref.type == "character"]
+        identities = (
+            "多人身份对应：" + "；".join(f"{name}对应@[{name}]" for name in people) + "。\n" if len(people) > 1 else ""
         )
+        prompt = (
+            f"绘制同一 Segment 的一张完整导演故事板，横向 16:9，{columns} 列 × {rows} 行，"
+            "画板黑底，各格用细白色圆角边框和窄留白分隔，格内按视频目标画幅构图。"
+            f"按从左到右、从上到下绘制 {shots} 个 Shot 的单帧构图。"
+            "每格对应一个镜头，剩余格位留空。沿用参考资产的身份、造型和空间，"
+            "逐格选能读出关键剧情的单一瞬间，拍清动作主体、接触或支撑点、人物站位和道具状态。"
+            "只画本镜当下的地点与动作阶段，后续场景和动作结果留给对应格。画面内无文字。\n"
+            "有「故事板定格」时以这一行选取具体时刻，从同镜动态依据核对是谁在看、所在空间及身体左右；"
+            "动作跨多个姿势时只画最能验证关键结果或接触的一态。逐镜标有「本镜参考」时优先按该行匹配入画资产。\n"
+            "先按分镜建立近处和远处的地标、遮挡与视线，再从参考图沿用材质和布局。"
+            "参考图展示的房间或物件超出该镜视野时，保持它们在画外。\n"
+            "主观镜头按人物眼位取景；只有镜面或正式分镜给出依据时，观众才能从该视点看到人物自己的脸。"
+            "需要区分左右手时保留足以辨认肩、臂、腕及接触的构图。\n"
+            + identities
+            + segment_storyboard_frame_text(visual_text)
+        )
+        coverage = render_direction_coverage(script.get("direction"), text)
+        if coverage:
+            prompt += "\n\n叙事背景仅用于读懂原定镜头，保持指定定格和格数：\n" + coverage
+        neighbors = segment_storyboard_neighbor_context(items, index)
+        if neighbors:
+            prompt += "\n\n以下是相邻段的状态，仅用于衔接同一动作；只画本段定格：\n" + neighbors
         if not text.strip():
             assembly.gap(InputGap(PROMPT_PENDING_CODE, name=resource_id))
         return StoryboardImageInput(

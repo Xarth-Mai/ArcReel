@@ -1,8 +1,11 @@
 """分镜图任务执行：引用衍生、商品与上一分镜图的分镜图生成后判 current；生成输入不成立时在付费前失败。"""
 
+import asyncio
 import json
+from unittest.mock import AsyncMock
 
 import pytest
+from PIL import Image
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
@@ -15,6 +18,8 @@ from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
 from lib.script.reference_video.reference_assets import resolve_reference_assets
 from server.services.tasks import generation_tasks
+from server.services.tasks.formal_image_commit import StoryboardReviewRejected
+from server.services.tasks.segment_storyboard_review import StoryboardCellReview, StoryboardReview
 from tests.factories import make_display_names
 from tests.fakes import use_generation_context, use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import (
@@ -74,10 +79,18 @@ async def test_generated_storyboard_with_derivative_product_and_previous_is_curr
     assert comparison.status is ArtifactStatus.CURRENT
 
 
-async def test_native_storyboard_task_binds_one_complete_image_to_reference_segment(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("repair_succeeds", "all_failed", "concurrent_write"),
+    [(True, False, None), (False, False, None), (True, True, None), (True, False, "board"), (True, False, "text")],
+)
+async def test_native_storyboard_task_reviews_and_repairs_before_binding(
+    tmp_path, monkeypatch, repair_succeeds, all_failed, concurrent_write
+):
     project_path = prepare_files(tmp_path)
     fixture = ad_pm(project_path, with_sheet=True)
     fixture.project.update(content_mode="drama", generation_mode="reference_video", grid_storyboard=True)
+    (project_path / "characters" / "Bob.png").write_bytes(b"bob-sheet")
+    fixture.project["characters"]["Bob"] = {"description": "站在门边的同伴", "character_sheet": "characters/Bob.png"}
     fixture.script.clear()
     fixture.script.update(
         episode=1,
@@ -86,27 +99,124 @@ async def test_native_storyboard_task_binds_one_complete_image_to_reference_segm
             {
                 "unit_id": "E1U01",
                 "duration_seconds": 8,
-                "text": "\n".join(f"[Shot {i}] @[Alice] 看向门。" for i in range(1, 7)),
+                "text": "\n".join(
+                    f"[Shot {i}] Alice 看向门边的 Bob。\n本镜参考：@[Alice]、@[Bob]\n"
+                    "故事板定格：Alice 脸转向门。\n环境声：海浪声。"
+                    for i in range(1, 7)
+                ),
             }
         ],
     )
+    if concurrent_write:
+        fixture.script["video_units"].append(
+            {**fixture.script["video_units"][0], "unit_id": "E1U02", "text": "[Shot 1] Bob 站在门边。"},
+        )
     persist_active_fake_project(fixture, generation_mode="reference_video")
+    register_stale_visual_claim(project_path, ArtifactKey.asset_sheet("character", "Bob"), "characters/Bob.png")
     pm = ProjectManager(tmp_path)
     generator = FakeGenerator(project_path)
     _patch(monkeypatch, pm, generator)
+    candidate = tmp_path / "candidate.png"
+    submissions = []
+    candidate_inputs = []
+    original_generate = generator.generate_image_async
 
-    result = await generation_tasks.execute_storyboard_task(
-        "demo", "E1U01", {"script_file": "episode_1.json", "prompt": "queued prompt"}
-    )
+    async def generate_candidate(**kwargs):
+        submissions.append(kwargs)
+        size, color = ((60, 40), "red") if len(submissions) == 1 else ((90, 40), "blue")
+        await asyncio.to_thread(Image.new("RGB", size, color).save, candidate)
+        candidate_inputs.append(await asyncio.to_thread(candidate.read_bytes))
+        await kwargs.pop("before_commit")(candidate)
+        return await original_generate(**kwargs)
 
+    async def review_candidate(**kwargs):
+        if concurrent_write and len(submissions) == 1:
+
+            def update_other_unit():
+                with pm.locked_script("demo", "episode_1.json", validate=False) as script:
+                    pm._set_scene_asset_in_script(script, "E1U02", "storyboard_image", "storyboards/scene_E1U02.png")
+                    if concurrent_write == "text":
+                        script["video_units"][1]["text"] += "\nChanged action"
+
+            await asyncio.to_thread(update_other_unit)
+        assert kwargs["board"] == candidate
+        assert "海浪声" in kwargs["plan"]
+        if len(submissions) == 2:
+            assert kwargs["preserved_shots"] == (() if all_failed else (1, 3, 4, 5, 6))
+            assert await asyncio.to_thread(kwargs["prior_board"].read_bytes) == candidate_inputs[0]
+
+            def read_pixels():
+                with Image.open(candidate) as board:
+                    return [board.getpixel((x, 10)) for x in (10, 30, 50)]
+
+            expected_pixels = [(0, 0, 255)] * 3
+            assert await asyncio.to_thread(read_pixels) == expected_pixels
+        repair = len(submissions) == 1 or not repair_succeeds
+        return StoryboardReview(
+            cells=[
+                StoryboardCellReview(
+                    shot=shot,
+                    verdict=(
+                        "repair"
+                        if repair and (shot == 2 or all_failed)
+                        else {3: "non_blocking", 4: "static_unverifiable"}.get(shot, "pass")
+                    ),
+                    expected="看向门",
+                    observed="看向桌面" if shot == 2 and repair else "看向门",
+                    reason="视线目标错误",
+                    correction="让角色看向门",
+                )
+                for shot in range(1, 7)
+            ]
+        )
+
+    monkeypatch.setattr(generator, "generate_image_async", generate_candidate)
+    monkeypatch.setattr(generation_tasks, "storyboard_review_generator", AsyncMock(return_value=object()))
+    monkeypatch.setattr(generation_tasks, "review_segment_storyboard", review_candidate)
+
+    async def run():
+        return await generation_tasks.execute_storyboard_task(
+            "demo", "E1U01", {"script_file": "episode_1.json", "prompt": "queued prompt"}
+        )
+
+    if concurrent_write == "text":
+        with pytest.raises(ValueError, match="formal artifact input changed"):
+            await run()
+        assert len(submissions) == 1
+        return
+
+    if not repair_succeeds:
+        with pytest.raises(StoryboardReviewRejected, match="让角色看向门"):
+            await run()
+        assert len(submissions) == 2
+        assert not generator.image_calls
+        assert not pm.load_script("demo", "episode_1.json")["video_units"][0].get("generated_assets")
+        return
+
+    result = await run()
+    assert len(submissions) == 2
     assert len(generator.image_calls) == 1
     assert "3 列 × 2 行" in generator.image_calls[0]["prompt"]
+    assert "故事板定格：" in generator.image_calls[0]["prompt"]
+    assert "多人身份对应：Alice对应图1；Bob对应图2。" in generator.image_calls[0]["prompt"]
+    assert "海浪声" not in generator.image_calls[0]["prompt"]
+    assert "Shot 2: 让角色看向门" in submissions[1]["prompt"]
+    if all_failed:
+        assert submissions[1]["reference_images"] == submissions[0]["reference_images"]
+        assert "按下列实际审查意见修正各格" in submissions[1]["prompt"]
+    else:
+        assert generator.image_reference_bytes[0][-1] == candidate_inputs[0]
+    assert [attempt["cells"][1]["verdict"] for attempt in result["storyboard_review"]] == ["repair", "pass"]
+    assert [cell["verdict"] for cell in result["storyboard_review"][-1]["cells"][2:4]] == [
+        "non_blocking",
+        "static_unverifiable",
+    ]
     project = pm.load_project("demo")
     script = pm.load_script("demo", "episode_1.json")
-    (unit,) = script["video_units"]
+    unit = script["video_units"][0]
     assert unit["generated_assets"]["storyboard_image"] == result["file_path"]
     resolved = resolve_reference_assets(project, project_path, unit)
-    assert [asset.reference.type for asset in resolved] == ["character", "storyboard"]
+    assert [asset.reference.type for asset in resolved] == ["character", "character", "storyboard"]
     claims = CurrentReferenceAssets(project_path, project).snapshot_selected_claims(resolved)
     assert claims[-1].key == ArtifactKey.episode_storyboard(1, "E1U01")
 

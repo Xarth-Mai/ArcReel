@@ -8,10 +8,12 @@ Manifest registration commit together, and a failed commit never leaves the new 
 from __future__ import annotations
 
 import asyncio
+import shutil
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from lib.artifacts.artifact_activation import (
@@ -34,6 +36,7 @@ from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
 from server.services.tasks.generation_context import GenerationContext, ImageLaneRequest, resolve_generation_context
+from server.services.tasks.segment_storyboard_review import StoryboardReview
 
 
 def register_formal_task_artifact(
@@ -411,6 +414,11 @@ class FormalImagePlan:
     before_submit: Callable[[], Awaitable[None]] | None = None
     version_metadata: Mapping[str, Any] = field(default_factory=dict)
     warnings: tuple[dict[str, Any], ...] = ()
+    review_candidate: Callable[[Path, tuple[int, ...], Path | None], Awaitable[StoryboardReview]] | None = None
+
+
+class StoryboardReviewRejected(ValueError):
+    pass
 
 
 async def run_formal_image_task(
@@ -433,8 +441,9 @@ async def run_formal_image_task(
     lane 的 provider 与它不一致时在提交前抛 ``DispatchProviderChanged``。
     """
 
-    reference_images = frozen_references.reference_images
+    reference_images = frozen_references.reference_images or []
     formal_outcomes: list[FormalImageCommitOutcome] = []
+    reviews: list[StoryboardReview] = []
 
     async def _submit() -> None:
         ctx = context or await resolve_generation_context(
@@ -452,21 +461,67 @@ async def run_formal_image_task(
         if plan.before_submit is not None:
             optional["before_submit"] = plan.before_submit
         commit_formal_output = await asyncio.to_thread(plan.build_commit_callback, generator, formal_outcomes)
-        await generator.generate_image_async(
-            prompt=plan.prompt,
-            resource_type=plan.resource_type,
-            resource_id=plan.resource_id,
-            reference_images=reference_images,
-            reference_sources=frozen_references.source_paths,
-            aspect_ratio=plan.aspect_ratio,
-            image_size=ctx.image.resolution,
-            quality=ctx.image.quality,
-            formal_output=True,
-            task_id=task_id,
-            commit_formal_output=commit_formal_output,
-            **optional,
-            **plan.version_metadata,
+
+        async def generate(prompt: str, references: list[object]) -> None:
+            await generator.generate_image_async(
+                prompt=prompt,
+                resource_type=plan.resource_type,
+                resource_id=plan.resource_id,
+                reference_images=references or None,
+                reference_sources=frozen_references.source_paths,
+                aspect_ratio=plan.aspect_ratio,
+                image_size=ctx.image.resolution,
+                quality=ctx.image.quality,
+                formal_output=True,
+                task_id=task_id,
+                commit_formal_output=commit_formal_output,
+                **optional,
+                **plan.version_metadata,
+            )
+
+        reviewer = plan.review_candidate
+        if reviewer is None:
+            await generate(plan.prompt, reference_images)
+            return
+
+        limit = ctx.image.max_reference_images
+        can_repair = bool(reference_images) and (limit is None or len(reference_images) < limit)
+        repair_directory = (
+            await run_sync_transaction(TemporaryDirectory, prefix="arcreel-board-repair-") if can_repair else None
         )
+        try:
+            rejected_board = Path(repair_directory.name) / "storyboard.png" if repair_directory else None
+
+            async def before_commit(path: Path) -> Mapping[str, Any]:
+                preserved_shots = (
+                    tuple(cell.shot for cell in reviews[0].cells if cell.verdict != "repair") if reviews else ()
+                )
+                review = await reviewer(path, preserved_shots, rejected_board if reviews else None)
+                reviews.append(review)
+                if review.corrections():
+                    if rejected_board is not None and len(reviews) == 1:
+                        await run_sync_transaction(shutil.copyfile, path, rejected_board)
+                    raise StoryboardReviewRejected("故事板视觉审查未通过：" + review.model_dump_json())
+                return {"storyboard_review": [attempt.model_dump(mode="json") for attempt in reviews]}
+
+            optional["before_commit"] = before_commit
+            try:
+                await generate(plan.prompt, reference_images)
+            except StoryboardReviewRejected:
+                if rejected_board is None:
+                    raise
+                corrections = "\n".join(reviews[0].corrections())
+                if any(cell.verdict != "repair" for cell in reviews[0].cells):
+                    repair_prompt = (
+                        f"{plan.prompt}\n\n参考上一版（最后一张参考图，图 {len(reference_images) + 1}），重新绘制完整故事板，修正下列格。"
+                        "保留其他格已成立的构图、人物、服装、道具、光线和位置，整张重新出图。\n" + corrections
+                    )
+                    await generate(repair_prompt, [*reference_images, rejected_board])
+                else:
+                    await generate(f"{plan.prompt}\n\n按下列实际审查意见修正各格：\n{corrections}", reference_images)
+        finally:
+            if repair_directory is not None:
+                await run_noninterruptible_sync(repair_directory.cleanup)
 
     try:
         async with formal_commit(project_name):
@@ -484,6 +539,8 @@ async def run_formal_image_task(
     }
     if plan.warnings:
         result["warnings"] = list(plan.warnings)
+    if reviews:
+        result["storyboard_review"] = [attempt.model_dump(mode="json") for attempt in reviews]
     return result
 
 

@@ -273,7 +273,17 @@ After confirming the written shot plan, make a project-wide list of characters a
 
 Enable Segment storyboards + H3 REF2VA in project settings and select H3 Video Prism for reference-to-video. Once the assets are confirmed, generate one complete board in each video unit and review its shot order and composition. Six shots use three columns and two rows. ArcReel binds the complete board to the segment and shows its Picture number in the generation preview
 
+One video unit can contain several shots when an action, conversation, and reaction play continuously. The planning response explains each generation boundary. The complete board occupies one reference slot, and the other references cover characters, locations, and props that appear in the shots
+
+Asset descriptions cover features the planned shots need to make visible, such as where a character wears an object, where a prop makes contact, and the route and elevation change from an entrance to a landing spot. Check the generated assets against the planned camera angles. When timing a unit, reserve time for the last essential action and reaction, then schedule movements that can overlap with dialogue or camera movement
+
+Drama projects that use segment storyboards design the episode's scenes, blocking, points of view, and complete shot sequence from the source first. ArcReel then groups shots into video units using the model's capabilities and checks that the full shot order and each shot's speech are preserved. Preview the boards in order at their planned timings to check whether viewers can follow the geography, cause and effect, and character reactions before starting video generation
+
+A text model that accepts images reviews each panel before ArcReel saves an automatically generated board. Visible errors that compromise essential story, spatial direction, or prop state trigger one targeted repair when the image model has a spare reference slot. If a blocking error remains on the second review, the task fails. The review records minor framing deviations and checks that need video, including motion, temperature, sound, and lip sync
+
 Reference-to-video prompt authoring uses the V3 Narrative Continuity structure for each unit, with a summary, continuity, eyelines, locked dialogue, shot timing, ending, and sound. The preview assigns subjects and voice references in actual request order
+
+Segment storyboard requests allow up to 7,000 characters or the provider’s lower limit. Check the complete request text and attachment order in the preview. When a board needs repair, regenerate the complete board and review every panel. For full production, assemble roughly one minute from consecutive units and record separate technical, visual, dialogue, and editing checks for the pilot and the final episode
 
 #### Advantages {#reference-video-pros}
 

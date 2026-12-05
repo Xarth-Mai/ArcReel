@@ -698,6 +698,7 @@ class MediaGenerator:
         task_id: str | None = None,
         commit_formal_output: Callable[[Path, Path, Mapping[str, Any]], int] | None = None,
         before_submit: Callable[[], Awaitable[None]] | None = None,
+        before_commit: Callable[[Path], Awaitable[Mapping[str, Any]]] | None = None,
         quality: str | None = None,
         reference_sources: Mapping[str, Path] | None = None,
         **version_metadata,
@@ -723,6 +724,8 @@ class MediaGenerator:
 
         if formal_output and commit_formal_output is None:
             raise ValueError("formal image output requires an artifact commit callback")
+        if before_commit is not None and not formal_output:
+            raise ValueError("image review requires staged formal output")
         output_path, staged_output_path, backend_output_path = await run_sync_transaction(
             self._prepare_image_target_sync,
             resource_type=resource_type,
@@ -837,6 +840,8 @@ class MediaGenerator:
                 )
             else:
                 assert commit_formal_output is not None
+                if before_commit is not None:
+                    metadata.update(await before_commit(staged_output_path))
                 new_version = await run_noninterruptible_sync(
                     _commit_formal_image_output,
                     commit_formal_output,

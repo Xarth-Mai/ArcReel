@@ -3,9 +3,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from arcreel_market_core.endpoint_definition.template_engine import render_request
 from PIL import Image
 
+from arcreel_market_core.endpoint_definition.template_engine import render_request
 from lib.artifacts.generation_input import project_input_observation, storyboard_image_input
 from lib.generation.video_request_facts import VideoRequestFacts, VideoRequestFactsFailure
 from lib.script.reference_video.prompt_render import render_video_unit_prompt
@@ -173,7 +173,9 @@ def test_prism_segment_request_preserves_subject_picture_and_voice_slots():
             "aspect_ratio": "9:16",
         },
     )
+    assert isinstance(request.body, dict)
     content = request.body["content"]
+    assert isinstance(content, list)
     assert [item.get("role") for item in content] == [None, "reference_image", "reference_image", "reference_audio"]
     assert content[2]["image_url"]["url"] == "full-storyboard-bytes"
     assert content[3]["audio_url"]["url"] == "voice-bytes"

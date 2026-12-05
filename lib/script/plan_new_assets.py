@@ -593,3 +593,30 @@ def planning_project(project: Mapping[str, Any], raw_items: object) -> dict[str,
         overlay[spec.bucket_key] = bucket
         owners[key] = item.type
     return overlay
+
+
+def canonicalize_execution_asset_mentions(project: Mapping[str, Any], assets: list[dict], units: list[dict]) -> None:
+    """Resolve explicitly declared, unambiguous aliases in model-authored execution annotations."""
+    catalog = build_reference_catalog(planning_project(project, assets))
+    candidates: dict[str, set[str]] = {}
+    for asset in assets:
+        if asset["decision"] == "skip":
+            continue
+        for name in (asset.get("asset_name"), *asset.get("aliases", [])):
+            if name and catalog.resolve(name) is None:
+                candidates.setdefault(asset_name_comparison_key(name), set()).add(asset["name"])
+    aliases = {name: next(iter(targets)) for name, targets in candidates.items() if len(targets) == 1}
+    if not aliases:
+        return
+
+    def remap(name: str, speaker: bool) -> str | None:
+        target = None if speaker else aliases.get(name)
+        return f"@[{target}]" if target is not None else None
+
+    for unit in units:
+        unit["setup"] = remap_mentions(unit["setup"], remap)
+        unit["handoff"] = remap_mentions(unit["handoff"], remap)
+        for shot in unit["shots"]:
+            shot["frame"] = remap_mentions(shot["frame"], remap)
+            if "references" in shot:
+                shot["references"] = [aliases.get(asset_name_comparison_key(name), name) for name in shot["references"]]

@@ -36,6 +36,7 @@ __all__ = [
     "resolve_first_frame_aspect_ratio",
     "resolve_video_capabilities",
     "snapshot_request_capabilities",
+    "validate_video_prompt_length",
     "video_request_conditions",
 ]
 
@@ -155,6 +156,13 @@ class FrameSlotPlan:
     reference_start_index: int | None = None
 
 
+def validate_video_prompt_length(prompt: str | None, *, limit: int | None, provider: str, model: str) -> None:
+    if limit is not None and prompt is not None and len(prompt) > limit:
+        raise VideoCapabilityError(
+            "video_prompt_too_long", provider=provider, model=model, limit=limit, count=len(prompt)
+        )
+
+
 def gate_video_request(
     *,
     caps: VideoCapabilities | None,
@@ -194,15 +202,7 @@ def gate_video_request(
     与 :func:`plan_frame_slots` 分离是有意的：校验会抛、组装是纯函数，两者调用时机不同——
     校验须先于记账括号（硬失败要不扣费、不留 failed ApiCall 行），组装则可在其后按需进行。
     """
-    prompt_limit = None if caps is None else caps.max_prompt_chars
-    if prompt_limit is not None and prompt is not None and len(prompt) > prompt_limit:
-        raise VideoCapabilityError(
-            "video_prompt_too_long",
-            provider=provider,
-            model=model,
-            limit=prompt_limit,
-            count=len(prompt),
-        )
+    validate_video_prompt_length(prompt, limit=caps.max_prompt_chars if caps else None, provider=provider, model=model)
 
     if caps is not None and not has_image and not caps.text_to_video:
         raise VideoCapabilityError("video_capability_missing_t2v", provider=provider, model=model)

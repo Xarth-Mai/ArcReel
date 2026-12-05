@@ -4,8 +4,10 @@ Helpers for storyboard sequence ordering and dependency planning.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from math import ceil, isqrt
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +42,65 @@ class EndFrameImageUnavailable(ValueError):
 
 def segment_storyboards_enabled(project: Mapping[str, Any]) -> bool:
     return project.get("generation_mode") == "reference_video" and project.get("grid_storyboard") is True
+
+
+def segment_prompt_limit(provider_limit: object) -> int:
+    return min(provider_limit, 7000) if type(provider_limit) is int else 7000
+
+
+def segment_storyboard_shot_count(text: str) -> int:
+    return max(1, len(re.findall(r"^[ \t]*\[Shot [1-9][0-9]*\]", text, re.MULTILINE)))
+
+
+def segment_storyboard_grid(shots: int) -> tuple[int, int]:
+    columns = isqrt(shots - 1) + 1
+    return columns, ceil(shots / columns)
+
+
+def segment_storyboard_frame_text(text: str) -> str:
+    """Render each still with the director's visual context when a planned frame is available."""
+    blocks = re.split(r"(?m)(^[ \t]*\[Shot [1-9][0-9]*\][^\n]*)", text)
+    frames = []
+    for shot, body in zip(blocks[1::2], blocks[2::2], strict=True):
+        frame = re.search(r"(?m)^[ \t]*故事板定格[:：][ \t]*(\S[^\n]*)", body)
+        if frame is None:
+            return text
+        shot_context = body[: frame.start()].strip()
+        lines = [shot]
+        if shot_context:
+            lines.append(f"本镜动态依据（用于确认机位、地标和初末状态）：{shot_context}")
+        lines.append(frame[0].strip())
+        frames.append("\n".join(lines))
+    if not frames:
+        return text
+    setup = blocks[0].strip()
+    return "\n".join([f"段内起幅与地标：{setup}", *frames] if setup else frames)
+
+
+def segment_storyboard_neighbor_context(items: Sequence[dict], position: int) -> str:
+    from lib.script.reference_video.text_parser import strip_speech_marks
+
+    context = []
+    for index, opening, label in (
+        (position - 1, False, "前一段末镜与交接"),
+        (position + 1, True, "后一段开场与首镜"),
+    ):
+        if not 0 <= index < len(items):
+            continue
+        text = str(items[index].get("text") or "")
+        if "SHOT EXECUTION" in text:
+            text = text.split("SHOT EXECUTION", 1)[1].split("Total duration and ending", 1)[0]
+        shots = list(re.finditer(r"(?m)^[ \t]*\[Shot [1-9][0-9]*\]", text))
+        if not shots:
+            continue
+        if opening:
+            evidence = text[: shots[1].start()] if len(shots) > 1 else text.split("段末交接：", 1)[0]
+        else:
+            evidence = text[shots[-1].start() :]
+        evidence = re.sub(r"(?m)^[ \t]*\[Shot ([1-9][0-9]*)\]", r"相邻镜头 \1", evidence)
+        lines = "\n".join(strip_speech_marks(line) for line in evidence.splitlines())
+        context.append(f"{label}：\n{lines.strip()}")
+    return "\n\n".join(context)
 
 
 def get_storyboard_items(
