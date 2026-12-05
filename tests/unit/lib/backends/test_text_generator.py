@@ -1,6 +1,7 @@
 """Tests for TextGenerator wrapper."""
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -57,7 +58,7 @@ class TestTextGenerator:
         gen = TextGenerator(backend, wired.ledger, "gemini-aistudio", purpose=CallPurpose.SCRIPT_GENERATION)
 
         result = await gen.generate(
-            TextGenerationRequest(prompt="测试"),
+            TextGenerationRequest(prompt="测试", context_revisions={"source/episode_1.txt": "fixture-revision"}),
             project_name="demo",
         )
 
@@ -73,7 +74,28 @@ class TestTextGenerator:
         assert item.input_tokens == 100
         assert item.output_tokens == 50
         assert item.provider == "gemini-aistudio"
+        assert item.prompt == "测试"
+        assert item.inputs == {"context_revisions": {"source/episode_1.txt": "fixture-revision"}}
         assert item.cost_amount == pytest.approx((100 * 0.50 + 50 * 3.00) / 1_000_000)
+
+    async def test_shared_context_over_budget_stops_before_provider_call(self, wired, monkeypatch):
+        monkeypatch.setattr(
+            "lib.backends.text_generator.find_entry", lambda *a, **kw: SimpleNamespace(context_length=48)
+        )
+        backend = _make_backend()
+        gen = TextGenerator(
+            backend,
+            wired.ledger,
+            "gemini-aistudio",
+            purpose=CallPurpose.SCRIPT_GENERATION,
+            registered_max_output_tokens=16,
+        )
+
+        with pytest.raises(ValueError, match="共享文本上下文"):
+            await gen.generate(TextGenerationRequest(prompt="剧本原文" * 5, context_revisions={"source": "rev"}))
+
+        backend.generate.assert_not_called()
+        assert await wired.stored_calls() == []
 
     async def test_generate_records_usage_on_failure(self, wired):
         backend = _make_backend()

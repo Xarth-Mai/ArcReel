@@ -32,7 +32,7 @@ from lib.artifacts.artifact_provenance import (
     project_ad_episode_script_inputs,
 )
 from lib.backends.providers import CallPurpose
-from lib.backends.text_backends.base import TextGenerationRequest, TextTaskType
+from lib.backends.text_backends.base import TextCapability, TextGenerationRequest, TextTaskType
 from lib.backends.text_generator import TextGenerator
 from lib.backends.video_frame_slots import validate_video_prompt_length
 from lib.config.resolver import ConfigResolver, VideoGenerationType, video_bucket_for_generation_mode
@@ -67,7 +67,7 @@ from lib.prompts.prompt_builders_ad import (
     build_ad_reference_prompt_authoring_prompt,
     build_ad_shot_prompt_authoring_prompt,
 )
-from lib.prompts.prompt_builders_reference import build_reference_video_prompt, render_episode_direction
+from lib.prompts.prompt_builders_reference import build_reference_video_prompt
 from lib.prompts.prompt_builders_script import (
     build_drama_prompt,
     build_narration_prompt,
@@ -84,6 +84,7 @@ from lib.script.plan_new_assets import (
     resolve_new_assets,
     unregistered_references,
 )
+from lib.script.production_context import ContextBuilder, context_images
 from lib.script.prompt_authoring_scope import (
     PromptAuthoringSelection,
     PromptOverwrite,
@@ -133,6 +134,7 @@ from lib.script.script_models import (
     ReferenceScriptPlanDraft,
     ReferenceVideoScript,
     build_episode_script_model,
+    get_generated_assets,
     script_duration_total,
     with_new_assets_field,
 )
@@ -151,7 +153,11 @@ from lib.script.script_review import (
 )
 from lib.script.script_skeleton import resolve_declared_kind, resolve_kind_items, rewrite_episode_prefix
 from lib.script.script_structure_validator import validate_script_structure
-from lib.script.storyboard_sequence import segment_prompt_limit, segment_storyboards_enabled
+from lib.script.storyboard_sequence import (
+    resolve_storyboard_video_image,
+    segment_prompt_limit,
+    segment_storyboards_enabled,
+)
 from lib.speech.speech_composition import require_script_unit_admitted
 from lib.speech.speech_rate import project_speech_rate_override
 from lib.video_runtime.resolution import read_video_request_facts
@@ -1071,7 +1077,13 @@ class ScriptGenerator:
         if self.content_mode == "ad":
             return self._build_ad_reference_prompt_authoring_prompt(episode, targets, instructions)
         facts = await self._fetch_video_request_facts()
-        return self._build_reference_prompt_authoring_prompt(episode, targets, facts, instructions)
+        shared_context = ""
+        if segment_storyboards_enabled(self.project_json):
+            context = await asyncio.to_thread(
+                ContextBuilder.build, self.project_path, self.project_json, episode, targets.script
+            )
+            shared_context = context.render()
+        return self._build_reference_prompt_authoring_prompt(episode, targets, facts, instructions, shared_context)
 
     @property
     def _storyboard_bucket(self) -> VideoGenerationType:
@@ -1539,17 +1551,23 @@ class ScriptGenerator:
                 raise DraftViolations(enriched) from exc
 
     def _build_reference_prompt_authoring_prompt(
-        self, episode: int, targets: PromptAuthoringTargets, facts: PlanningVideoFacts, instructions: str | None
+        self,
+        episode: int,
+        targets: PromptAuthoringTargets,
+        facts: PlanningVideoFacts,
+        instructions: str | None,
+        shared_context: str = "",
     ) -> str:
         segment_board = segment_storyboards_enabled(self.project_json)
         max_refs = self._resolve_max_refs(facts)
         r2v = facts.result("r2v")
         snapshot = r2v.request_snapshot if isinstance(r2v, VideoRequestFacts) else None
         prompt_limit = snapshot.effective.get("max_prompt_chars") if snapshot else None
-        direction = targets.script.get("direction") if segment_board else None
-        context = render_episode_direction(direction, include_shots=False) if direction else None
-        if context:
-            coverage = render_direction_coverage(direction, "\n".join(str(unit["text"]) for unit in targets.entries))
+        context = shared_context
+        if segment_board:
+            coverage = render_direction_coverage(
+                targets.script.get("direction"), "\n".join(str(unit["text"]) for unit in targets.entries)
+            )
             if coverage:
                 context += "\n\n本批必须在所属镜号保留的叙事信息（用于核对，不写入送模标题）：\n" + coverage
         return build_reference_video_prompt(
@@ -1567,7 +1585,7 @@ class ScriptGenerator:
             instructions=instructions,
             episode_units=list(targets.items) if segment_board else None,
             max_prompt_chars=segment_prompt_limit(prompt_limit) if segment_board else None,
-            director_context=context,
+            director_context=context or None,
         )
 
     @staticmethod
@@ -1615,6 +1633,13 @@ class ScriptGenerator:
                 raise rejection from exc
 
         await asyncio.to_thread(preflight)
+        segment_board = segment_storyboards_enabled(self.project_json)
+        shared_context = (
+            await asyncio.to_thread(ContextBuilder.build, self.project_path, self.project_json, episode, targets.script)
+            if segment_board
+            else None
+        )
+        shared_text = shared_context.render() if shared_context else ""
         written: set[str] = set()
         failures: dict[str, dict[str, str]] = {}
         round_targets = targets
@@ -1627,6 +1652,11 @@ class ScriptGenerator:
         def require_current_capabilities(project: dict[str, Any]) -> None:
             if plan_capability_inputs(project) != capability_inputs:
                 raise PromptAuthoringTargetError(caps_changed)
+            if (
+                shared_context
+                and ContextBuilder.build(self.project_path, project, episode, targets.script) != shared_context
+            ):
+                raise PromptAuthoringTargetError("本集原文或分集规划已变化，请重新发起提示词编写")
 
         def validate_response(
             selected: PromptAuthoringTargets, response: str
@@ -1639,18 +1669,22 @@ class ScriptGenerator:
                 if await asyncio.to_thread(content_fingerprint, path) != formal_baseline:
                     reason = conflict
                     break
-                require_current_capabilities(await asyncio.to_thread(self._load_project_json))
-                prompt = self._build_reference_prompt_authoring_prompt(episode, round_targets, facts, instructions)
+                await asyncio.to_thread(lambda: require_current_capabilities(self._load_project_json()))
+                prompt = self._build_reference_prompt_authoring_prompt(
+                    episode, round_targets, facts, instructions, shared_text
+                )
                 plain_entry = None
-                if attempt and segment_storyboards_enabled(self.project_json) and len(round_targets.entries) == 1:
+                if attempt and segment_board and len(round_targets.entries) == 1:
                     entry = round_targets.entries[0]
                     oversized = over_budget_drafts.get(entry["unit_id"])
                     draft = oversized or (entry["text"] if summary_only else "")
                     if draft.lstrip().startswith("summary:") and "\nSHOT EXECUTION" in draft:
                         plain_entry = entry
                         budget_feedback = failures[entry["unit_id"]]["message"] if oversized else ""
-                        prompt = (
-                            "下面是待精简的 V3 视频导演稿。直接输出从 summary: 到 non_diegetic_music: 的完整纯文本。"
+                        prompt += (
+                            "\n\n# 本次补跑输出约定\n"
+                            "以下指令覆盖上文的 JSON 输出约定，创作依据和保真要求继续适用。"
+                            "直接输出从 summary: 到 non_diegetic_music: 的完整纯文本。"
                             "保留全部小节、镜头编号与时码、资产引用、方括号功能小节、逐字台词和发声窗。"
                             "先合并重复的总述、风格与约束，逐镜保留完整动作过程。正常换行。"
                             f"\n{budget_feedback}"
@@ -1660,13 +1694,39 @@ class ScriptGenerator:
                 if attempt and plain_entry is None:
                     feedback = [failures[uid] for uid in round_targets.ids]
                     prompt += "\n请修正以下单元：" + json.dumps(feedback, ensure_ascii=False)
-                result = await self._generate_text(
-                    TextGenerationRequest(
-                        prompt=prompt,
-                        response_schema=ReferenceAuthoringResponse if plain_entry is None else None,
-                    ),
-                    require_complete=True,
-                )
+                assert self.generator is not None
+                boards = []
+                if segment_board and TextCapability.VISION in self.generator.backend.capabilities:
+                    for entry in round_targets.entries:
+                        if get_generated_assets(entry).get("storyboard_image"):
+                            unit_id = entry["unit_id"]
+                            board = await asyncio.to_thread(
+                                resolve_storyboard_video_image,
+                                project_path=self.project_path,
+                                resource_id=unit_id,
+                                item=entry,
+                            )
+                            boards.append((unit_id, board))
+                revisions = shared_context.revisions() if shared_context else {}
+                if shared_context and formal_baseline is not None:
+                    revisions[path.relative_to(self.project_path).as_posix()] = formal_baseline
+                async with context_images(self.project_path, boards) as (images, visual_revisions):
+                    if images:
+                        prompt += "\n\n# 当前已绑定的完整故事板\n" + "\n".join(
+                            f"附件图 {index} 对应 {unit_id}，用于核对定稿镜序与构图。"
+                            for index, (unit_id, _) in enumerate(boards, 1)
+                        )
+                    elif segment_board:
+                        prompt += "\n\n本次编写以已确认的文字分镜和定格为依据，未随文本请求上传实际故事板。"
+                    result = await self._generate_text(
+                        TextGenerationRequest(
+                            prompt=prompt,
+                            response_schema=ReferenceAuthoringResponse if plain_entry is None else None,
+                            images=images or None,
+                            context_revisions={**revisions, **visual_revisions} or None,
+                        ),
+                        require_complete=True,
+                    )
 
                 if await run_noninterruptible_async(self._fetch_video_request_facts()) != facts:
                     raise PromptAuthoringTargetError(caps_changed)

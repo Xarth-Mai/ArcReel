@@ -93,6 +93,7 @@ from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resou
 from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_utils import render_storyboard_video_prompt
 from lib.prompts.reference_image_numbering import require_reference_image_limit
+from lib.script.production_context import ContextBuilder
 from lib.script.reference_video.draft_validation import render_direction_coverage
 from lib.script.reference_video.execution_checkpoint import (
     ProviderMediaInput,
@@ -432,6 +433,7 @@ class _StoryboardImageInputs:
     generation_input: StoryboardImageInput
     neighbors: tuple[tuple[str, Path], ...]
     review_plan: str
+    review_context: ContextBuilder | None
     script: dict[str, Any]
 
 
@@ -496,7 +498,9 @@ async def execute_storyboard_task(
             raise input_refusal_error(_refusal)
         neighbors = []
         review_plan = ""
+        review_context = None
         if segment_storyboards_enabled(_project):
+            review_context = ContextBuilder.build(_project_path, _project, _script_input.episode, _script)
             items, id_field, *_ = get_storyboard_items(_script, include_reference=True)
             position = next(index for index, item in enumerate(items) if str(item.get(id_field)) == resource_id)
             review_plan = str(items[position].get("text") or "")
@@ -524,6 +528,7 @@ async def execute_storyboard_task(
             generation_input=_generation_input,
             neighbors=tuple(neighbors),
             review_plan=review_plan,
+            review_context=review_context,
             script=_script,
         )
 
@@ -586,10 +591,12 @@ async def execute_storyboard_task(
         async def _review_candidate(
             path: Path, preserved_shots: tuple[int, ...], prior_board: Path | None
         ) -> StoryboardReview:
+            assert inputs.review_context is not None
             shot_count = segment_storyboard_shot_count(inputs.review_plan)
             review = await review_segment_storyboard(
                 project_path=project_path,
                 plan=inputs.review_plan,
+                context=inputs.review_context,
                 shot_count=shot_count,
                 board=path,
                 assets=frozen.references.visual_references,
@@ -601,6 +608,12 @@ async def execute_storyboard_task(
                 text=reviewer,
             )
             await _assert_claims_usable()
+            current_project = await asyncio.to_thread(get_project_manager().load_project, project_name)
+            current_context = await asyncio.to_thread(
+                ContextBuilder.build, project_path, current_project, inputs.review_context.episode, inputs.script
+            )
+            if current_context != inputs.review_context:
+                raise ValueError("本集原文或分集规划已变化，请重新生成故事板")
             return review
 
         def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:

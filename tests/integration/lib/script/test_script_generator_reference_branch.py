@@ -4,6 +4,7 @@
 脚本规划只在内容确认转换（``materialize_script_plan``）里被读取。
 """
 
+import asyncio
 import json as _json
 from dataclasses import replace
 from pathlib import Path
@@ -1151,13 +1152,19 @@ async def test_reference_authoring_retries_when_a_planned_shot_is_dropped(refere
     assert _formal_units(reference_project)["E1U01"]["text"] == authored
 
 
-@pytest.mark.parametrize("defect", ["missing_sections", "summary_only", "over_budget", "workflow_budget"])
+@pytest.mark.parametrize(
+    "defect", ["missing_sections", "summary_only", "over_budget", "workflow_budget", "source_changed"]
+)
 async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_structure(
     reference_project, set_video_request_facts, defect
 ):
     settings_path = reference_project / "project.json"
     settings = _json.loads(settings_path.read_text(encoding="utf-8"))
+    settings["episodes"][0]["source_origin"] = "own"
+    settings["episodes"][0]["outline"] = {"story_beats": ["先听到门外的脚步，再走过去扶门"]}
     settings_path.write_text(_json.dumps({**settings, "grid_storyboard": True}), encoding="utf-8")
+    source = "走廊里先传来脚步声。\n主角扶着酒馆的门。\n墙外有人继续走远。\n"
+    (reference_project / "source/episode_1.txt").write_text(source, encoding="utf-8")
     plan = "[Shot 1] At 00:00.000, @[主角] 扶着 @[酒馆] 的门。\n@[主角]{门开了。}"
     _write_formal_units(
         reference_project,
@@ -1209,11 +1216,29 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
             v3 if defect in {"over_budget", "workflow_budget"} else _prompt_authoring_response(v3.replace("\n", " "))
         )
     generator.generate.side_effect = [MagicMock(text=first_text), MagicMock(text=second_text)]
+    if defect == "source_changed":
+
+        async def change_source(*args, **kwargs):
+            path = reference_project / "source/episode_1.txt"
+            await asyncio.to_thread(path.write_text, "本集原文经过编辑。", encoding="utf-8")
+            return MagicMock(text=_prompt_authoring_response(v3))
+
+        generator.generate.side_effect = change_source
+        with pytest.raises(ValueError, match="本集原文或分集规划已变化"):
+            await ScriptGenerator(reference_project, generator=generator).generate(1)
+        assert generator.generate.await_count == 1
+        assert _formal_units(reference_project)["E1U01"]["text"] == plan
+        return
     await ScriptGenerator(reference_project, generator=generator).generate(1)
     assert generator.generate.await_count == 2
     first, second = (call.args[0] for call in generator.generate.await_args_list)
     assert "只读衔接参考（后段开场 E1U02" in first.prompt
     assert "整张故事板：待绑定" in first.prompt
+    assert source in first.prompt
+    assert source in second.prompt
+    assert "先听到门外的脚步，再走过去扶门" in second.prompt
+    assert first.context_revisions == second.context_revisions
+    assert "source/episode_1.txt" in first.context_revisions
     if defect == "summary_only":
         assert second.response_schema is None
         assert v3 in second.prompt

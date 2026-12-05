@@ -63,6 +63,7 @@ from lib.script.plan_new_assets import (
     dedupe_new_assets,
     with_new_assets,
 )
+from lib.script.production_context import ContextBuilder
 from lib.script.prompt_authoring_scope import PromptOverwriteRequired, prompt_overwrite_with_text
 from lib.script.reference_video.draft_validation import (
     canonicalize_reference_plan_lines,
@@ -90,6 +91,7 @@ from lib.script.script_models import (
 )
 from lib.script.script_plan_entries import ScriptPlanKind, entry_id_field, plan_variant
 from lib.script.script_plan_validation import (
+    EpisodePlanSource,
     ReferenceSplitCaps,
     ScriptPlanValidation,
     SoftViolation,
@@ -1096,6 +1098,17 @@ async def generate_reference_script_plan(
         director_plan = None
         formal_script_plan_path = script_review.official_reference_script_plan_path(project_path, episode)
         scene_first = project.get("content_mode") == "drama" and segment_storyboards_enabled(project)
+        creative_context = (
+            ContextBuilder.build(
+                project_path,
+                project,
+                episode,
+                {},
+                source=EpisodePlanSource(novel_text, episode_source_relpath(episode)),
+            )
+            if scene_first
+            else None
+        )
         if request.repair_revision is not None and (not scene_first or request.dry_run):
             raise TextGenerationError("定向返修需要 Segment 故事板短剧和已经保存的导演稿")
         generator = None
@@ -1121,7 +1134,11 @@ async def generate_reference_script_plan(
 
                 async def generate_direction(client: TextGenerator, prompt: str, schema: type[BaseModel]) -> dict:
                     response = await client.generate(
-                        BackendTextGenerationRequest(prompt=prompt, response_schema=schema),
+                        BackendTextGenerationRequest(
+                            prompt=prompt,
+                            response_schema=schema,
+                            context_revisions=creative_context.revisions() if creative_context else None,
+                        ),
                         project_name=project_name,
                         require_complete=True,
                     )
@@ -1202,6 +1219,14 @@ async def generate_reference_script_plan(
             BackendTextGenerationRequest(
                 prompt=prompt,
                 response_schema=schema,
+                context_revisions=(
+                    {
+                        **creative_context.revisions(),
+                        f"episode/{episode}/confirmed_direction": script_review.content_fingerprint_of_data(direction),
+                    }
+                    if creative_context and direction
+                    else None
+                ),
             ),
             project_name=project_name,
         )

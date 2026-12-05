@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -22,6 +23,7 @@ from lib.backends.text_backends.base import (
 )
 from lib.backends.text_backends.streaming import current_text_task
 from lib.billing.ledger import Ledger
+from lib.catalog.query import find_entry
 from lib.db.base import DEFAULT_USER_ID
 from lib.video_runtime.text import resolve_and_assemble_text
 
@@ -117,6 +119,16 @@ class TextGenerator:
         ceiling = self._max_output_tokens
         if request.max_output_tokens:
             ceiling = min(request.max_output_tokens, ceiling or DEFAULT_MAX_OUTPUT_TOKENS)
+        if request.context_revisions:
+            entry = await asyncio.to_thread(find_entry, self.model, media_type="text")
+            if entry and entry.context_length:
+                text_bytes = len(request.prompt.encode("utf-8")) + len((request.system_prompt or "").encode("utf-8"))
+                reserve = ceiling if ceiling and ceiling < entry.context_length else self.planning_output_budget
+                if text_bytes + reserve > entry.context_length:
+                    raise ValueError(
+                        f"{self.model} 的共享文本上下文按 UTF-8 保守估算无法装入登记容量 "
+                        f"{entry.context_length} token，请缩小本次编写范围或选用更大上下文的模型"
+                    )
         effective_effort = request.reasoning_effort if request.reasoning_effort is not None else self._reasoning_effort
         request = replace(request, max_output_tokens=ceiling, reasoning_effort=effective_effort)
         task = current_text_task()
@@ -129,6 +141,7 @@ class TextGenerator:
             provider=self._provider_id,
             user_id=self._user_id,
             purpose=self._purpose,
+            inputs={"context_revisions": request.context_revisions} if request.context_revisions else None,
         ) as call:
             requests_recorded = False
 

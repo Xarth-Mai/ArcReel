@@ -226,10 +226,6 @@ def render_reference_units_for_prompt_authoring(units: list[dict], *, episode_un
                 if neighbor["unit_id"] in targets:
                     continue
                 text = str(neighbor.get("text") or "")
-                if adjacent < index:
-                    text = text.split("\nNegative prompt:", 1)[0][-1200:]
-                else:
-                    text = text.split("\ndetailed_description:", 1)[-1][:1200]
                 block += f"\n\n只读衔接参考（{side} {neighbor['unit_id']}，不输出）：\n{text}"
         blocks.append(block)
     return "\n\n".join(blocks)

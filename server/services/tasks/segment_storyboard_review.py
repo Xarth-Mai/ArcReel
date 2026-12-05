@@ -8,12 +8,12 @@ from pydantic import BaseModel, Field, model_validator
 
 from lib.artifacts.visual_artifact_provenance import VisualReference
 from lib.backends.providers import CallPurpose
-from lib.backends.text_backends.base import ImageInput, TextCapability, TextGenerationRequest, TextTaskType
+from lib.backends.text_backends.base import TextCapability, TextGenerationRequest, TextTaskType
 from lib.backends.text_backends.streaming import TextTaskContext, bind_text_task
 from lib.backends.text_generator import TextGenerator
 from lib.db.base import DEFAULT_USER_ID
-from lib.material.work_files import local_work_files
 from lib.prompts.prompt_templates.builtin import builtin_templates
+from lib.script.production_context import ContextBuilder, context_images
 
 
 class StoryboardCellReview(BaseModel):
@@ -47,6 +47,7 @@ async def review_segment_storyboard(
     shot_count: int,
     board: Path,
     assets: tuple[VisualReference, ...],
+    context: ContextBuilder | None = None,
     neighbors: tuple[tuple[str, Path], ...] = (),
     prior_board: Path | None = None,
     preserved_shots: tuple[int, ...] = (),
@@ -70,14 +71,18 @@ async def review_segment_storyboard(
         shot_count=shot_count,
         image_manifest="\n".join(f"图 {index}：{label}" for index, (label, _) in enumerate(labeled, 1)),
     )
+    if context and (creative_context := context.render(include_project=True)):
+        prompt += "\n\n# 本集创作依据\n" + creative_context
     task_scope = bind_text_task(TextTaskContext(task_id, "storyboard_review")) if task_id else nullcontext()
-    async with local_work_files(project_path, [path for _, path in neighbors]):
+    async with context_images(project_path, labeled) as (images, visual_revisions):
+        revisions = context.revisions() if context else {}
         with task_scope:
             result = await text.generate(
                 TextGenerationRequest(
                     prompt=prompt,
                     response_schema=StoryboardReview,
-                    images=[ImageInput(path=path) for _, path in labeled],
+                    images=images,
+                    context_revisions={**revisions, **visual_revisions},
                 ),
                 project_path.name,
                 require_complete=True,
