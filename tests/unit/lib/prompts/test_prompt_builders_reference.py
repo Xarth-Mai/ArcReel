@@ -3,12 +3,34 @@
 import pytest
 
 from lib.prompts.prompt_builders_reference import (
+    build_episode_direction_prompt,
     build_reference_units_split_prompt,
     build_reference_video_prompt,
     render_reference_units_for_prompt_authoring,
 )
 
 _SCENE_REFERENCE_RULE = "同一地点的连续单元**逐条重复引用**同一个场景资产，不能只在第一个单元写一次。"
+
+
+@pytest.mark.parametrize("seconds", [None, 130])
+def test_episode_direction_gets_configured_timing_before_shot_design(seconds):
+    prompt = build_episode_direction_prompt(
+        novel_text="完整原文",
+        project_overview={},
+        episode_outline=None,
+        characters={},
+        style="",
+        aspect_ratio="9:16",
+        target_language="中文",
+        instructions=None,
+        episode_target_duration=seconds,
+        source_language="zh",
+        speech_rate_override=4.5,
+    )
+
+    assert ("本集成片目标约 130 秒" in prompt) is (seconds is not None)
+    assert "完整原文" in prompt
+    assert "约 4.5 字/秒" in prompt
 
 
 def _prompt_authoring_prompt(**overrides) -> str:

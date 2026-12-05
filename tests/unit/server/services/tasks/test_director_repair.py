@@ -70,11 +70,12 @@ async def test_independent_full_review_protects_existing_story_beats(regression)
     )
     extra_edit = {**EDITS[0], "first": 4, "last": 4, "shots": [{"direction": "把结局改成关窗", "speech": []}]}
     direct = AsyncMock(return_value={"edits": [*EDITS, extra_edit]})
+    timing = {"source_language": "zh", "speech_rate_override": 1.0}
     if regression:
         with pytest.raises(ValueError, match="L3 窗内看见手掌"):
-            await review_and_repair_direction(baseline, SOURCE, ["阿洛"], None, review, direct)
+            await review_and_repair_direction(baseline, SOURCE, ["阿洛"], None, review, direct, **timing)
     else:
-        result = await review_and_repair_direction(baseline, SOURCE, ["阿洛"], None, review, direct)
+        result = await review_and_repair_direction(baseline, SOURCE, ["阿洛"], None, review, direct, **timing)
         assert result["scenes"][0]["shots"] == [
             DIRECTION["scenes"][0]["shots"][0],
             *(shot["direction"] for shot in EDITS[0]["shots"]),
@@ -87,6 +88,7 @@ async def test_independent_full_review_protects_existing_story_beats(regression)
     verify_prompt, schema = review.await_args.args
     assert schema is DirectionVerification
     assert "[D5] 隔窗看到伸出的手掌" in verify_prompt
+    assert "[D4]（发声：现场台词，自然语速约 3.0 秒）" in verify_prompt
     assert "程序保留这些未授权区间的原镜" in verify_prompt
     assert "L3: 她从窗里看见一只手掌。" in verify_prompt
 
@@ -158,7 +160,8 @@ async def test_director_review_rejects_misanchored_single_scene_approval(correct
 
 
 @pytest.mark.asyncio
-async def test_followup_repair_targets_candidate_shot_and_preserves_the_first_fix():
+@pytest.mark.parametrize("include_staging", [False, True])
+async def test_followup_repair_targets_candidate_shot_and_preserves_the_first_fix(include_staging):
     checks = [
         {"beat": beat, "shots": [shot], "evidence": "有对应镜头", "sufficient": True}
         for beat, shot in [(1, 1), (2, 4), (3, 5)]
@@ -166,11 +169,17 @@ async def test_followup_repair_targets_candidate_shot_and_preserves_the_first_fi
     review = AsyncMock(
         side_effect=[
             {"coverage": AUDITED_BEATS, "blocking": ISSUES},
-            {"checks": checks, "blocking": ["D5 手需已伸出再入画"], "repair_shots": [5]},
+            {
+                "checks": checks,
+                "blocking": ["D5 手需已伸出再入画"],
+                "repair_shots": [5],
+                "repair_staging": [5] if include_staging else [],
+            },
             {"checks": checks, "blocking": []},
         ]
     )
     new_scene_shot = "从窗内看到已经伸出的手掌"
+    new_staging = "从窗内拍已经伸出的手掌" if include_staging else ""
     direct = AsyncMock(
         side_effect=[
             {"edits": EDITS},
@@ -181,6 +190,7 @@ async def test_followup_repair_targets_candidate_shot_and_preserves_the_first_fi
                         "last": 5,
                         "shots": [{"direction": new_scene_shot, "speech": []}],
                         "reason": "保持伸手已发生",
+                        "staging": new_staging,
                     }
                 ]
             },
@@ -189,6 +199,7 @@ async def test_followup_repair_targets_candidate_shot_and_preserves_the_first_fi
     result = await review_and_repair_direction(DIRECTION, SOURCE, ["阿洛"], None, review, direct)
     assert result["scenes"][0]["shots"][1:3] == ["反打建立窗户和墙的位置", "她贴墙移到窗台下"]
     assert result["scenes"][1]["shots"] == [new_scene_shot]
+    assert result["scenes"][1]["staging"] == (new_staging or DIRECTION["scenes"][1]["staging"])
     assert [beat["shots"] for beat in result["coverage"]] == [[1], [4], [5]]
 
 

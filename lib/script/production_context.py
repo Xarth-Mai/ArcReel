@@ -47,14 +47,16 @@ class ContextBuilder:
         }
         return cls(source, outline, script.get("direction"), episode, details)
 
-    def render(self, *, include_project: bool = False) -> str:
+    def render(self, *, include_project: bool = False, include_director_shots: bool = True) -> str:
         blocks = []
         if include_project and self.project_details:
             blocks.append("作品概要、世界观和视觉风格：\n" + json.dumps(self.project_details, ensure_ascii=False))
         if self.outline:
             blocks.append("已确认的分集规划：\n" + json.dumps(self.outline, ensure_ascii=False))
         if self.direction:
-            blocks.append("已确认的整集导演设计与镜序：\n" + render_episode_direction(self.direction))
+            title = "已确认的整集导演设计与镜序" if include_director_shots else "已确认的整集叙事弧线、场次与镜号范围"
+            direction = render_episode_direction(self.direction, include_shots=include_director_shots)
+            blocks.append(f"{title}：\n{direction}")
         if self.source.text:
             blocks.append(f"本集完整原文（{self.source.path}，只供剧情与动作校对）：\n{self.source.text}")
         if not blocks:

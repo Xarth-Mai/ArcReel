@@ -35,6 +35,9 @@ def build_episode_direction_prompt(
     aspect_ratio: str,
     target_language: str,
     instructions: str | None,
+    episode_target_duration: int | None = None,
+    source_language: str | None = None,
+    speech_rate_override: float | None = None,
 ) -> str:
     return builtin_templates.render(
         "text/reference_video_episode_direction",
@@ -46,6 +49,9 @@ def build_episode_direction_prompt(
         aspect_ratio=aspect_ratio,
         target_language=target_language,
         instructions=instructions,
+        episode_target_duration=episode_target_duration,
+        speech_rate=f"{speech_rate_units_per_second(source_language, speech_rate_override):g}",
+        speech_unit=reading_unit_noun(source_language or "zh"),
     )
 
 

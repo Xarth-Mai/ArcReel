@@ -1127,6 +1127,9 @@ async def generate_reference_script_plan(
                 aspect_ratio=resolve_video_aspect_ratio(project, "reference_videos"),
                 target_language=cast(str, prompt_inputs["target_language"]),
                 instructions=instructions,
+                episode_target_duration=cast(int | None, prompt_inputs["episode_target_duration"]),
+                source_language=cast(str | None, prompt_inputs["source_language"]),
+                speech_rate_override=cast(float | None, prompt_inputs["speech_rate_override"]),
             )
             if generator is None:
                 director_plan = "实际运行时在此注入第一阶段整集导演设计及镜号"
@@ -1170,6 +1173,9 @@ async def generate_reference_script_plan(
                     instructions,
                     lambda prompt, schema: generate_direction(reviewer, prompt, schema),
                     lambda prompt, schema: generate_direction(generator, prompt, schema),
+                    episode_target_duration=cast(int | None, prompt_inputs["episode_target_duration"]),
+                    source_language=cast(str | None, prompt_inputs["source_language"]),
+                    speech_rate_override=cast(float | None, prompt_inputs["speech_rate_override"]),
                 )
                 director_plan = render_episode_direction(
                     direction,

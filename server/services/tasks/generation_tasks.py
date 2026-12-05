@@ -437,27 +437,32 @@ class _StoryboardImageInputs:
     script: dict[str, Any]
 
 
-def _only_other_storyboards_added(original: dict[str, Any], current: dict[str, Any], unit_id: str) -> bool:
+def _only_other_media_updated(original: dict[str, Any], current: dict[str, Any], unit_id: str) -> bool:
     expected = copy.deepcopy(original)
+    actual = copy.deepcopy(current)
     old_units = {unit["unit_id"]: unit for unit in expected["video_units"]}
-    for unit in current.get("video_units", []):
+    for unit in actual.get("video_units", []):
         other = unit["unit_id"]
+        if other == unit_id or other not in old_units:
+            continue
         path = f"storyboards/scene_{other}.png"
         if (
-            other != unit_id
-            and other in old_units
-            and not (old_units[other].get("generated_assets") or {}).get("storyboard_image")
+            not (old_units[other].get("generated_assets") or {}).get("storyboard_image")
             and (unit.get("generated_assets") or {}).get("storyboard_image") == path
         ):
             get_project_manager()._set_scene_asset_in_script(expected, other, "storyboard_image", path)
-    if expected != original:
+        for item in (old_units[other], unit):
+            if isinstance(assets := item.get("generated_assets"), dict):
+                for field in ("video_clip", "video_uri", "video_thumbnail", "video_generated_at", "status"):
+                    assets.pop(field, None)
+    if expected != original or actual != current:
         updated_at = (current.get("metadata") or {}).get("updated_at")
         if isinstance(updated_at, str):
             metadata = expected.setdefault("metadata", {})
             metadata.setdefault("created_at", updated_at)
             metadata.setdefault("status", "draft")
             metadata["updated_at"] = updated_at
-    return expected == current
+    return expected == actual
 
 
 async def execute_storyboard_task(
@@ -576,7 +581,7 @@ async def execute_storyboard_task(
 
         async def _assert_claims_usable() -> None:
             def accept_script_update(current: dict[str, Any]) -> bool:
-                return _only_other_storyboards_added(inputs.script, current, resource_id)
+                return _only_other_media_updated(inputs.script, current, resource_id)
 
             await asyncio.to_thread(
                 assert_current_artifact_input_claims_usable,

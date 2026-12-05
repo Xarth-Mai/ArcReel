@@ -169,7 +169,8 @@ def render_unit_prompt(
             if ref.type != "storyboard"
         ]
         image_lines.append(
-            f"<Picture 1> 是 @图片{picture} 的整张故事板，仅用于镜序和构图。"
+            f"<Picture 1> 是 @图片{picture} 的整张故事板，按正文镜号取对应格作为构图参考。"
+            "以正文的朝向、视线、动作和切点为准；佩戴物和手持物随接触部位一起运动。"
             "输出全幅连续运动画面，画面中无宫格、边框或拼贴。"
         )
         for name, label in labels.items():

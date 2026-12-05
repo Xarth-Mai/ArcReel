@@ -90,7 +90,11 @@ class DirectionVerification(BaseModel):
 
     checks: list[BeatCheck]
     blocking: list[str]
-    repair_shots: list[int] = Field(default_factory=list, description="只列必须局部修正的候选 D 镜号")
+    repair_shots: list[int] = Field(
+        default_factory=list, description="必须局部修正的候选 D 镜号，含可局部修复的时间排程"
+    )
+    repair_staging: list[int] = Field(default_factory=list, description="repair_shots 中需要同时校正所属场次调度的镜号")
+    repair_arc: bool = Field(default=False, description="整集总述与局部问题直接冲突时才授权修改")
 
 
 def _shot_count(direction: dict) -> int:
@@ -205,8 +209,13 @@ async def review_and_repair_direction(
     instructions: str | None,
     review: Generate,
     direct: Generate,
+    *,
+    episode_target_duration: int | None = None,
+    source_language: str | None = None,
+    speech_rate_override: float | None = None,
 ) -> dict:
-    original = render_episode_direction(direction)
+    timing = {"source_language": source_language, "speech_rate_override": speech_rate_override}
+    original = render_episode_direction(direction, **timing)
     source_lines = source_anchor_lines(source)
     source_numbered = render_source_anchor_lines(source)
     count = _shot_count(direction)
@@ -215,6 +224,7 @@ async def review_and_repair_direction(
         "source": source_numbered,
         "director": original,
         "instructions": instructions,
+        "episode_target_duration": episode_target_duration,
         "coverage": json.dumps(protected, ensure_ascii=False, indent=2) if protected else "",
         "issues": "",
         "speech": "\n".join(f"D{number} {line}" for number, line in _speech_catalog(direction, names, [])) or "无",
@@ -304,7 +314,7 @@ async def review_and_repair_direction(
         if not edits:
             raise ValueError("定向返修没有可采纳的授权镜头")
         candidate = apply_direction_edits(direction, edits, issues, names, arc=patch.get("arc", ""))
-        review_input["candidate"] = render_episode_direction(candidate)
+        review_input["candidate"] = render_episode_direction(candidate, **timing)
         verdict = await review(
             builtin_templates.render(
                 "text/reference_video_direction_quality", reviewing=False, repairing=False, **review_input
@@ -329,10 +339,26 @@ async def review_and_repair_direction(
         if not blocking:
             return {**candidate, "coverage": inspected_coverage}
         followup = verdict.get("repair_shots", [])
-        if attempt or len(blocking) != len(verdict["blocking"]) or not followup or not _valid_shots(followup, count):
+        followup_staging = verdict.get("repair_staging", [])
+        if (
+            attempt
+            or len(blocking) != len(verdict["blocking"])
+            or not followup
+            or not _valid_shots(followup, count)
+            or not set(followup_staging) <= set(followup)
+        ):
             raise ValueError("定向返修未通过独立整集复审：" + "；".join(blocking))
         direction = candidate
         coverage = inspected_coverage
-        review_input["director"] = render_episode_direction(candidate)
-        issues = [{"shots": followup, "problem": "；".join(blocking)}]
+        review_input["director"] = review_input["candidate"]
+        problem = "；".join(blocking)
+        issues = [
+            {
+                "shots": [number],
+                "problem": problem,
+                "staging": number in followup_staging,
+                "arc": verdict.get("repair_arc", False),
+            }
+            for number in followup
+        ]
     raise AssertionError("bounded director repair exhausted")

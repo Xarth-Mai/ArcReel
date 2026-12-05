@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from PIL import Image
@@ -15,11 +15,17 @@ from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import _, render_generation_input_error
 from lib.infra.api_errors import BadRequestError
 from lib.project.project_manager import ProjectManager
+from lib.script.production_context import ContextBuilder
 from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
 from lib.script.reference_video.reference_assets import resolve_reference_assets
+from lib.script.script_plan_validation import EpisodePlanSource
 from server.services.tasks import generation_tasks
 from server.services.tasks.formal_image_commit import StoryboardReviewRejected
-from server.services.tasks.segment_storyboard_review import StoryboardCellReview, StoryboardReview
+from server.services.tasks.segment_storyboard_review import (
+    StoryboardCellReview,
+    StoryboardReview,
+    review_segment_storyboard,
+)
 from tests.factories import make_display_names
 from tests.fakes import use_generation_context, use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import (
@@ -36,6 +42,47 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 ITEM_ID = "E1S02"
 DERIVATIVE_SHEET = "characters/derivatives/Alice/劲装.png"
+
+
+async def test_storyboard_review_sends_current_shot_and_episode_context_without_unrelated_shots(tmp_path):
+    board = tmp_path / "board.png"
+    Image.new("RGB", (80, 60)).save(board)
+    original = "书房光从门缝照进走廊。\n女孩看向门内。"
+    direction = {
+        "arc": "从屋内的争执切到走廊的观察者",
+        "scenes": [
+            {"title": "走廊", "staging": "女孩在门左侧", "shots": ["侧脸看向门内"]},
+            {"title": "后院", "staging": "确立一道围墙", "shots": ["无关远景的详细运镜"]},
+        ],
+    }
+    context = ContextBuilder.build(
+        tmp_path, {}, 1, {"direction": direction}, source=EpisodePlanSource(original, "source/episode_1.txt")
+    )
+    text = MagicMock()
+    text.generate = AsyncMock(
+        return_value=MagicMock(
+            text=StoryboardReview(
+                cells=[StoryboardCellReview(shot=1, verdict="pass", expected="女孩看向门内", observed="视线对准门")]
+            ).model_dump_json()
+        )
+    )
+    await review_segment_storyboard(
+        project_path=tmp_path,
+        plan="[Shot 1] 侧脸看向门内。相邻镜头从书房内的争执结束。",
+        shot_count=1,
+        board=board,
+        assets=(),
+        context=context,
+        text=text,
+    )
+    request = text.generate.await_args.args[0]
+    assert original in request.prompt
+    assert "[Shot 1] 侧脸看向门内" in request.prompt
+    assert "相邻镜头从书房内的争执结束" in request.prompt
+    assert "后院（D2–D2）" in request.prompt
+    assert "无关远景的详细运镜" not in request.prompt
+    assert "episode/1/confirmed_direction" in request.context_revisions
+    assert len(request.images) == 1
 
 
 def _project_with_derivative_product_and_previous(project_path):
@@ -81,7 +128,14 @@ async def test_generated_storyboard_with_derivative_product_and_previous_is_curr
 
 @pytest.mark.parametrize(
     ("repair_succeeds", "all_failed", "concurrent_write"),
-    [(True, False, None), (False, False, None), (True, True, None), (True, False, "board"), (True, False, "text")],
+    [
+        (True, False, None),
+        (False, False, None),
+        (True, True, None),
+        (True, False, "board"),
+        (True, False, "video"),
+        (True, False, "text"),
+    ],
 )
 async def test_native_storyboard_task_reviews_and_repairs_before_binding(
     tmp_path, monkeypatch, repair_succeeds, all_failed, concurrent_write
@@ -137,6 +191,8 @@ async def test_native_storyboard_task_reviews_and_repairs_before_binding(
                     pm._set_scene_asset_in_script(script, "E1U02", "storyboard_image", "storyboards/scene_E1U02.png")
                     if concurrent_write == "text":
                         script["video_units"][1]["text"] += "\nChanged action"
+                    if concurrent_write == "video":
+                        pm._set_scene_asset_in_script(script, "E1U02", "video_clip", "reference_videos/E1U02.mp4")
 
             await asyncio.to_thread(update_other_unit)
         assert kwargs["board"] == candidate

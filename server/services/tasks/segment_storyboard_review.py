@@ -71,7 +71,7 @@ async def review_segment_storyboard(
         shot_count=shot_count,
         image_manifest="\n".join(f"图 {index}：{label}" for index, (label, _) in enumerate(labeled, 1)),
     )
-    if context and (creative_context := context.render(include_project=True)):
+    if context and (creative_context := context.render(include_project=True, include_director_shots=False)):
         prompt += "\n\n# 本集创作依据\n" + creative_context
     task_scope = bind_text_task(TextTaskContext(task_id, "storyboard_review")) if task_id else nullcontext()
     async with context_images(project_path, labeled) as (images, visual_revisions):
