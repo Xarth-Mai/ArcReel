@@ -36,7 +36,7 @@ description: 为分镜生成、预览、局部编辑、配置尾帧或回滚分�
 分镜图写入后（宫格项目在切分落格之后）先看图，详见[审图细则](../generate-assets/references/image-review.md)。
 
 1. **审阅**：内嵌宿主由主 Agent 为本轮生成成功的分镜按相邻顺序、每组至多 20 张并行派发只读子智能体 `review-images`（写明图片类型 `storyboard`、剧本路径如 `scripts/episode_1.json`、本组分镜 ID 与用户关注点）；外部 MCP 宿主直接按[审图细则](../generate-assets/references/image-review.md)调用 `mcp__arcreel__inspect_images` 审阅。
-2. **处理结论**：授权范围内修复有实证的错误，保留已通过的画格，再核对相邻接点。用户明确要求审核，或需决定超出授权的编辑、重做时，再提交处理清单。称呼分镜用本集位置（如「分镜 5」）。
+2. **处理结论**：授权范围内修复有实证的错误，保留已通过的画格，再核对相邻接点。用户明确要求审核，或需决定超出授权的编辑、重做时，内嵌宿主用 `AskUserQuestion` 提交清单，用户确认前暂停对应操作。称呼分镜用本集位置（如「分镜 5」）。
 3. **执行**：按用户勾选走下节「编辑 vs 重新生成」或用 `restore_resource_version` 回滚，完成后可对新版本再审一次验收。
 
 用户追问某几张分镜图时，直接用 `mcp__arcreel__inspect_images` 看图回答，不必派发子智能体。

@@ -77,7 +77,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 - `generate_storyboards`：提交前按 [generate-storyboard](../generate-storyboard/SKILL.md) 核对图像能力与参考图上限（广告项目同时核对[商品保真](references/ad-mode.md#商品保真检查分镜图--参考生视频前)），再调用 `mcp__arcreel__generate_storyboards({"script": target.script_filename, "segment_ids": requested_ids})`（`requested_ids` 为空时省略 `segment_ids`）。
 - `generate_grid`：调用 `mcp__arcreel__generate_grid({"script": target.script_filename})` 且**省略 `scene_ids`**（补缺并跳过待切分或在途宫格）。宫格为两段式：联合图就绪后请用户审阅（可用 `mcp__arcreel__list_grids` / `mcp__arcreel__regenerate_grid` / `mcp__arcreel__restore_resource_version` 调整），**获用户明确同意后再调用 `mcp__arcreel__split_grids`** 切分落格。切换 `grid_storyboard` 开关（经 `patch_project`）不会让旧分镜图失效，要按新装配重画须带显式 ID。
 
-普通分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」审查。Segment 整板复用原生逐格审查，读回实际判定，按镜序核对相邻整板接点。已授权整集制作时，由 ArcReel 处理审出的问题；仍按普通宫格切分和用户明确要求的确认约定执行。
+普通分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」调用 `review-images`。Segment 整板复用原生逐格审查，读回实际判定，按镜序核对相邻整板接点。已授权整集制作时，由 ArcReel 处理审出的问题；仍按普通宫格切分和用户明确要求的确认约定执行。
 
 ## 6. `generate_videos` 与 `repair_video_units` / `patch_episode_script`
 

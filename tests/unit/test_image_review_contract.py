@@ -54,14 +54,14 @@ def test_reviewer_batches_by_the_per_call_image_limit() -> None:
 
 
 @pytest.mark.parametrize("skill", ["generate-assets", "generate-storyboard"])
-def test_generation_checkpoint_dispatches_the_reviewer_and_leaves_regeneration_to_the_user(skill: str) -> None:
+def test_generation_checkpoint_dispatches_the_reviewer_and_respects_repair_authorization(skill: str) -> None:
     text = (PROFILE / ".claude/skills" / skill / "SKILL.md").read_text(encoding="utf-8")
     checkpoint = _section(text, CHECKPOINT)
     workflow = _section(text, "工作流程")
 
     assert f"`{_reviewer_name()}`" in checkpoint
     assert f"「{CHECKPOINT}」" in workflow
-    for part in ("AskUserQuestion", "用户确认前"):
+    for part in ("授权范围内", "超出", "AskUserQuestion", "用户确认前暂停对应操作"):
         assert part in checkpoint, part
 
 
