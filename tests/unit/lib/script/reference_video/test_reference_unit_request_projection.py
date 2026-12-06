@@ -102,7 +102,7 @@ async def test_segment_board_stays_whole_and_is_required_for_prism(tmp_path):
 
     projector = ReferenceUnitRequestProjector(lookup, FilesystemReferenceAssets(tmp_path))
     missing = await projector.project_current(project=project, script=script, unit=unit, resolved_assets=[])
-    assert [p.code for p in missing.blocking_problems] == ["reference_asset_missing"]
+    assert [p.code for p in missing.blocking_problems] == ["reference_asset_missing", "script_prompt_pending"]
     assert requested_buckets == ["r2v"]
 
     rel = "storyboards/scene_E1U01.png"
@@ -111,13 +111,37 @@ async def test_segment_board_stays_whole_and_is_required_for_prism(tmp_path):
     Image.new("RGB", (1280, 720)).save(path)
     unit["generated_assets"] = {"storyboard_image": rel}
     assets = resolve_reference_assets(project, tmp_path, unit)
+    raw_plan = await projector.project_current(project=project, script=script, unit=unit, resolved_assets=assets)
+    assert [p.code for p in raw_plan.blocking_problems] == ["script_prompt_pending"]
+    unit["text"] = "\n".join(
+        [
+            "summary: 走廊。",
+            "retention_analysis: 同一扇门。",
+            "eyeline_lock: 看门。",
+            "dialogue_lock: 沿用原话。",
+            "detailed_description: 人物停步。",
+            "SHOT EXECUTION",
+            *(
+                f"[Shot {n + 1}] At 00:0{n}.000\n"
+                "[Composite camera move] 门边中景。\n"
+                "[Action and performance] 走到门前。\n"
+                "[Environmental response and sound] 脚步。"
+                for n in range(6)
+            ),
+            "[Spoken dialogue] @[甲]{我在。}",
+            "Total duration and ending: 8 秒。",
+            "Negative prompt: 无字幕。",
+            "overall_soundscape: 风声。",
+            "non_diegetic_music: 无。",
+        ]
+    )
     projection = await projector.project_current(project=project, script=script, unit=unit, resolved_assets=assets)
     assert not projection.blocking_problems
     assert [asset.path for asset in projection.request_assets] == [path]
     rendered = render_video_unit_prompt(
         unit, project, VoiceRenderSettings(), request_references=[a.reference for a in projection.request_assets]
     )
-    assert "<Picture 1> 是 @图片1 的整张故事板" in rendered.prompt
+    assert "<Picture 1> is the complete storyboard in @图片1" in rendered.prompt
     assert rendered.prompt.count("我在。") == 1
 
     wrong_model = ReferenceUnitRequestProjector(
@@ -151,9 +175,9 @@ def test_prism_segment_request_preserves_subject_picture_and_voice_slots():
         request_references=refs,
     )
     assert not rendered.unbound_audio
-    assert "<Subject 1>的台词音色参考 @音频1" in rendered.prompt
-    assert "<Subject 1>说 {我在。}" in rendered.prompt
-    assert "<Picture 1> 是 @图片2 的整张故事板" in rendered.prompt
+    assert "<Subject 1>: Use @音频1 for voice only" in rendered.prompt
+    assert "<Subject 1> says {我在。}" in rendered.prompt
+    assert "<Picture 1> is the complete storyboard in @图片2" in rendered.prompt
     assert render_video_unit_prompt(unit, project, VoiceRenderSettings(), request_references=refs).unbound_audio == (
         "甲",
     )

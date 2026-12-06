@@ -1244,6 +1244,8 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
     await ScriptGenerator(reference_project, generator=generator).generate(1)
     assert generator.generate.await_count == 2
     first, second = (call.args[0] for call in generator.generate.await_args_list)
+    assert "Execution language: English." in first.prompt
+    assert "registered asset name verbatim" in first.prompt
     assert "只读衔接参考（后段开场 E1U02" in first.prompt
     assert "整张故事板：待绑定" in first.prompt
     assert source in first.prompt

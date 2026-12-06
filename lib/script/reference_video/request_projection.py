@@ -39,6 +39,8 @@ from lib.references.reference_admission import (
 )
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.references.reference_compression import H3_PRISM_MODEL_ID
+from lib.script.draft_violation import DraftViolation
+from lib.script.reference_video.draft_validation import validate_v3_storyboard_prompt
 from lib.script.reference_video.duration_slots import (
     DurationSlot,
     project_request_duration,
@@ -400,6 +402,7 @@ _PROBLEM_PRESENTATION: dict[str, tuple[str, tuple[tuple[str | int, ...], ...]]] 
     "video_reference_images_too_small": ("repair_reference_assets", (("text",),)),
     "reference_asset_missing": ("repair_reference_assets", (("text",),)),
     "segment_storyboard_requires_prism": ("configure_video_model", ()),
+    "script_prompt_pending": ("patch_episode_script", (("text",),)),
     UNREGISTERED_REFERENCE_CODE: ("repair_reference_assets", (("text",),)),
     "reference_capability_changed": ("repair_reference_assets", (("text",),)),
     "video_reference_images_exceeded": ("review_reference_selection", (("text",),)),
@@ -507,6 +510,13 @@ class ReferenceUnitRequestProjector:
         hydrated_generation_type = hydration.hydrated_generation_type
 
         problems: list[ProjectionProblem] = list(hydration.problems)
+        planned_duration = _planned_duration(unit)
+        if segment_storyboards_enabled(project):
+            unit_id = str(unit.get("unit_id") or "")
+            try:
+                validate_v3_storyboard_prompt(unit_id, _unit_text(unit), planned_duration)
+            except DraftViolation:
+                problems.append(_problem("script_prompt_pending", blocking=True, segment_id=unit_id))
 
         facts: VideoRequestFacts | None = None
         try:
@@ -592,7 +602,6 @@ class ReferenceUnitRequestProjector:
                 if link_problem is not None:
                     problems.append(link_problem)
 
-        planned_duration = _planned_duration(unit)
         duration_input = planned_duration
         request_duration: DurationSlot | None = None
         cost: VideoRequestCostFacts | None = None

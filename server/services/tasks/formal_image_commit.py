@@ -29,6 +29,7 @@ from lib.artifacts.generation_input import ASSET_SHEET_CANVAS_RATIO, FrozenGener
 from lib.artifacts.image_reference_snapshot import FrozenImageReferences
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.generation.generation_queue import ensure_dispatch_provider
+from lib.generation.generation_result import GenerationAction, GenerationProblem, QueuedGenerationError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.material.formal_objects import formal_commit
 from lib.material.storage import ContentVersion
@@ -419,8 +420,16 @@ class FormalImagePlan:
     review_candidate: Callable[[Path, tuple[int, ...], Path | None], Awaitable[StoryboardReview]] | None = None
 
 
-class StoryboardReviewRejected(ValueError):
-    pass
+class StoryboardReviewRejected(QueuedGenerationError):
+    def __init__(self, review: StoryboardReview) -> None:
+        super().__init__(
+            GenerationProblem(
+                code="storyboard_review_rejected",
+                action=GenerationAction.FIX_INPUT,
+                detail="故事板视觉审查未通过，按镜号修正后再提交：" + "；".join(review.corrections()),
+                params=review.model_dump(mode="json"),
+            )
+        )
 
 
 async def run_formal_image_task(
@@ -501,7 +510,7 @@ async def run_formal_image_task(
                 if review.corrections():
                     if len(reviews) == 1:
                         await run_sync_transaction(shutil.copyfile, path, rejected_board)
-                    raise StoryboardReviewRejected("故事板视觉审查未通过：" + review.model_dump_json())
+                    raise StoryboardReviewRejected(review)
                 return {"storyboard_review": [attempt.model_dump(mode="json") for attempt in reviews]}
 
             optional["before_commit"] = before_commit

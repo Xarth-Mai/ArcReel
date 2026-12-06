@@ -1688,6 +1688,8 @@ class ScriptGenerator:
                             "以下指令覆盖上文的 JSON 输出约定，创作依据和保真要求继续适用。"
                             "直接输出从 summary: 到 non_diegetic_music: 的完整纯文本。"
                             "保留全部小节、镜头编号与时码、资产引用、方括号功能小节、逐字台词和发声窗。"
+                            "Write execution instructions in English. Keep quoted lines, required on-screen text, "
+                            "and registered asset names in their original language. "
                             "先合并重复的总述、风格与约束，逐镜保留完整动作过程。正常换行。"
                             f"\n{budget_feedback}"
                             f"\n附加要求：{instructions or '沿用原稿语言、画风和声音设计。'}"

@@ -1,63 +1,14 @@
-# 审片细则与报告格式
+# Footage review
 
-本审阅 rubric 同步服务内嵌只读审片子智能体 `review-footage` 与外部 MCP Agent 审片流程。
+Use the script path, unit IDs, selected versions, and the user's concerns. To check a seam, use the two source in/out times; when undecided, inspect the actual tail and head. For a regenerated unit supply the prior version if available.
 
-## 输入
+1. Read the formal unit and identify its narrative purpose, expected timing and sound. Inspect selected footage via `inspect_video_units`; record `video_missing` or `video_unreadable` when applicable. First describe what can be understood from the footage, then compare the source, director shot IDs, and `direction.coverage`.
+2. Compare an older version only when the current take has a problem or comparison was requested. One inspection call takes one version; batch IDs that use it.
+3. Identify characters from their references. Verify who acts or speaks, who listens, what is held or worn, and where the action occurs. For a seam examine the last visible frame and actual incoming frame. Check positions, gaze, contact, landmarks and sound. For a critical action check trigger, passage and consequence; inspect intermediate timestamps if a contact sheet skips them. Check that reference video shows one full-frame view: an asset sheet, repeated half-screen, inset, or storyboard panels in the footage is a generation defect.
+4. Record version, time range, usable portions, defect, and the earliest repair stage. A still does not verify movement, exact speech, lip sync, or a sound bridge. Listen or replay the relevant excerpt. If an affected passage is necessary for the story, use a valid take or repair it. Black/frozen frame and cut signals only locate candidates; judge the image itself.
 
-- 目标集剧本（`scripts/episode_{N}.json`）及本组视频单元 ID；
-- 核对剪接处时提供相邻单元的版本与源素材出入点；尚未定剪点时对照两段素材的尾部与头部；
-- 重新生成后验收时，逐单元附生成前的旧版本号（或注明旧版本缺失/未知）；
-- 报告需回答的问题与输出格式。
+## Sample and final delivery
 
-## 步骤
+Check the actual selected versions, file parameters, and decode. When available, run `python3 .claude/skills/edit-video/scripts/audit_media.py "$(command -v ffprobe)" "$(command -v ffmpeg)" < qc-input.json` from the project root. Supply a JSON array with `unit`, `version`, `path` and `expected_seconds`; add `width`, `height`, `fps`, `audio` or `duration_tolerance` only when specified. Report unreadable or missing media.
 
-1. **读脚本**：读取目标集剧本（内嵌可用 `Read`，外部调 `mcp__arcreel__get_episode_script`），记录本组每个视频单元的正文（台词、画外音、动作描写）与编排时长。
-
-   完成标准：明确每个单元应当拍出的内容与编排时长。
-2. **看当前版本**：调用一次 `mcp__arcreel__inspect_video_units` 查看本组全部单元（不传 `version`），记下每个单元的当前版本号与 `available_versions`。
-盲看先记录实际看到的因果、人物关系和声源。对照时再按确认稿的 D 镜号和 `direction.coverage` 核对原文行号、应看到的证据与实际视频时间点；标明仅看静帧仍不能判断的动作与声音。
-
-   完成标准：每个单元均已获取联系表，或已记录 `video_missing` / `video_unreadable`。
-3. **看其他版本**：
-   - 首轮审片：补看 `available_versions` 中的其他候选版本。
-   - 重新生成后验收：只补看指定的旧版本；旧版本未知、不可读或与当前版本相同时只评价当前画面并说明无法比较的原因。
-   - 每次调用只查一个 `version`，把需看同一版本号且拥有该版本的单元合并查询。
-
-   完成标准：所有待比较版本均已看过联系表，或已记下无法查看的原因。
-4. **判断**：对照脚本逐单元审看画面：
-   - 用角色参考图中可辨认的特征匹配实际画面里的人物，再核对谁在说、谁在听、谁在行动。把实拍中的站位、道具附着或离手状态和出入口地标与脚本相比。错误已经出现在整板时先修整板；整板正确而实拍漂移时，返回实际秒点，调整该动作的参考或送模指令。另查肢体、面部、文字、穿模等异常。
-   - 相邻单元分别用 `inspect_video_units` 的 `version` 和 `at_seconds` 看时间线用到的源素材出点和入点。出点取切点前仍显示的最后一帧，入点取当时显示的帧。比较人物朝向、接触或持物进度、视线和可辨地标，说明观众实际能否看懂动作接力或空间变化。
-   - 核对一段关键动作时先找触发、动作过渡和结果各自可见的证据。常规抽样只看到起点与结果时，先在中间的源素材时刻加密取帧；仍看不清时记录观众能确认的部分及存疑处，再确定该回看原片、找可用镜头还是重拍。
-   - 联系表能定位表演和动作疑点。逐字对白、口型全程与声桥如未听看原片，则列为待核对。用版本和时间码说明证据来自实片哪一处。
-   - 联系表标注的 `BLACK`、`FREEZE` 属于疑似缺陷，须看图确认是生成失败还是刻意设计；`CUT` 表示镜头切换点，不是缺陷。信号仅作提示，结论以实际画面为准。
-   - 可用区间的入出点贴着 `CUT` 切点帧或切点前一帧定；截去片头/片尾坏段时，坏段的 `end` 是候选入点，`start` 是候选出点。
-   - 细小缺陷难以看准时标明时间点并标「存疑」，交由主 Agent 决定。
-
-   完成标准：每个看过版本均有可用性结论，无法查看的版本已写明原因。
-5. **输出报告**：按要求格式输出纯文字报告，不附图片或文件路径。
-
-## 样片和最终成片交付前
-
-### 程序出数
-
-按实际选中版本为每段和最终导出分别记录相对于项目根的路径、单元 ID、版本、计划时长及项目要求的分辨率、帧率和音轨。能运行本地程序时，在项目根调用 `python3 .claude/skills/edit-video/scripts/audit_media.py "$(command -v ffprobe)" "$(command -v ffmpeg)" < qc-input.json > audit.csv`。输入为 JSON 数组，每行必有 `unit`、`version`、`path`、`expected_seconds`；只有项目明确约定时才填 `width`、`height`、`fps`、`audio`（布尔值），可按项目指定 `duration_tolerance`，资料包默认 0.8 秒。程序使用 ffprobe 和全文件解码生成逐文件结果，缺媒体和缺工具写 blocked。原生视频检查仍用于定位实际版本、黑帧、卡顿和切点。技术 PASS 只表示程序检查的项目通过
-
-用 `inspect_video_units` 的显式 `at_seconds` 分批查看整个范围，每秒一帧，再查末帧及接缝两侧；遇到错位或口型疑点，在实际秒点加密取帧或回看原片。检测信号仅用于定位，成败由实际画面判断
-
-### 审片判断
-
-- 逐秒记录结论，逐拍核原文事件、动作因果、接触进度、表演、轴线、服装、固定陈设、道具数量与状态、意外文字和瑕疵，接缝以实际出入点核对声画
-- 对有原文发声的片段按项目语言和发声窗口做双轮转录。可用 Whisper 时用不同解码宽度（如 beam 5 与 1），关闭会漏掉喊声的 VAD，保留词级时间戳。归到每段原文、原句和说话人；同音字、短句和疑似借音必须复听复看，不能仅凭转录分数判 PASS；同时用两轮结果找遗漏、误重复和错词。合集出现缺句先核对应源片，再定位是出片还是剪辑造成
-- 复看说话者口型、听者、内心声和画外声归属。试听对白清晰度、音色、拟音、环境声、音乐占位和声桥，检查音画同步和字幕；有配乐要求时核对实际混音电平。转录不能替代说话人和口型核对，联系表不能替代听辨
-- `qc.md` 逐段记录范围和版本、技术审查 PASS 数、每秒画面结论、双轮台词命中/缺失/重复及时间、声音身份、剪接实测和返修结果；样片和成片分别留档。缺证据写未验证或阻断，不能记 PASS。报告中的媒体版本必须与交付文件对应
-
-## 默认报告格式
-
-时间点一律用所看视频版本自身的时间（单位秒，首帧为 0，与联系表一致）并注明版本号。每个视频单元单独成节：
-
-- **结论**：可用、部分可用或不可用。
-- **可用区间**：`起点–终点` 秒及依据，例如「v2 0.0–3.2 s，3.2 s 起 FREEZE 卡帧」。
-- **问题**：逐条写明版本、时间点与具体现象，例如「v2 3.2 s 起人物定格」。
-- **版本排序**：例如「v2 > v1：v1 手部崩坏」；首轮只有一个版本时写「无候选」；验收无法比较时说明原因。
-- **返修**：说明最早出错的阶段和最小恢复方式。例如故事板已画错站位先改故事板，原片保留了动作结果但多拍了起势则先找可裁的画面，关键表演始终缺失才建议重拍。说明候选修复是否会损失必要对白、反应或下一段所需的动作状态。
-- **剪辑理由**：一句面向创作者的话，可直接写进剪辑片段的理由。
+Play the selected timeline or actual export from start to finish. Use targeted frames or replay for suspected problems. Check that the audience can follow the story, key actions, character and prop states, the full-frame picture, and the sound across edit points. Verify source dialogue, speaker, missed words, and lip sync; use focused transcription and listening if unclear. Record the actual versions, defect timestamps and impact, and the repair outcome. Mark checks without evidence as unverified.

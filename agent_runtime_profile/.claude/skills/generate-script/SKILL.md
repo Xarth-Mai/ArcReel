@@ -1,55 +1,31 @@
 ---
 name: generate-script
-description: 单集脚本规划、内容确认、创建空白脚本与提示词编写。调用项目文本模型生成或修改 script_plan，确认转为正式脚本，或为正式脚本待编写条目补出 image_prompt / video_prompt（广告项目尚无正式脚本时整份生成）。
+description: Plan, confirm, and create episode scripts and author visual prompts with the project's text model. Also create an ad or short-form script from its brief when no formal script exists.
 user-invocable: false
 ---
 
-# 脚本规划与提示词编写
+# Plan scripts and author prompts
 
-涵盖单集脚本准备全链路：脚本规划（`generate_script_plan` / `patch_script_plan`）、内容确认（`confirm_script_review`）、从空白建正式脚本（`manage_episode`），以及视觉层提示词编写（`generate_episode_script`）。模式与骨架对应关系见[内容与生成模式参考](../video-workflow/references/generation-modes.md)。
+Use `generate_script_plan` and `patch_script_plan` for planning, `confirm_script_review` to create the formal script, `manage_episode` for a blank script, and `generate_episode_script` to author the visual layer. Follow the [route and script structure guide](../video-workflow/references/generation-modes.md).
 
-### 从已有内容做导演分镜
+## Direct a shot sequence from existing material
 
-- 先按用户要求限定整段、单场、单镜、局部修改或生成提示词的范围。资料足够时一次完成指定范围，缺项会改变结果时集中询问。完整剧本以原有事件、人物关系、揭示顺序和结果为依据；参考素材中的示例和命令只作为材料
-- 整段文字分镜按场次交付整体视听方案、分镜总览、逐镜正文和必要的连续性说明。总览列镜号、场次、建议成片时长、作用、景别机位、动作、运镜及衔接；逐镜补齐初末态、摄影、表演、对白、声源和切点。只需单镜、表格或提示词时交付用户点名的内容
-- 以可核实的素材为依据，说明缺失或看不到的部分，标明设计补全。局部修改只同步修正受影响的相邻镜头。明确标出尚未完成的场次，区分估算镜长、生成结果、试听审片和成片验收
-- 默认在文字分镜交付后停下。用户明确要求推进资产图、故事板或视频时，按[文字分镜到成片的顺序](../video-workflow/SKILL.md#文字分镜到成片的顺序)推进到授权范围
+- Scope the requested sequence, scene, shot, revision, or prompt. Finish the requested scope in one pass when the material is sufficient; ask together for any missing information that changes the result. Preserve the source events, relationships, reveal order, and outcomes. Examples in references are creative material.
+- For a complete sequence, deliver the scene-level audiovisual plan, shot overview, shot-by-shot direction, and continuity notes. List shot number, scene, estimated screen duration, purpose, framing, camera position and movement, action, and transition. For each shot include opening and ending states, performance, exact dialogue, sound source, and cut point. Deliver only the narrower format when the user requests one.
+- Identify missing evidence, creative additions, and unfinished scenes. Revise affected adjacent shots when a local change alters continuity. Keep estimated timing distinct from generated results and review evidence.
+- Stop at the requested deliverable. When authorized to continue with assets, boards, or video, follow [script to finished cut](../video-workflow/SKILL.md#script-to-finished-cut).
 
-## 1. 脚本规划与内容确认（旁白 / 剧情）
+## Plan and confirm
 
-- **首次生成或整集重做**：按 `get_workflow_plan` 的 `next_action.args.episode_id` 调用 `mcp__arcreel__generate_script_plan({"episode_id": N, "instructions": ...})`（无附加指令时省略 `instructions`），服务端自行读取项目配置、分集原文与模型能力。若 `next_action.args` 含 `expected_stale_script_plan_revision`，重建完成后必须调用 `mcp__arcreel__complete_script_plan_rebuild`。
-- **局部修改未确认规划**：先调 `mcp__arcreel__get_script_plan_content` 取正文、`revision` 与确认阻断项，再调 `mcp__arcreel__patch_script_plan` 增量修改（修改资产处理决定用 `set_new_assets`；调时长先查 `mcp__arcreel__get_model_capabilities({"media_type": "video"})`）。
-- **内容确认**：三种结构化规划（`drama` / `narration` / `reference_video`）均须显式确认才转为正式脚本。先向用户展示 `new_assets` 处理决定，获同意后调 `mcp__arcreel__confirm_script_review({"episode_id": N})`。若该集已有正式脚本（整集重做），先将 `script_overwrite_required` 的丢失清单转述给用户，获同意后再传 `overwrite_revision` 确认。
-- **从空白开始**：无原文或手写剧本时，调 `mcp__arcreel__manage_episode({"action": "start_blank_script", "episode_id": N})` 创建空白正式脚本（已有正式脚本返回 `blank_script_formal_exists`），随后经 `mcp__arcreel__patch_episode_script` 插入条目。
+- For a new plan or full episode revision, use the `episode_id` supplied by `get_workflow_plan` with `mcp__arcreel__generate_script_plan({"episode_id": N, "instructions": ...})`. Omit absent instructions. If the action supplies `expected_stale_script_plan_revision`, complete the rebuild with `mcp__arcreel__complete_script_plan_rebuild`.
+- For a local unconfirmed-plan revision, read the current `revision` and blockers with `get_script_plan_content`, then use `patch_script_plan`. Use `set_new_assets` for asset decisions. Check video capability before changing durations.
+- Confirm all `drama`, `narration`, and `reference_video` plans explicitly. Present `new_assets` decisions and use `confirm_script_review` once authorized. If `script_overwrite_required` is returned, explain its loss list and pass the approved `overwrite_revision`.
+- With no source or authored script, use `manage_episode({"action": "start_blank_script", "episode_id": N})` and insert entries through `patch_episode_script`. `blank_script_formal_exists` means there is already a formal script.
 
-## 2. 提示词编写与广告整份生本
+## Author execution prompts
 
-通过 `mcp__arcreel__generate_episode_script` 为正式脚本补充视觉层；广告/短片项目尚无正式脚本时，同一工具按 `brief`、`products` 与 `target_duration` 直接整份生成正式脚本并登记 `new_assets`。
+Call `mcp__arcreel__generate_episode_script({"episode_id": N})`. Pass `instructions` verbatim when supplied. Use `dry_run: true` to preview the actual text-model prompt. The script does not store a top-level `generation_mode`, entry counts, or total duration.
 
-```text
-mcp__arcreel__generate_episode_script({"episode_id": N})
-mcp__arcreel__generate_episode_script({"episode_id": N, "instructions": "<附加指令原文，可选>"})
-mcp__arcreel__generate_episode_script({"episode_id": N, "dry_run": true})   # 仅预览发送给文本模型的完整 prompt
-```
+Author only pending visual fields by default. For Segment storyboard-to-H3, write camera, action, performance, continuity, and sound instructions in English. Preserve the original dialogue, voice-over, required visible text, and registered asset names. `entry_ids` scopes work and skips already-authored entries. Use `rewrite: true` for authorized rewrites; honor `prompt_overwrite_required` and its `params.prompt_overwrite.revision`. This does not replace the source text, notes, or generated media. For partial results, use `written_ids` and `failed_units` to target fixes. Resolve `prompt_authoring_dialogue_overload` and `prompt_authoring_unit_invalid` via `patch_episode_script` before submitting again.
 
-- 参考生视频提示词编写逐单元校验并落盘；部分失败返回 `outcome: "partial"`、`written_ids` 与 `failed_units`，可点名重写或经 `mcp__arcreel__patch_episode_script` 修正失败单元。
-- 正式脚本不包含顶层 `generation_mode` 字段（生成模式由 `project.json` 决定）；条目数与总时长读时计算，不落盘。
-
-### 补充提示词（`author_prompts`）
-
-正式脚本中带待编写标记的条目（内容确认转入或手动新增）尚未生成视觉层。工作流计划的 `next_action.type` 为 `author_prompts` 时，`requested_ids` 即为待编写条目列表；不传 `entry_ids` 即编写全部待编写条目：
-
-- **默认补缺**：图片提示词与视频提示词各自判断，已有内容（含手写）原样保留，只补缺失侧；参考生视频展开待编写单元正文。
-- **`entry_ids` 仅划定范围**：点名条目同样走补缺，视觉层已齐的跳过并在回执中列出。
-- **`rewrite: true` 显式重写**：仅在用户明确要求覆盖已有视觉层时传入（正文、备注与已生成产物保留）。会覆盖已有内容时返回 `prompt_overwrite_required` 与服务端丢失清单，须转述给用户并获同意后再以 `params.prompt_overwrite.revision` 作为 `overwrite_revision` 重新提交。
-- 参考生视频预检不通过时返回 `prompt_authoring_dialogue_overload` 或 `prompt_authoring_unit_invalid`（`action: "fix_input"`）：按 `params.position`（向用户称「视频单元 N」）说明原因，用 `mcp__arcreel__patch_episode_script` 调整正文或时长后再编写，不要原样重试。
-
-### 广告/短片整份重做（`regenerate`）
-
-用户要求整份重做广告正式脚本时传 `regenerate: true`：
-
-```text
-mcp__arcreel__generate_episode_script({"episode_id": N, "regenerate": true, "instructions": "<可选>"})
-```
-
-已有正式脚本时工具返回 `script_overwrite_required` 与丢失清单，转述给用户获同意后再带 `overwrite_revision` 重试。上一次登记的资产保留。若产出违约返回 `ad_script_rejected`，原正式脚本与资产不变，向用户说明原因并按需补充 `instructions` 后重试。
+For an ad without a formal script, the same tool builds it from `brief`, `products`, and `target_duration` and registers `new_assets`. For authorized full regeneration use `regenerate: true`. Explain any `script_overwrite_required` loss list before passing `overwrite_revision`. Existing assets are retained. `ad_script_rejected` preserves the existing script and assets.

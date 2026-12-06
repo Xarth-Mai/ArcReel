@@ -11,6 +11,7 @@ applies_to: {}
 slots:
   declarations: 第一段：主体绑定（<X>@图片N）、同一角色的形态声明与声音声明（@音频N）；无参考素材时为空
   v3_format: 正文采用 V3 结构时为 true，主体声明使用 subject_definitions 标题
+  segment_storyboards: 整板参考路径使用英文的送模约束
   body: 第二段：单元正文，mention 已换成主体记号，台词记号已重组，旁白记号已丢弃
   style: 项目画风
   style_description: 项目风格描述
@@ -28,8 +29,16 @@ subject_definitions:
 {{ body }}
 
 {{ partial("shared/media_style") }}
+{% if segment_storyboards %}
+Avoid: background music, subtitles, watermarks and added logos{% if co_present_characters %}, unintended lookalikes in identical clothes{% endif %}.
+{% if products %}
+
+Preserve the appearance, proportions, material, packaging, text and logos of {{ products | join(", ") }} exactly as shown in their product references. Apply the project style to the rest of the image.
+{% endif %}
+{% else %}
 {{ partial("reference_video/unit/avoid") }}
 {% if products %}
 
 商品高保真还原（最高优先级，优先于前述文字/Logo 禁止项）：画面中的商品{{ partial("reference_video/unit/lists/products") }}必须与商品参考图完全一致——{{ partial("shared/product_fidelity") }}，不得重新设计或美化商品本身；前述文字/Logo 禁止项仅指画面中不得凭空新增文字或 Logo，商品参考图自带的文字与 Logo须原样保留；项目画风只作用于商品以外的画面元素。
+{% endif %}
 {% endif %}

@@ -161,18 +161,21 @@ def render_unit_prompt(
         characters,
         settings,
         request_character_forms,
+        english=picture is not None,
     )
     if picture is not None:
         image_lines = [
-            f"<{labels[ref.name]}> 是 {ref.name}，参考 @图片{i}。"
+            f"<{labels[ref.name]}> is {ref.name}; use @图片{i} as its reference."
             for i, ref in enumerate(references, 1)
             if ref.type != "storyboard"
         ]
         image_lines.append(
-            f"<Picture 1> 是 @图片{picture} 的整张故事板，按正文镜号取对应格作为构图参考。"
-            "身份和造型以对应 Subject 图为准；按正文分配站位、视线、动作和发声。"
-            "佩戴物和手持物随指定身体部位运动，沿用该状态至正文指定的摘下、松开或交接。"
-            "输出全幅连续运动画面，画面中无宫格、边框或拼贴。"
+            f"<Picture 1> is the complete storyboard in @图片{picture}. Use each panel as composition reference "
+            "for its matching shot. Use the corresponding Subject references for identity and appearance. "
+            "Follow the written blocking, eyelines, actions and speech cues. Worn and held props move with their "
+            "assigned body part until the specified removal, release or handoff. Film each shot in order as a single "
+            "full-frame moving image. Show one view at any moment. Keep the source images off screen: "
+            "no top/bottom or side-by-side split screens, inset images, grids, borders or collages."
         )
         for name, label in labels.items():
             declarations = declarations.replace(f"<{name}>", f"<{label}>")
@@ -180,8 +183,9 @@ def render_unit_prompt(
     prompt = builtin_templates.render(
         "reference_video/unit",
         v3_format=picture is not None or text.lstrip().startswith("summary:"),
+        segment_storyboards=picture is not None,
         declarations=declarations,
-        body=_render_segment_two(text, subjects, characters, catalog, labels=labels),
+        body=_render_segment_two(text, subjects, characters, catalog, labels=labels, english=picture is not None),
         style=normalize_style_value(project.get("style")),
         style_description=normalize_style_value(project.get("style_description")),
         co_present_characters=co_present_characters if len(co_present_characters) >= 2 else [],
@@ -224,6 +228,8 @@ def _render_voice_declarations(
     audio_no: dict[str, int],
     characters: dict,
     settings: VoiceRenderSettings,
+    *,
+    english: bool,
 ) -> list[str]:
     """声音声明行：``<X>的台词音色参考 @音频N，只取音色、语速与情绪，台词以正文为准，声音特征：…``。剧集与 ad 路径共用——两者的
     主体绑定行统一使用 mention 派生的 ``ReferenceResource``；声音声明只认「已登记的
@@ -242,13 +248,17 @@ def _render_voice_declarations(
     for name in speakers:
         parts: list[str] = []
         if name in audio_no:
-            parts.append(f"台词音色参考 @音频{audio_no[name]}，只取音色、语速与情绪，台词以正文为准")
+            parts.append(
+                f"Use @音频{audio_no[name]} for voice only (timbre, pace and emotion); speak the scripted words."
+                if english
+                else f"台词音色参考 @音频{audio_no[name]}，只取音色、语速与情绪，台词以正文为准"
+            )
         char_data = characters.get(name)
         voice_style = str((char_data.get("voice_style") if isinstance(char_data, dict) else None) or "").strip()
         if voice_style:
-            parts.append(f"声音特征：{voice_style}")
+            parts.append(f"Voice qualities: {voice_style}" if english else f"声音特征：{voice_style}")
         if parts:
-            lines.append(f"<{name}>的" + "，".join(parts) + "。")
+            lines.append(f"<{name}>: " + " ".join(parts) if english else f"<{name}>的" + "，".join(parts) + "。")
     return lines
 
 
@@ -275,6 +285,8 @@ def _render_segment_one(
     characters: dict,
     settings: VoiceRenderSettings,
     character_forms: dict[str, list[str]],
+    *,
+    english: bool,
 ) -> str:
     """主体绑定 + 声音声明。
 
@@ -295,8 +307,8 @@ def _render_segment_one(
     bindings = "、".join(f"<{label}>@图片{i}" for i, label in enumerate(labels, start=1) if label)
     if bindings:
         lines.append(bindings + "。")
-    lines.extend(_render_form_declarations(character_forms))
-    lines.extend(_render_voice_declarations(speakers, audio_no, characters, settings))
+    lines.extend(_render_form_declarations(character_forms, english=english))
+    lines.extend(_render_voice_declarations(speakers, audio_no, characters, settings, english=english))
     return "\n".join(lines)
 
 
@@ -319,7 +331,7 @@ def _character_forms_by_entity(references: list[ReferenceResource], catalog: Ref
     return grouped
 
 
-def _render_form_declarations(character_forms: dict[str, list[str]]) -> list[str]:
+def _render_form_declarations(character_forms: dict[str, list[str]], *, english: bool) -> list[str]:
     """同一角色的多个形态同现时，声明它们是同一个人的不同外观。
 
     角色的本体与衍生是各自独立的引用名、各带一张资产图（见 ``docs/adr/0072``），同现不设限。
@@ -331,7 +343,12 @@ def _render_form_declarations(character_forms: dict[str, list[str]]) -> list[str
         if len(forms) < 2:
             continue
         marks = [f"<{form}>" for form in forms]
-        lines.append("、".join(marks[:-1]) + f"与{marks[-1]}是同一角色的不同形态，各自按对应参考图呈现。")
+        if english:
+            lines.append(
+                ", ".join(marks) + " are different looks of the same person. Use each corresponding reference."
+            )
+        else:
+            lines.append("、".join(marks[:-1]) + f"与{marks[-1]}是同一角色的不同形态，各自按对应参考图呈现。")
     return lines
 
 
@@ -342,7 +359,13 @@ _MARK_SPACES = " \t\u3000"
 
 
 def _render_segment_two(
-    text: str, subjects: Collection[str], characters: dict, catalog: ReferenceCatalog, *, labels: Mapping[str, str]
+    text: str,
+    subjects: Collection[str],
+    characters: dict,
+    catalog: ReferenceCatalog,
+    *,
+    labels: Mapping[str, str],
+    english: bool,
 ) -> str:
     """单元正文段：画面描述做 mention 替换，发声记号就地重组为官方句式。
 
@@ -366,6 +389,7 @@ def _render_segment_two(
     旁白对口型。同一行的画面描述照常渲染，只有记号本身消失。
     """
     lines: list[str] = []
+    speech = " says" if english else "说"
     for line in text.splitlines():
         pieces: list[str | None] = []
         for part in split_speech_line(line):
@@ -375,7 +399,7 @@ def _render_segment_two(
                 pieces.append(None)
             elif part.speaker in characters:
                 subject = _speaker_subject(part, catalog)
-                pieces.append(f"<{labels.get(subject, subject)}>说 {{{part.text}}}")
+                pieces.append(f"<{labels.get(subject, subject)}>{speech} {{{part.text}}}")
             else:
                 pieces.append(render_mentions_as_subjects(part.raw, subjects, labels=labels))
         lines.append(_join_line_pieces(pieces))

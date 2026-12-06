@@ -1,55 +1,43 @@
 ---
 name: generate-storyboard
-description: 为分镜生成、预览、局部编辑、配置尾帧或回滚分镜图。当用户说「生成分镜」「预览分镜提示词」「选尾帧」「重画或修改某些分镜图」或剧本有分镜缺少分镜图时使用。
+description: Create, preview, edit, or restore storyboard images and manage optional end frames. Use when storyboard images are missing or the user asks to inspect, draw, or revise them.
 ---
 
-# 生成分镜图
+# Generate storyboard images
 
-通过生成队列创建与维护单张分镜图，自动装配角色/场景/道具/商品资产图与上一分镜图以保持画面连续性。生成模式规格见[内容与生成模式参考](../video-workflow/references/generation-modes.md)。
+Use the generation queue and the project's references. See [content and generation modes](../video-workflow/references/generation-modes.md).
 
-## 生成前能力与参考图上限核对
+## Check reference limits
 
-提交前调用 `mcp__arcreel__get_model_capabilities({"media_type": "image"})` 读取 `image.i2i.max_reference_images`（`null` 表示未收录，`0` 表示不接受）。调用 `mcp__arcreel__get_prompt_preview({"target_type": "script_item", "target_id": "E1S05", "script": "episode_1.json"})` 查看最终逐字提示词、`prompts.storyboard_image.reference_count` 与 `previous_storyboard`。超限时减少出场资产、把当前分镜设为 `segment_break=true`（断开上一分镜图参考）、拆分分镜或经 `mcp__arcreel__patch_project` 换用上限更高的图像模型。
+Read `image.i2i.max_reference_images` from `mcp__arcreel__get_model_capabilities({"media_type": "image"})`. `null` means unlisted, and `0` means images are unsupported. Use `get_prompt_preview` to inspect the actual prompt, `prompts.storyboard_image.reference_count`, and `previous_storyboard` when diagnosing overflow. Keep essential references. For a conventional storyboard, `segment_break: true` can omit the previous board. Other fixes include splitting at an appropriate action boundary or choosing a compatible image model with `patch_project`.
 
-## 工具调用
-
-| 操作 | 工具 |
+| Operation | Tool |
 | --- | --- |
-| 补齐全部缺失分镜图 | `mcp__arcreel__generate_storyboards({"script": "episode_1.json"})` |
-| 点名重画指定分镜 | `mcp__arcreel__generate_storyboards({"script": "episode_1.json", "segment_ids": ["E1S03", "E1S05"]})` |
-| 预览最终提示词与参考图计数 | `mcp__arcreel__get_prompt_preview({"target_type": "script_item", "target_id": "E1S05", "script": "episode_1.json"})` |
-| 为分镜选择或移除尾帧 | `mcp__arcreel__manage_end_frame({"action": "select", ...})` / `{"action": "remove", ...}` |
-| 局部编辑已有分镜图 | `mcp__arcreel__edit_images({"resource_type": "storyboard", "script_file": "episode_1.json", "edits": [...]})` |
-| 查看与回滚分镜图版本 | `mcp__arcreel__list_resource_versions`、`mcp__arcreel__restore_resource_version`（`resource_type: "storyboard"`） |
+| Fill missing boards | `mcp__arcreel__generate_storyboards({"script": "episode_1.json"})` |
+| Regenerate selected boards | Add `"segment_ids": ["E1S03", "E1S05"]` |
+| Preview inputs | `mcp__arcreel__get_prompt_preview({"target_type": "script_item", "target_id": "E1S05", "script": "episode_1.json"})` |
+| Set or remove an optional end frame | `mcp__arcreel__manage_end_frame` with `action: "select"` or `action: "remove"` |
+| Edit a saved board | `mcp__arcreel__edit_images` with `resource_type: "storyboard"`, `script_file`, and `edits` |
+| View or restore versions | `mcp__arcreel__list_resource_versions` or `mcp__arcreel__restore_resource_version` with `resource_type: "storyboard"` |
 
-- `segment_ids` 兼容 `segment_id` / `scene_id` / `shot_id`；省略时只补缺失，`stale` 分镜图复用。
-- **尾帧约束**：`manage_end_frame(action="select")` 从项目内已有图片创建 PNG 快照作为尾帧（参考生视频不支持）；挂尾帧后按 `get_model_capabilities(media_type="video")` 的 `end_frame_unit_durations.with_end_frame` 核对分镜时长，越界时改时长或 `action="remove"` 移除尾帧（移入回收站）。从本机上传新尾帧图片仍由 Web 端完成。
+`segment_ids` accepts the script's segment, scene, shot, or unit IDs. Omit it to fill missing boards. Conventional routes may reuse stale boards; refresh an affected stale Segment board before generating new H3 video. Optional end frames use PNG snapshots of project images and are available only for storyboard-to-video. Check `end_frame_unit_durations.with_end_frame` and adjust duration or remove the frame if needed. Upload new local end frames in the Web UI.
 
-## 工作流程
+## Workflow
 
-1. **核对依赖与上限** — 确认出场资产图齐备且参考图数未超限，必要时用 `get_prompt_preview` 预览。
-2. **入队生成** — 调 `mcp__arcreel__generate_storyboards`，服务端按相邻分镜自动串联依赖。
-3. **审核检查点** — 按「审核检查点：审图」审阅新写入的分镜图，并按本轮授权处理可定位的问题。
+1. Make sure the assets used in the shot are present and within the reference limit.
+2. Conventional boards use native adjacent-shot dependencies. Generate missing Segment boards in parallel and reuse valid boards. Only when a shared reference is known to be missing evidence or contradictory, verify the fix on one affected board while unrelated units proceed.
+3. Conventional boards use the image-review checkpoint below. For Segment boards, use the built-in panel review and move approved boards into V3 authoring. Focus additional inspection on key boards and seam issues.
 
-## 审核检查点：审图
+## Review images
 
-分镜图写入后（宫格项目在切分落格之后）先看图，详见[审图细则](../generate-assets/references/image-review.md)。
+Review saved conventional boards after any grid is split. Embedded hosts use the existing read-only `review-images` agent in adjacent groups of at most 20, with the script path, IDs, type `storyboard`, and user's concerns. External hosts use `mcp__arcreel__inspect_images` as described in the [image review guide](../generate-assets/references/image-review.md). Use direct inspection for a small follow-up. Fix evidence-backed defects within the current authorization, preserve approved panels, and check affected seams. Use `AskUserQuestion` for a requested review or decisions outside the authorized scope.
 
-1. **审阅**：内嵌宿主由主 Agent 为本轮生成成功的分镜按相邻顺序、每组至多 20 张并行派发只读子智能体 `review-images`（写明图片类型 `storyboard`、剧本路径如 `scripts/episode_1.json`、本组分镜 ID 与用户关注点）；外部 MCP 宿主直接按[审图细则](../generate-assets/references/image-review.md)调用 `mcp__arcreel__inspect_images` 审阅。
-2. **处理结论**：授权范围内修复有实证的错误，保留已通过的画格，再核对相邻接点。用户明确要求审核，或需决定超出授权的编辑、重做时，内嵌宿主用 `AskUserQuestion` 提交清单，用户确认前暂停对应操作。称呼分镜用本集位置（如「分镜 5」）。
-3. **执行**：按用户勾选走下节「编辑 vs 重新生成」或用 `restore_resource_version` 回滚，完成后可对新版本再审一次验收。
+## Edit or regenerate
 
-用户追问某几张分镜图时，直接用 `mcp__arcreel__inspect_images` 看图回答，不必派发子智能体。
+For a local correction within an otherwise approved composition, use `edit_images`. An edit does not change `image_prompt`, so later generation from the original prompt will omit it. For a different composition or staging, update the prompt or approved shot text with `patch_episode_script` before generating the named board again.
 
-## 审核检查点：编辑 vs 重新生成
+Conventional board references are ordered as product images, character/scene/prop sheets, and the previous storyboard when permitted. Typed asset fields determine these references. Segment boards use the assets cited in the unit's approved text. Keep registered asset names and derivative identifiers intact.
 
-- **局部微调**（手部畸形、背景杂物、光线偏差，构图与角色一致满意）→ `mcp__arcreel__edit_images({"resource_type": "storyboard", "script_file": "episode_1.json", "edits": [{"id": "E1S05", "instruction": "去掉背景里多余的路人"}]})`。编辑不修改 `image_prompt`，后续重新生成不会保留局部改动。
-- **推翻构图、修正角色关系或修改 `image_prompt`** → 先 `mcp__arcreel__patch_episode_script` 改 `image_prompt`，再调 `mcp__arcreel__generate_storyboards` 点名重画。
+## Handle failures
 
-## 角色一致性与参考图编号
-
-服务端按固定顺序自动装配参考图（商品参考 → 角色/场景/道具资产图 → 上一分镜图，当 `segment_break=true` 时跳过上一分镜图），并在提示词中将 `@[登记名]`（衍生 `@[角色/衍生]`）替换为对应「图N」。参考图集合仅由条目引用字段决定，`@[]` 不会额外带图；遇到 `patch_episode_script` / `generate_episode_script` 返回的未登记引用警告时先补登记或补引用字段。
-
-## 错误处理
-
-按每项返回的 `problem.code` 与 `problem.action` 处理（详见[生成结果契约](../video-workflow/references/generation-results.md)）；单镜失败不影响同批其余分镜。
+Use `problem.code` and `problem.action` from the [generation results contract](../video-workflow/references/generation-results.md). One failed unit does not block unrelated boards. For `storyboard_review_rejected`, use `params.cells` and its `repair_stage`: repair the shot or missing transition for `script`, the reference for `assets`, or the specific still or version for `storyboard`. Submit the affected IDs after a concrete change.

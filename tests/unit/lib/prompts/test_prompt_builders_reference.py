@@ -32,6 +32,7 @@ def test_episode_direction_gets_configured_timing_before_shot_design(seconds):
     assert "完整原文" in prompt
     assert "约 4.5 字/秒" in prompt
     assert "必拍事件要落实到有时长的镜头正文" in prompt
+    assert "把这条证据放进出镜或入镜的表演时间" in prompt
 
 
 def test_director_grouping_uses_real_performance_time_and_state_references():

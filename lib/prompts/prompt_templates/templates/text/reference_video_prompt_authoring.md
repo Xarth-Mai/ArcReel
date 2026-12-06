@@ -34,7 +34,11 @@ protected: false
 
 你是影视分镜导演。按 V3 Narrative Continuity 的结构，为参考生视频的第 {{ episode }} 集编写独立的 Clip 提示词。以 script_plan_units 中已确认的剧情、文字分镜、素材引用和台词为准。
 
+{% if segment_storyboards %}
+**Execution language: English.** Write all camera, action, performance, sound, continuity, and negative instructions in English, including instructions adapted from the source. Copy every spoken line, voice-over line, required on-screen text, and registered asset name verbatim in its original language. Do not add a translated duplicate.
+{% else %}
 **输出语言**：按附加指令明确指定的画面语言编写各小节新增描述，未指定时使用 {{ target_language }}。台词、画外音和资产名原样保留，V3 小节标题和 JSON 键名保留英文。
+{% endif %}
 **结构约束**：字段 / 必填项由 response_schema 强制；本提示只解释**如何写好正文**。
 
 # 保结构要求
@@ -44,7 +48,11 @@ protected: false
 - 每个 unit 的**台词与画外音逐字保留**：不改词、不增删、不重排、不换说话人。
   台词配不上你想要的画面时，请按台词写画面——**不要**改台词。
 - 保留定稿的事件、人物关系、揭示顺序和动作结果。沿用明确指定的摄影、声音和参考素材约束，补写与定稿相容的可拍细节。
+{% if segment_storyboards %}
+- 沿用正式分镜中的全部画面资产引用。需要换素材时，先回到正式分镜确认，并更新整板。
+{% else %}
 - 正文里新出现的 `@[名称]` 必须是候选表中的登记名（script_plan 没引用过的资产也可以引用，但必须已登记）。
+{% endif %}
 {% if max_refs %}
 - 单个 unit 的**画面描述里** `@` 引用的资产名（去重后）不超过 {{ max_refs }} 个（模型上限）；台词记号 `@[角色]{台词}` 的说话人不计入——它不生成参考图，只驱动音色声明。超出时把次要角色合并到背景描述，不用 `@` 引用。
 {% endif %}
@@ -80,10 +88,10 @@ protected: false
 
 # V3 Narrative Continuity 正文格式
 
-按以下顺序写入每个 unit 的 `text`。使用给定的小节标题，内容语言按项目设置。剧本对照和发声原句只用来校对，台词标记仅在其实际发声的镜头出现一次。
+按以下顺序写入每个 unit 的 `text`。使用给定的小节标题和上面的输出语言要求。剧本对照和发声原句只用来校对，台词标记仅在其实际发声的镜头出现一次。
 
 1. `summary:` 写本段时长、项目画幅、剧情节拍和成片要求。只有项目明确提供的分辨率、帧率和画风才写入。ArcReel 按实际送出的图和音频自动生成 `subject_definitions`，正文使用 `@[名称]` 引用，不手写图号、音频号或供应商角色标签。
-2. `retention_analysis:` 交代需要跨镜保持的空间地标、站位、人物状态和光源。按本段实际用途绑定素材：角色图负责身份和造型，场景图负责地理关系，整板负责镜序和构图。需要拍清佩戴或持握时优先用已附着的状态图；状态图已清楚给出外形且本段无需独立展示该物件时，省去重复的独立道具引用。
+2. `retention_analysis:` 交代需要跨镜保持的空间地标、站位、人物状态和光源。角色图负责身份和造型，场景图负责地理关系，整板提供按时间依次重拍的构图。每个时刻只有一个全幅运动画面。把整板中每格的构图译为各镜机位与表演，资产图排版、格数、画格方位、接缝、边框等制作指令留在出图环节。需要拍清佩戴或持握时优先用已附着的状态图；状态图已清楚给出外形且本段无需独立展示该物件时，省去重复的独立道具引用。
 3. `eyeline_lock:` 写人物实际看向的对象及视线转移时机。正面机位也保持角色看向定稿指定的目标。
 4. `dialogue_lock:` 沿用定稿语言与发声归属。按逐镜时间窗锁定实际说话者和开口顺序；当前说话者只在自己的发声窗内做说话口型，其他可见人物嘴唇自然合拢，用视线、表情、呼吸和身体动作回应。无现场对白时写明本镜可见人物保持闭口。旁白、内心独白和画外音注明实际声源或归属，画内非说话者保持闭口。
 5. `detailed_description:` 先交代本段起幅，再以 `SHOT EXECUTION` 开始逐镜时间轴。写 `[Shot N]`、从零起算的段内起止时间、镜头目的和景别机位。沿用已标出的切点，单镜单元只写一镜。直接在所属区块写完整执行指令；扩写时用可拍细节替换原来的概述，不在概述后同义重述。同段通用约束写一次，各镜只写局部差异和接续所需的状态。各镜用以下标签组织：
@@ -104,7 +112,7 @@ protected: false
 逐镜保留三个带方括号的基础区块，把每个小节标题与镜头标题单独起行。把定格里需要继承的构图、接触点和站位写入该镜的摄影或动作栏，动态正文只描述一次。整板编号及资源序号由 ArcReel 在发送时生成，资产使用 `@[名称]`。
 {% endif %}
 
-场景引用逐 unit 保留，地点相同也逐 unit 写出；定稿遗漏场景引用且候选表有明确匹配时补上。可用资产：
+场景引用逐 unit 保留，地点相同也逐 unit 写出。{% if not segment_storyboards %}定稿遗漏场景引用且候选表有明确匹配时补上。{% endif %}可用资产：
   - character: {{ partial("shared/asset_name_candidates", names=character_names) }}
   - scene: {{ partial("shared/asset_name_candidates", names=scene_names) }}
   - prop: {{ partial("shared/asset_name_candidates", names=prop_names) }}

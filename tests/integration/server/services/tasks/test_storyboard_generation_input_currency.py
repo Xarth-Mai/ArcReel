@@ -12,6 +12,7 @@ from PIL import Image
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.backends.image_errors import ImageCapabilityError
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
 from lib.generation.task_failure import parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import _, render_generation_input_error
@@ -260,8 +261,12 @@ async def test_native_storyboard_task_reviews_and_repairs_before_binding(
         return
 
     if repair_case in {"script", "assets"}:
-        with pytest.raises(StoryboardReviewRejected, match=f'"repair_stage":"{repair_case}"'):
+        with pytest.raises(StoryboardReviewRejected) as caught:
             await run()
+        problem = problem_from_task_failure(encode_task_failure_message(caught.value))
+        assert problem.code == "storyboard_review_rejected"
+        assert problem.action is GenerationAction.FIX_INPUT
+        assert problem.params["cells"][1]["repair_stage"] == repair_case
         assert len(submissions) == 1
         assert not pm.load_script("demo", "episode_1.json")["video_units"][0].get("generated_assets")
         return
@@ -274,8 +279,11 @@ async def test_native_storyboard_task_reviews_and_repairs_before_binding(
         return
 
     if not repair_succeeds:
-        with pytest.raises(StoryboardReviewRejected, match="让角色看向门"):
+        with pytest.raises(StoryboardReviewRejected, match="让角色看向门") as caught:
             await run()
+        problem = problem_from_task_failure(encode_task_failure_message(caught.value))
+        assert problem.action is GenerationAction.FIX_INPUT
+        assert problem.params["cells"][1]["repair_stage"] == "storyboard"
         assert len(submissions) == 2
         assert not generator.image_calls
         assert not pm.load_script("demo", "episode_1.json")["video_units"][0].get("generated_assets")
