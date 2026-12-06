@@ -163,9 +163,10 @@ def test_build_reference_video_prompt_max_refs_none_skips_rule():
 
 def test_reference_authoring_uses_the_configured_final_request_budget():
     prompt = _prompt_authoring_prompt(max_prompt_chars=8123)
-    assert "最终送模提示词上限为 8123 字符" in prompt
-    assert "系统追加的附件、声音和画风声明" in prompt
-    assert "最终送模提示词上限" not in _prompt_authoring_prompt()
+    assert "The compiled prompt limit is 8123 characters" in prompt
+    assert "Aim for 6092 characters of authored text" in prompt
+    assert "attachment definitions, voice and style" in prompt
+    assert "The compiled prompt limit" not in _prompt_authoring_prompt()
 
 
 def test_build_reference_units_split_prompt_contains_constraints_and_candidates():

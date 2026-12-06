@@ -25,7 +25,7 @@ from lib.speech.subtitle_sentences import split_subtitle_cues
 RenditionVariant = Literal["post_production", "use_tts"]
 _DEFAULT_SUBTITLE_TIMING_POLICY: Mapping[str, object] = {
     "kind": "mechanical-sentence-reading-units",
-    "version": 3,
+    "version": 2,
 }
 _DEFAULT_PRESENTATION_MIX_POLICY: Mapping[str, object] = {
     "kind": "provider-original-plus-optional-tts",
