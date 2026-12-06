@@ -444,7 +444,6 @@ def _undersized_prism_references(assets: Sequence[ResolvedReferenceAsset]) -> st
             with Image.open(asset.path) as image:
                 width, height = image.size
         except (OSError, ValueError, Image.DecompressionBombError):
-            # Formats outside Pillow and invalid files retain the backend's existing format checks
             continue
         if min(width, height) < _PRISM_MIN_REFERENCE_SHORT_EDGE:
             undersized.append(f"{asset.reference.name} ({asset.path.name}, {width}×{height})")
