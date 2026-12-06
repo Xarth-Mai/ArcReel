@@ -856,7 +856,7 @@ class EpisodeDirection(BaseModel):
 
     arc: str = Field(min_length=1, description="整集的情绪与叙事弧线、主要视角和节奏")
     scenes: list[SceneDirection] = Field(min_length=1, description="按观众看到的顺序排列的场次")
-    coverage: SkipJsonSchema[list[NarrativeBeat]] = Field(default_factory=list, exclude_if=lambda value: not value)
+    coverage: list[NarrativeBeat] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class ReferenceVideoScript(BaseModel):

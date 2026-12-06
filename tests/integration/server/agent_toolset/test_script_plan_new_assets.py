@@ -195,7 +195,8 @@ async def test_reference_plan_recovers_inline_shots_for_storyboard(
     frames = segment_storyboard_frame_text(saved["text"])
     assert "故事板定格：张三望向路口。" in frames
     assert "故事板定格：张三抬手示意。" in frames
-    assert frames.index("张三转身") < frames.index("故事板定格：张三抬手示意。")
+    assert "张三转身" not in frames
+    assert "开场" not in frames
     assert "段末交接" not in frames
 
 

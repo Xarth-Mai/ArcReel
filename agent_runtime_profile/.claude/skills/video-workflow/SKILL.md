@@ -5,7 +5,7 @@ description: Run ArcReel production end to end for drama, narration, and adverti
 
 # ArcReel production workflow
 
-Read `get_workflow_plan`, perform `next_action` or an authorized operation admitted by `status.operations`, verify the result, and refresh the plan. If an episode is waiting on a few Segment boards, independently preflight and advance already approved units. Pause for explicit review, consent, or a decision outside the authorized scope.
+Read `get_workflow_plan`, perform `next_action` or an authorized operation admitted by `status.operations`, verify the result, and refresh the plan. Advance independent units as soon as their required inputs are ready. Pause for explicit review, consent, or a decision outside the authorized scope.
 
 ## Host and tool contracts
 
@@ -40,13 +40,13 @@ Use supplied scripts and reference material as input and stop at the requested d
 
 1. **Plan the shots.** Follow [generate-script](../generate-script/SKILL.md#direct-a-shot-sequence-from-existing-material). Plan whole scenes and consecutive shots before dividing them by H3 capability. Check observer position, landmarks, causal actions, speech, and emotional beats against the source. Report omitted coverage. Return failed segmentation to planning.
 2. **Prepare assets.** Use `get_project_content` and `get_asset_sheet_status` to identify the confirmed episode scope. Map cast looks, locations, recurring or stateful props and fixed set dressing to their shot IDs. Record first appearance, repeated uses, position or holder, state changes, and the sheet that establishes the evidence. Reuse approved assets and the established project style; confirm a genuinely missing style once. Register missing entries via [manage-project](../manage-project/SKILL.md), generate missing sheets, and read their statuses and versions. Report partial coverage.
-3. **Build boards.** Use [generate-storyboard](../generate-storyboard/SKILL.md#workflow) to fill missing boards in parallel. Save a single complete board per Segment and verify its Picture binding in the preview.
+3. **Build boards.** Use [generate-storyboard](../generate-storyboard/SKILL.md#workflow) to draw missing boards in parallel. Resolve viewpoints, blocking, and item states in the shot plan and assets before drawing. Save one complete board per Segment and verify its Picture binding in the preview.
 4. **Author V3.** Call `generate_episode_script` with the approved `entry_ids`. Write H3 instructions in English. Preserve exact dialogue, voice-over, required on-screen text, and registered asset names in their original language. Check that the timed board makes the action and the adjoining beats readable. Fix a defect at the earliest stage where it occurs. Submit independent preflighted groups within authorization.
 
 ### Native planning actions
 
 - `prepare_script_plan` uses the action's `episode_id`, `script_plan_kind` and `required_artifact`. Run `generate_script_plan`, read `new_assets`, and revise through `get_script_plan_content` and `patch_script_plan`. Complete a provided `expected_stale_script_plan_revision` via `complete_script_plan_rebuild`.
-- For a narrative defect in a saved Segment plan, use `get_script_plan_content` and `generate_script_plan` with `repair_revision`. The native process merges a targeted edit, then reviews the full source coverage. Keep the prior plan if the repair fails and use the returned findings to locate the defect.
+- Use `get_script_plan_content` and `patch_script_plan` when a revision to a saved plan is requested. Fix the shot or asset that owns the decision before drawing the board.
 - `confirm_script_plan` requires explicit confirmation of the plan and `new_assets` for all structured script types. Set asset decisions with `set_new_assets`. For `script_overwrite_required`, report the loss list before passing the approved `overwrite_revision`.
 - For `generate_script` or `author_prompts`, use [generate-script](../generate-script/SKILL.md). The default fills pending work. After confirmation, edit the formal script via `get_episode_script` and `patch_episode_script`. Edit drama `utterances` or `source_text`, narration `novel_text`, or reference-video `text` or `source_text` as appropriate.
 
@@ -54,7 +54,7 @@ Use supplied scripts and reference material as input and stop at the requested d
 
 For `generate_asset_sheets`, call `generate_assets` with the episode ID to fill missing referenced sheets, including product and derivative sheets. Empty asset categories are valid. Report per-ID outcomes and supply missing descriptions before retrying. Use the [asset review](../generate-assets/SKILL.md#review-assets) for successful renders.
 
-For `generate_storyboards`, use the native queue and only name affected boards when repairing. Follow [product fidelity](references/ad-mode.md#商品保真检查分镜图--参考生视频前) in ad projects. For `generate_grid`, omit `scene_ids` to fill missing grids. Show the combined result before explicitly authorized `split_grids`. Use `list_grids`, `regenerate_grid`, or `restore_resource_version` when needed. A `grid_storyboard` toggle does not invalidate old conventional boards; name the IDs when regenerating them in a new layout. Conventional boards use read-only image review; Segment boards use the built-in panel verdict and relevant seam checks.
+For `generate_storyboards`, use the native queue and only name affected boards when repairing. Follow [product fidelity](references/ad-mode.md#商品保真检查分镜图--参考生视频前) in ad projects. For `generate_grid`, omit `scene_ids` to fill missing grids. Show the combined result before explicitly authorized `split_grids`. Use `list_grids`, `regenerate_grid`, or `restore_resource_version` when needed. A `grid_storyboard` toggle does not invalidate old conventional boards; name the IDs when regenerating them in a new layout. Conventional boards use read-only image review. Segment boards proceed when the full image is saved.
 
 ## Generate video and edit
 

@@ -326,7 +326,10 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
             {
                 "title": "村口",
                 "staging": "来路在石桥另一边，先辨清看向桥头的方向",
-                "shots": ["村外看向桥头，张三等在石阶", "从桥头回看，@ [张三（值夜人）]{你来啦。}"],
+                "shots": [
+                    "村外看向桥头，张三等在石阶\n故事板定格：张三侧身站在桥头石阶上。",
+                    "从桥头回看，@ [张三（值夜人）]{你来啦。}",
+                ],
             }
         ],
     }
@@ -350,31 +353,29 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
             "boundary_reason": "本集结束",
         },
     ]
-    audit = {
-        "coverage": [
-            {
-                "source_line": 1,
-                "source_quote": _RV_NOVEL,
-                "fact": "值夜人等来回应",
-                "required": True,
-                "shots": [1, 2],
-                "evidence": "先看桥头来路，再反打",
-            }
-        ],
-        "blocking": [],
-    }
+    direction["coverage"] = [
+        {
+            "source_line": 1,
+            "fact": "值夜人等来回应",
+            "required": True,
+            "shots": [1, 2],
+            "evidence": "先看桥头来路，再反打",
+        }
+    ]
     generate = AsyncMock(
-        side_effect=[SimpleNamespace(text=json.dumps(result)) for result in (direction, audit, {"units": units})]
+        side_effect=[SimpleNamespace(text=json.dumps(result)) for result in (direction, {"units": units})]
     )
-    use_text_generator(monkeypatch, AsyncMock(return_value=SimpleNamespace(generate=generate)))
+    create = AsyncMock(return_value=SimpleNamespace(generate=generate))
+    use_text_generator(monkeypatch, create)
 
     result = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1})
 
-    first, review, second = (call.args[0] for call in generate.await_args_list)
+    assert create.await_count == 1
+    first, second = (call.args[0] for call in generate.await_args_list)
     assert "从等不到人转为听见回应" not in first.prompt
     assert "从等不到人转为听见回应" in second.prompt
     assert "[D2]（发声：现场台词，自然语速约" in second.prompt
-    assert f"L1: {_RV_NOVEL}" in review.prompt
+    assert f"L1: {_RV_NOVEL}" in first.prompt
     assert f"L1: {_RV_NOVEL}" in second.prompt
     assert "从桥头回看，@[张三（值夜人）]{你来啦。}" in second.prompt
     if failure:
@@ -385,9 +386,12 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
         saved = json.loads(path.read_text(encoding="utf-8"))
         shot = "从桥头回看，@[张三（值夜人）]{你来啦。}"
         assert saved["direction"]["scenes"][0]["shots"][1] == shot
-        assert saved["direction"]["coverage"] == [
-            {key: value for key, value in beat.items() if key != "source_quote"} for beat in audit["coverage"]
-        ]
+        assert saved["direction"]["coverage"] == direction["coverage"]
+        first_unit = saved["units"][0]["text"]
+        assert first_unit.count("故事板定格：") == 1
+        assert "故事板定格：张三侧身站在桥头石阶上。" in first_unit
+        assert "故事板定格：村外看向桥头" not in first_unit
+        assert "故事板定格：桥头在远处" in saved["units"][1]["text"]
         assert saved["units"][1]["source_text"] == _RV_NOVEL
         assert shot in saved["units"][1]["text"]
         assert "本镜参考：@[张三（值夜人）]" in saved["units"][1]["text"]

@@ -26,7 +26,7 @@ Read `image.i2i.max_reference_images` from `mcp__arcreel__get_model_capabilities
 
 1. Make sure the assets used in the shot are present and within the reference limit.
 2. Conventional boards use native adjacent-shot dependencies. Generate missing Segment boards in parallel and reuse valid boards. Only when a shared reference is known to be missing evidence or contradictory, verify the fix on one affected board while unrelated units proceed.
-3. Conventional boards use the image-review checkpoint below. For Segment boards, use the built-in panel review and move approved boards into V3 authoring. Focus additional inspection on key boards and seam issues.
+3. Save each Segment board as a single image and proceed to V3 authoring. Use the director’s still for each panel and bind its visible subjects. Place the camera on one side of the doorway, for example, and frame only what can be seen from there. Give the video prompt the movement into and out of that moment.
 
 ## Review images
 
@@ -40,4 +40,4 @@ Conventional board references are ordered as product images, character/scene/pro
 
 ## Handle failures
 
-Use `problem.code` and `problem.action` from the [generation results contract](../video-workflow/references/generation-results.md). One failed unit does not block unrelated boards. For `storyboard_review_rejected`, use `params.cells` and its `repair_stage`: repair the shot or missing transition for `script`, the reference for `assets`, or the specific still or version for `storyboard`. Submit the affected IDs after a concrete change.
+Use `problem.code` and `problem.action` from the [generation results contract](../video-workflow/references/generation-results.md). One failed unit does not block unrelated boards. Use the returned failure to correct the inputs or recover the request before submitting again.

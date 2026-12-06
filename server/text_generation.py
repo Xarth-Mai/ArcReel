@@ -111,7 +111,6 @@ from lib.workflow.operation_admission import (
     uses_reference_unit_authoring,
 )
 from lib.workflow.workflow_state import WorkflowStateService
-from server.services.tasks.director_repair import review_and_repair_direction
 from server.services.tasks.video_caps import reference_request_facts_lookup, storyboard_request_facts
 
 logger = logging.getLogger(__name__)
@@ -134,7 +133,6 @@ class TextGenerationRequest:
     rewrite: bool = False
     overwrite_revision: str | None = None
     regenerate: bool = False
-    repair_revision: str | None = None
 
     def __post_init__(self) -> None:
         if not is_int(self.episode, minimum=1):
@@ -151,10 +149,7 @@ class TextGenerationRequest:
         「本次请求与在跑任务是否同一件事」的比对按值相等判定，两种容器类型会让同一个请求
         判成不同，把幂等提交变成一次任务冲突。
         """
-        payload = {**asdict(self), "entry_ids": list(self.entry_ids)}
-        if self.repair_revision is None:
-            payload.pop("repair_revision")
-        return payload
+        return {**asdict(self), "entry_ids": list(self.entry_ids)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -1109,8 +1104,6 @@ async def generate_reference_script_plan(
             if scene_first
             else None
         )
-        if request.repair_revision is not None and (not scene_first or request.dry_run):
-            raise TextGenerationError("定向返修需要 Segment 故事板短剧和已经保存的导演稿")
         generator = None
         if not request.dry_run:
             formal_baseline = await asyncio.to_thread(script_review.content_fingerprint, formal_script_plan_path)
@@ -1147,36 +1140,9 @@ async def generate_reference_script_plan(
                     )
                     return _parse_script_plan_json(response.text, schema, label="整集导演设计", top_shape="JSON")
 
-                if request.repair_revision is not None:
-                    base = await asyncio.to_thread(load_json_or_none, formal_script_plan_path)
-                    revision = script_review.fingerprint_of_revision(request.repair_revision)
-                    if (
-                        not isinstance(base, dict)
-                        or not isinstance(base.get("direction"), dict)
-                        or revision != formal_baseline
-                        or script_review.content_fingerprint_of_data(base) != revision
-                    ):
-                        raise TextGenerationError("导演稿返修基线已变化或不存在，请读取当前脚本规划")
-                    direction = EpisodeDirection.model_validate(base["direction"]).model_dump()
-                else:
-                    direction = await generate_direction(generator, direction_prompt, EpisodeDirection)
-                    direction.pop("coverage", None)
+                direction = await generate_direction(generator, direction_prompt, EpisodeDirection)
                 for scene in direction["scenes"]:
                     scene["shots"] = [canonicalize_registered_dialogue(shot, characters) for shot in scene["shots"]]
-                reviewer = await TextGenerator.create(
-                    TextTaskType.OVERVIEW, project_name=project_name, purpose=CallPurpose.SCRIPT_GENERATION
-                )
-                direction = await review_and_repair_direction(
-                    direction,
-                    novel_text,
-                    characters,
-                    instructions,
-                    lambda prompt, schema: generate_direction(reviewer, prompt, schema),
-                    lambda prompt, schema: generate_direction(generator, prompt, schema),
-                    episode_target_duration=cast(int | None, prompt_inputs["episode_target_duration"]),
-                    source_language=cast(str | None, prompt_inputs["source_language"]),
-                    speech_rate_override=cast(float | None, prompt_inputs["speech_rate_override"]),
-                )
                 director_plan = render_episode_direction(
                     direction,
                     source_language=cast(str | None, prompt_inputs["source_language"]),

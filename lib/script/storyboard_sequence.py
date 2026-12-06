@@ -71,50 +71,28 @@ def segment_storyboard_grid(shots: int) -> tuple[int, int]:
     return columns, ceil(shots / columns)
 
 
+STORYBOARD_FRAME_LINE = re.compile(r"(?m)^[ \t]*故事板定格[:：][ \t]*(\S[^\r\n]*)")
+
+
 def segment_storyboard_frame_text(text: str) -> str:
-    """Render each still with the director's visual context when a planned frame is available."""
+    """Project planned panels without feeding competing motion prose back to the image model."""
+    from lib.script.reference_video.text_parser import extract_mentions
+
     blocks = re.split(r"(?m)(^[ \t]*\[Shot [1-9][0-9]*\][^\n]*)", text)
+    if not any(STORYBOARD_FRAME_LINE.search(body) for body in blocks[2::2]):
+        return text
     frames = []
     for shot, body in zip(blocks[1::2], blocks[2::2], strict=True):
-        frame = re.search(r"(?m)^[ \t]*故事板定格[:：][ \t]*(\S[^\n]*)", body)
-        if frame is None:
-            return text
-        shot_context = body[: frame.start()].strip()
-        lines = [shot]
-        if shot_context:
-            lines.append(f"本镜动态依据（用于确认机位、地标和初末状态）：{shot_context}")
-        lines.append(frame[0].strip())
-        frames.append("\n".join(lines))
-    if not frames:
-        return text
-    setup = blocks[0].strip()
-    return "\n".join([f"段内起幅与地标：{setup}", *frames] if setup else frames)
-
-
-def segment_storyboard_neighbor_context(items: Sequence[dict], position: int) -> str:
-    from lib.script.reference_video.text_parser import strip_speech_marks
-
-    context = []
-    for index, opening, label in (
-        (position - 1, False, "前一段末镜与交接"),
-        (position + 1, True, "后一段开场与首镜"),
-    ):
-        if not 0 <= index < len(items):
-            continue
-        text = segment_storyboard_plan_text(items[index])
-        if "SHOT EXECUTION" in text:
-            text = text.split("SHOT EXECUTION", 1)[1].split("Total duration and ending", 1)[0]
-        shots = list(re.finditer(r"(?m)^[ \t]*\[Shot [1-9][0-9]*\]", text))
-        if not shots:
-            continue
-        if opening:
-            evidence = text[: shots[1].start()] if len(shots) > 1 else text.split("段末交接：", 1)[0]
+        if frame := STORYBOARD_FRAME_LINE.search(body):
+            heading = shot.split("]", 1)[0].strip() + "]"
+            references = re.search(r"(?m)^[ \t]*本镜参考[:：][^\r\n]+", body)
+            lines = [heading, frame[0].strip()]
+            if references and not extract_mentions(frame[1]):
+                lines.append(references[0].strip())
+            frames.append("\n".join(lines))
         else:
-            evidence = text[shots[-1].start() :]
-        evidence = re.sub(r"(?m)^[ \t]*\[Shot ([1-9][0-9]*)\]", r"相邻镜头 \1", evidence)
-        lines = "\n".join(strip_speech_marks(line) for line in evidence.splitlines())
-        context.append(f"{label}：\n{lines.strip()}")
-    return "\n\n".join(context)
+            frames.append(shot.strip() + "\n" + body.strip())
+    return "\n\n".join(frames)
 
 
 def get_storyboard_items(

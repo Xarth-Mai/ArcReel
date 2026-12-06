@@ -47,6 +47,7 @@
         "slots": {
           "declarations": "第一段：主体绑定（<X>@图片N）、同一角色的形态声明与声音声明（@音频N）；无参考素材时为空",
           "v3_format": "正文采用 V3 结构时为 true，主体声明使用 subject_definitions 标题",
+          "segment_storyboards": "整板参考路径使用英文的送模约束",
           "body": "第二段：单元正文，mention 已换成主体记号，台词记号已重组，旁白记号已丢弃",
           "style": "项目画风",
           "style_description": "项目风格描述",
@@ -1025,39 +1026,6 @@
         "output_schema": "lib.script.script_models:NarrationScriptPlanOutput"
       },
       {
-        "id": "text/reference_video_direction_quality",
-        "category": "text",
-        "title": "参考生视频 · 导演预审与定向返修",
-        "description": "用源文与连续镜序定位叙事缺口，限制返修范围，再独立复审整集。",
-        "stage": "script_plan",
-        "invoked_by": {
-          "kind": "agent_tool",
-          "name": "generate_script_plan"
-        },
-        "applies_to": {
-          "content_mode": [
-            "drama"
-          ],
-          "generation_mode": [
-            "reference_video"
-          ]
-        },
-        "slots": {
-          "reviewing": "是否为首轮预审",
-          "repairing": "是否为定向返修",
-          "source": "标记行号的完整原文",
-          "director": "当前连续镜序和场面调度",
-          "instructions": "项目附加要求",
-          "episode_target_duration": "单集成片目标秒数；未设置时传 null",
-          "coverage": "预审登记的叙事覆盖项，顺序固定",
-          "issues": "获准修复的阻断项及其镜号",
-          "speech": "原版按全剧顺序编号的既有发声",
-          "candidate": "用程序合并的完整返修候选"
-        },
-        "protected": false,
-        "output_schema": null
-      },
-      {
         "id": "text/reference_video_episode_direction",
         "category": "text",
         "title": "参考生视频 · 整集导演设计",
@@ -1186,29 +1154,6 @@
         },
         "protected": false,
         "output_schema": "lib.script.script_models:ReferenceScriptPlanFlatDraft"
-      },
-      {
-        "id": "text/segment_storyboard_review",
-        "category": "text",
-        "title": "Segment 故事板审查",
-        "description": "对照实际整板、导演分镜和已绑定资产逐格核查可见证据。",
-        "stage": "storyboard_image",
-        "invoked_by": {
-          "kind": "generation_task",
-          "name": "storyboard"
-        },
-        "applies_to": {
-          "generation_mode": [
-            "reference_video"
-          ]
-        },
-        "slots": {
-          "shot_count": "应审查的镜头数量",
-          "plan": "当前段的导演分镜及已绑定参考的说明",
-          "image_manifest": "按传入顺序标注候选整板、参考资产及已存在的相邻整板"
-        },
-        "protected": false,
-        "output_schema": null
       },
       {
         "id": "text/source_overview",

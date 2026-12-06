@@ -41,7 +41,7 @@ def build_episode_direction_prompt(
 ) -> str:
     return builtin_templates.render(
         "text/reference_video_episode_direction",
-        novel_text=novel_text,
+        novel_text=render_source_anchor_lines(novel_text),
         project_overview=overview_slot(project_overview),
         episode_outline=outline_slot(episode_outline),
         character_names=asset_reference_names("character", characters),

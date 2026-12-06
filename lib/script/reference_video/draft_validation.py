@@ -29,6 +29,7 @@ from lib.script.reference_video.text_parser import (
     strip_speech_marks,
 )
 from lib.script.script_models import ReferenceResource
+from lib.script.storyboard_sequence import STORYBOARD_FRAME_LINE
 from lib.speech.speech_composition import admit_script_unit
 from lib.speech.speech_rate import estimate_spoken_seconds
 
@@ -502,10 +503,12 @@ def project_director_shot_packing(
             seconds, millis = divmod(shot["start_ms"], 1000)
             minutes, seconds = divmod(seconds, 60)
             lines.append(f"[Shot {local_number}] At {minutes:02}:{seconds:02}.{millis:03}, [D{number}]")
-            lines.append(planned)
+            frame = STORYBOARD_FRAME_LINE.search(planned)
+            lines.append(STORYBOARD_FRAME_LINE.sub("", planned).strip() if frame else planned)
             if references := shot.get("references"):
                 lines.append("本镜参考：" + "、".join(f"@[{name}]" for name in dict.fromkeys(references)))
-            lines.append(f"故事板定格：{shot['frame']}")
+            still = frame[1].strip() if frame else shot["frame"]
+            lines.append(f"故事板定格：{still}")
         lines.append(f"段末交接：{unit['handoff']}")
         projected.append(
             {

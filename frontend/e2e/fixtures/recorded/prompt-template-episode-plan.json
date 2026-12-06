@@ -98,7 +98,6 @@
           "text/episode_plan",
           "text/narration_prompt_authoring",
           "text/narration_script_plan",
-          "text/reference_video_direction_quality",
           "text/reference_video_episode_direction",
           "text/reference_video_prompt_authoring",
           "text/reference_video_script_plan"

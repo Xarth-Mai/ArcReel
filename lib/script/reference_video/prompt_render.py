@@ -171,7 +171,7 @@ def render_unit_prompt(
         ]
         image_lines.append(
             f"<Picture 1> is the complete storyboard in @图片{picture}. Use each panel as composition reference "
-            "for its matching shot. Use the corresponding Subject references for identity and appearance. "
+            "for its matching shot in reading order. Use the corresponding Subject references for identity and appearance. "
             "Follow the written blocking, eyelines, actions and speech cues. Worn and held props move with their "
             "assigned body part until the specified removal, release or handoff. Film each shot in order as a single "
             "full-frame moving image. Show one view at any moment. Keep the source images off screen: "

@@ -1645,8 +1645,6 @@ class ScriptGenerator:
         written: set[str] = set()
         failures: dict[str, dict[str, str]] = {}
         round_targets = targets
-        summary_only = False
-        over_budget_drafts: dict[str, str] = {}
         reason = ""
         conflict = "formal_revision_conflict: 正式脚本已变化，已停止写回"
         caps_changed = "视频模型配置已变化，已停止写回，请重新发起编写"
@@ -1667,7 +1665,7 @@ class ScriptGenerator:
             return self._reference_response_units(selected, response, facts)
 
         try:
-            for attempt in range(2):
+            for attempt in range(1 if segment_board else 2):
                 if await asyncio.to_thread(content_fingerprint, path) != formal_baseline:
                     reason = conflict
                     break
@@ -1675,27 +1673,7 @@ class ScriptGenerator:
                 prompt = self._build_reference_prompt_authoring_prompt(
                     episode, round_targets, facts, instructions, shared_text
                 )
-                plain_entry = None
-                if attempt and segment_board and len(round_targets.entries) == 1:
-                    entry = round_targets.entries[0]
-                    oversized = over_budget_drafts.get(entry["unit_id"])
-                    draft = oversized or (entry["text"] if summary_only else "")
-                    if draft.lstrip().startswith("summary:") and "\nSHOT EXECUTION" in draft:
-                        plain_entry = entry
-                        budget_feedback = failures[entry["unit_id"]]["message"] if oversized else ""
-                        prompt += (
-                            "\n\n# 本次补跑输出约定\n"
-                            "以下指令覆盖上文的 JSON 输出约定，创作依据和保真要求继续适用。"
-                            "直接输出从 summary: 到 non_diegetic_music: 的完整纯文本。"
-                            "保留全部小节、镜头编号与时码、资产引用、方括号功能小节、逐字台词和发声窗。"
-                            "Write execution instructions in English. Keep quoted lines, required on-screen text, "
-                            "and registered asset names in their original language. "
-                            "先合并重复的总述、风格与约束，逐镜保留完整动作过程。正常换行。"
-                            f"\n{budget_feedback}"
-                            f"\n附加要求：{instructions or '沿用原稿语言、画风和声音设计。'}"
-                            f"\n\n{draft}"
-                        )
-                if attempt and plain_entry is None:
+                if attempt:
                     feedback = [failures[uid] for uid in round_targets.ids]
                     prompt += "\n请修正以下单元：" + json.dumps(feedback, ensure_ascii=False)
                 assert self.generator is not None
@@ -1724,7 +1702,7 @@ class ScriptGenerator:
                     result = await self._generate_text(
                         TextGenerationRequest(
                             prompt=prompt,
-                            response_schema=ReferenceAuthoringResponse if plain_entry is None else None,
+                            response_schema=ReferenceAuthoringResponse,
                             images=images or None,
                             context_revisions={**revisions, **visual_revisions} or None,
                         ),
@@ -1733,24 +1711,9 @@ class ScriptGenerator:
 
                 if await run_noninterruptible_async(self._fetch_video_request_facts()) != facts:
                     raise PromptAuthoringTargetError(caps_changed)
-                response = result.text
-                summary_only = "summary:" in response and "SHOT EXECUTION" not in response.upper()
-                if plain_entry is not None:
-                    response = json.dumps({"units": [{"unit_id": plain_entry["unit_id"], "text": response}]})
-                accepted, round_failures = await run_noninterruptible_sync(validate_response, round_targets, response)
-                if not attempt and any(
-                    failure["code"] == "video_prompt_too_long" for failure in round_failures.values()
-                ):
-                    try:
-                        candidates = ReferenceAuthoringResponse.model_validate_json(strip_json_code_fences(response))
-                    except ValidationError:
-                        pass
-                    else:
-                        over_budget_drafts = {
-                            item.unit_id: item.text
-                            for item in candidates.units
-                            if round_failures.get(item.unit_id, {}).get("code") == "video_prompt_too_long"
-                        }
+                accepted, round_failures = await run_noninterruptible_sync(
+                    validate_response, round_targets, result.text
+                )
                 failures.update(round_failures)
                 if not accepted and await run_noninterruptible_sync(content_fingerprint, path) != formal_baseline:
                     reason = conflict

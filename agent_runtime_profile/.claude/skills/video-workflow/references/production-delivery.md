@@ -2,7 +2,7 @@
 
 ## Responsibilities
 
-Advance each unit as its dependencies are ready: confirm shot sequence and lines, lock assets, approve the board, author the execution prompt, and review the generated video. Software verifies shot order, verbatim lines, attachment indices, duration and character limits, submission, decoding, and media facts. The director decides viewpoint, coverage, blocking, causality, and sound. Judge the actual picture, track, and edit points.
+Advance each unit as its dependencies are ready: confirm shot sequence and lines, lock assets, save the board, author the execution prompt, and review the generated video. Software verifies shot order, verbatim lines, attachment indices, duration and character limits, submission, decoding, and media facts. The director decides viewpoint, coverage, blocking, causality, and sound. Judge the actual picture, track, and edit points.
 
 Use the native R2V route. Fixed first/last frames, single-scene limits, static endings, or fixed music apply only if adopted for the project. For a true action handoff, check the prior selected version's actual ending and the next opening. Keep dialogue in its original speech window. Verify Subject, Picture, and audio indices from the request preview.
 
@@ -24,4 +24,4 @@ Use the user's template or the [bundled template](prompt-review-template.docx). 
 
 ## Sample and full cut
 
-Use complete units covering the trigger, action, and outcome of a continuous event. Follow [footage review](../../edit-video/references/footage-review.md#sample-and-final-delivery). Only dependent work waits for the tested ending or reference. Review the exported episode's picture, sound, dialogue, and seams. Repair the earliest cause, keep approved versions, and recheck changed seams. If the same issue blocks two attempts, identify the evidence and change the input before another paid generation. Log first-pass approvals, image and review calls, rework count, and elapsed time. Call the episode deliverable only after the required real-media checks pass.
+Use complete units covering the trigger, action, and outcome of a continuous event. Follow [footage review](../../edit-video/references/footage-review.md#sample-and-final-delivery). Only dependent work waits for the tested ending or reference. Review the exported episode's picture, sound, dialogue, and seams. When review identifies a production defect, fix the source shot or asset for the affected units. Keep usable versions and recheck the changed seams. Call the episode deliverable only after the required real-media checks pass.

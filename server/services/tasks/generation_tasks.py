@@ -93,9 +93,6 @@ from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resou
 from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_utils import render_storyboard_video_prompt
 from lib.prompts.reference_image_numbering import require_reference_image_limit
-from lib.script.production_context import ContextBuilder
-from lib.script.reference_video.artifact_selection import current_segment_storyboard
-from lib.script.reference_video.draft_validation import render_direction_coverage
 from lib.script.reference_video.execution_checkpoint import (
     ProviderMediaInput,
     StagedProviderMedia,
@@ -111,9 +108,6 @@ from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABE
 from lib.script.storyboard_sequence import (
     find_storyboard_item,
     get_storyboard_items,
-    segment_storyboard_neighbor_context,
-    segment_storyboard_plan_text,
-    segment_storyboard_shot_count,
     segment_storyboards_enabled,
 )
 from lib.speech.audio_utils import (
@@ -164,11 +158,6 @@ from server.services.tasks.generation_context import (
 from server.services.tasks.image_edit_tasks import execute_image_edit_task
 from server.services.tasks.reference_video_tasks import execute_reference_video_task
 from server.services.tasks.render_tasks import execute_render_task
-from server.services.tasks.segment_storyboard_review import (
-    StoryboardReview,
-    review_segment_storyboard,
-    storyboard_review_generator,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -431,9 +420,6 @@ class _StoryboardImageInputs:
     currency_resolver: ArtifactCurrencyResolver
     script_claim: ArtifactInputClaim
     generation_input: StoryboardImageInput
-    neighbors: tuple[tuple[str, Path], ...]
-    review_plan: str
-    review_context: ContextBuilder | None
     script: dict[str, Any]
 
 
@@ -501,36 +487,12 @@ async def execute_storyboard_task(
         )
         if (_refusal := _generation_input.refusal) is not None:
             raise input_refusal_error(_refusal)
-        neighbors = []
-        review_plan = ""
-        review_context = None
-        if segment_storyboards_enabled(_project):
-            review_context = ContextBuilder.build(_project_path, _project, _script_input.episode, _script)
-            items, id_field, *_ = get_storyboard_items(_script, include_reference=True)
-            position = next(index for index, item in enumerate(items) if str(item.get(id_field)) == resource_id)
-            review_plan = segment_storyboard_plan_text(items[position])
-            coverage = render_direction_coverage(_script.get("direction"), review_plan)
-            if coverage:
-                review_plan += "\n\n本段画格承担的已确认叙事信息（取对应定格中可见的证据）：\n" + coverage
-            adjacency = segment_storyboard_neighbor_context(items, position)
-            if adjacency:
-                review_plan += "\n\n相邻段已确认的起止状态，供核对同一动作的物理连续性：\n" + adjacency
-            for neighbor_index, label in ((position - 1, "前一段整板"), (position + 1, "后一段整板")):
-                if 0 <= neighbor_index < len(items):
-                    image = current_segment_storyboard(
-                        _project_path, _currency_resolver, _script_input.episode, items[neighbor_index]
-                    )
-                    if image is not None:
-                        neighbors.append((label, image))
         return _StoryboardImageInputs(
             project=_project,
             project_path=_project_path,
             currency_resolver=_currency_resolver,
             script_claim=_script_input.claim,
             generation_input=_generation_input,
-            neighbors=tuple(neighbors),
-            review_plan=review_plan,
-            review_context=review_context,
             script=_script,
         )
 
@@ -548,9 +510,6 @@ async def execute_storyboard_task(
         ),
     )
     ensure_dispatch_provider(claimed_provider_id, context.image.provider_model.provider_id)
-    reviewer = None
-    if segment_storyboards_enabled(project):
-        reviewer = await storyboard_review_generator(project_name, user_id)
 
     def _bind_claims(
         claims: Sequence[ArtifactInputClaim], content_digests: Mapping[str, str]
@@ -584,39 +543,11 @@ async def execute_storyboard_task(
                 assert_current_artifact_input_claims_usable,
                 project_path,
                 formal_claims,
-                accept_script_update=accept_script_update if reviewer is not None else None,
+                accept_script_update=accept_script_update if segment_storyboards_enabled(project) else None,
             )
 
         async def _pre_submit(_generator: Any) -> None:
             await _assert_claims_usable()
-
-        async def _review_candidate(
-            path: Path, preserved_shots: tuple[int, ...], prior_board: Path | None
-        ) -> StoryboardReview:
-            assert inputs.review_context is not None
-            shot_count = segment_storyboard_shot_count(inputs.review_plan)
-            review = await review_segment_storyboard(
-                project_path=project_path,
-                plan=inputs.review_plan,
-                context=inputs.review_context,
-                shot_count=shot_count,
-                board=path,
-                assets=frozen.references.visual_references,
-                neighbors=inputs.neighbors,
-                prior_board=prior_board,
-                preserved_shots=preserved_shots,
-                user_id=user_id,
-                task_id=task_id,
-                text=reviewer,
-            )
-            await _assert_claims_usable()
-            current_project = await asyncio.to_thread(get_project_manager().load_project, project_name)
-            current_context = await asyncio.to_thread(
-                ContextBuilder.build, project_path, current_project, inputs.review_context.episode, inputs.script
-            )
-            if current_context != inputs.review_context:
-                raise ValueError("本集原文或分集规划已变化，请重新生成故事板")
-            return review
 
         def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:
             return storyboard_formal_image_callback(
@@ -650,7 +581,6 @@ async def execute_storyboard_task(
                 pre_submit=_pre_submit,
                 before_submit=_assert_claims_usable,
                 warnings=frozen.warnings,
-                review_candidate=_review_candidate if reviewer is not None else None,
             ),
         )
 

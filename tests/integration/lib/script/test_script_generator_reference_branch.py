@@ -32,6 +32,7 @@ from lib.script.reference_video.unit_capabilities import evaluate_reference_unit
 from lib.script.script_generator import (
     PlanningVideoFacts,
     PromptAuthoringUnitRejected,
+    ReferenceAuthoringFailed,
     ScriptGenerator,
     UnitDurationOffTier,
 )
@@ -1156,7 +1157,7 @@ async def test_reference_authoring_retries_when_a_planned_shot_is_dropped(refere
 @pytest.mark.parametrize(
     "defect", ["missing_sections", "summary_only", "over_budget", "workflow_budget", "source_changed", "refs_changed"]
 )
-async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_structure(
+async def test_segment_v3_authoring_uses_neighbor_context_without_automatic_repair(
     reference_project, set_video_request_facts, defect
 ):
     settings_path = reference_project / "project.json"
@@ -1192,7 +1193,6 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
             project, script, episode=1, resource_id="E1U01", observation=project_input_observation(reference_project)
         ).expected_basis()
 
-    budget_candidate: tuple[str, int] | None = None
     if defect == "summary_only":
         _write_formal_units(
             reference_project,
@@ -1201,7 +1201,7 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
                 {**SCRIPT_PLAN_UNIT, "unit_id": "E1U02", "text": "下段从扶住门把接起", "pending_authoring": False},
             ],
         )
-        first_text, second_text = _prompt_authoring_response("summary: 扶门。"), v3
+        first_text = _prompt_authoring_response("summary: 扶门。")
     else:
         candidate = plan
         if defect == "refs_changed":
@@ -1212,7 +1212,6 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
             provider_limit = 1500 if defect == "over_budget" else 9000
             expected_limit = min(provider_limit, 7000)
             candidate = v3.replace("木门回声。", "木门回声。" + "回" * (expected_limit - len(v3)))
-            budget_candidate = (candidate, expected_limit)
             snapshot = custom_video_snapshot(
                 model_id="viduq3-turbo", endpoint="vidu-video-q3-turbo", overrides={"max_prompt_chars": provider_limit}
             )
@@ -1223,10 +1222,7 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
                 make_video_request_facts(route="reference_video", generation_type="r2v", request_snapshot=snapshot)
             )
         first_text = _prompt_authoring_response(candidate)
-        second_text = (
-            v3 if defect in {"over_budget", "workflow_budget"} else _prompt_authoring_response(v3.replace("\n", " "))
-        )
-    generator.generate.side_effect = [MagicMock(text=first_text), MagicMock(text=second_text)]
+    generator.generate.return_value = MagicMock(text=first_text)
     if defect == "source_changed":
 
         async def change_source(*args, **kwargs):
@@ -1241,32 +1237,18 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
         assert _formal_units(reference_project)["E1U01"]["text"] == plan
         return
     expected_board_basis = board_basis()
-    await ScriptGenerator(reference_project, generator=generator).generate(1)
-    assert generator.generate.await_count == 2
-    first, second = (call.args[0] for call in generator.generate.await_args_list)
+    with pytest.raises(ReferenceAuthoringFailed, match="E1U01"):
+        await ScriptGenerator(reference_project, generator=generator).generate(1)
+    assert generator.generate.await_count == 1
+    first = generator.generate.await_args.args[0]
     assert "Execution language: English." in first.prompt
     assert "registered asset name verbatim" in first.prompt
     assert "只读衔接参考（后段开场 E1U02" in first.prompt
     assert "整张故事板：待绑定" in first.prompt
     assert source in first.prompt
-    assert source in second.prompt
-    assert "先听到门外的脚步，再走过去扶门" in second.prompt
-    assert first.context_revisions == second.context_revisions
     assert "source/episode_1.txt" in first.context_revisions
-    if defect == "summary_only":
-        assert second.response_schema is None
-        assert v3 in second.prompt
-    elif budget_candidate is not None:
-        candidate, expected_limit = budget_candidate
-        assert second.response_schema is None
-        assert candidate in second.prompt
-        assert f"上限 {expected_limit}" in second.prompt, second.prompt[:450]
-    elif defect == "refs_changed":
-        assert "storyboard_references_changed" in second.prompt
-    else:
-        assert "v3_sections_invalid" in second.prompt
     assert board_basis() == expected_board_basis
-    assert _formal_units(reference_project)["E1U01"]["text"] == v3
+    assert _formal_units(reference_project)["E1U01"]["text"] == (v3 if defect == "summary_only" else plan)
     assert _formal_units(reference_project)["E1U02"]["text"] == "下段从扶住门把接起"
 
 
