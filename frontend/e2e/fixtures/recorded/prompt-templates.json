@@ -1048,6 +1048,7 @@
           "source": "标记行号的完整原文",
           "director": "当前连续镜序和场面调度",
           "instructions": "项目附加要求",
+          "episode_target_duration": "单集成片目标秒数；未设置时传 null",
           "coverage": "预审登记的叙事覆盖项，顺序固定",
           "issues": "获准修复的阻断项及其镜号",
           "speech": "原版按全剧顺序编号的既有发声",
@@ -1086,7 +1087,10 @@
           "style": "项目设定的视觉风格",
           "aspect_ratio": "实际生成画幅",
           "target_language": "输出语言",
-          "instructions": "附加要求或 null"
+          "instructions": "附加要求或 null",
+          "episode_target_duration": "单集成片目标秒数；未设置时传 null",
+          "speech_rate": "生效的自然发声速率",
+          "speech_unit": "源文的语速计量单位"
         },
         "protected": false,
         "output_schema": "lib.script.script_models:EpisodeDirection"
