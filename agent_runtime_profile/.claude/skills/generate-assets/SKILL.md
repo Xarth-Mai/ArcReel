@@ -43,14 +43,14 @@ description: 为项目的角色、场景、道具、商品及角色衍生生成�
 
 1. **查缺口与预检** — 调 `mcp__arcreel__get_asset_sheet_status` 确认缺失项，必要时用 `mcp__arcreel__get_prompt_preview` 核对最终提示词；也可先从本地全局资产库复用已有资产（`list_global_assets` + `apply_global_assets`）。
 2. **入队生成** — 调用 `mcp__arcreel__generate_assets`。声明了原图却读不到时返回 `asset_original_missing`，请用户在 Web 重新上传原图或清掉原图引用。
-3. **审核检查点** — 按「审核检查点：审图」审阅生成成功的资产图，把报告与处理建议交给用户确认后再决定批准、编辑、重新生成或回滚历史版本。
+3. **审核检查点** — 按「审核检查点：审图」审阅生成成功的资产图，并按本轮授权处理可定位的问题。
 
 ## 审核检查点：审图
 
-资产图生成完成后，先看图再交用户确认。审图只读不产生生成费用；详见[审图细则](references/image-review.md)。
+资产图生成完成后先看图。审图只读不产生生成费用；详见[审图细则](references/image-review.md)。
 
 1. **审阅**：内嵌宿主由主 Agent 为本轮生成成功的资产按同类型、每组至多 20 张并行派发只读子智能体 `review-images`（写明 `character` / `scene` / `prop` / `product` / `character_derivative`、资产名及用户关注点）；外部 MCP 宿主直接按[审图细则](references/image-review.md)调用 `mcp__arcreel__inspect_images` 完成审阅。
-2. **交给用户**：汇总各组结论（可用、建议编辑/重做及原因、存疑）。存在问题或存疑项时，请用户确认要处理的资产及处理方式（内嵌宿主用 `AskUserQuestion` 的 `multiSelect: true` 一次勾选）。用户确认前不重新生成，也不编辑。
+2. **处理结论**：授权范围内按实际缺陷定向修复，保留可用资产，再核对修复结果。已有图需要共同支持一个出入口、接触点或动作时，放在一起检查。用户明确要求过目、需要决定创作取舍或超出已授权范围时，再提交选择。
 3. **执行**：按用户勾选走下节「编辑 vs 重新生成」或回滚旧版，完成后可对新版本再审一次验收。
 
 用户追问某几张资产图时，直接用 `mcp__arcreel__inspect_images` 看图回答，不必派发子智能体。

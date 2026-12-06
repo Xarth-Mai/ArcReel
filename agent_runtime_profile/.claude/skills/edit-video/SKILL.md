@@ -96,6 +96,6 @@ BGM 音频文件由创作者在 Web 端剪辑视图上传；摆放操作随本�
 
 交付物分两种：成片（`mcp__arcreel__render_final_cut`）与剪映草稿（`mcp__arcreel__export_jianying_draft`）；仅说「出片」时出成片，剪映草稿只在明确要求时导出。
 
-1. **核对问题**：以最近读取/提交的 `issues` 为准。有 blocking 问题先列出并暂停提交（`applies_to == "with_narration"` 仅挡带旁白版）；有 warning 问题告知后照常提交（用户要求先修则回到「一轮剪辑」）。
+1. **核对问题**：以最新 `issues` 和当前所选版本的审片结论为准。沿用旧版也要核对其可用区间和新的接点；旧版曾确认的身份互换、道具状态错误或叙事断档仍是实质问题。已授权的定向修复由 ArcReel 先执行，可用的片段继续复用。程序 blocking 按适用版本处理（`applies_to == "with_narration"` 仅挡带旁白版）。用户要求先看完整审片版时，可保留暂无法修复的内容并在交付里标出秒点。
 2. **提交**：`narration` 与 `burn_subtitles`（仅成片）按用户要求传参，未提则省略取默认。被拒时按问题码与片段说明改法。
-3. **交付**：外部 MCP 宿主提交后须先按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true`（在途任务不得提前交付）。确认终态成功且产物可用后再交付：成片给出下载链接与验收结果（音视频时长与时间线明显不一致时指出）；剪映草稿告知已生成、请在 Web 端下载并填写本机剪映草稿目录。若终态为失败或取消，如实报告状态与可用恢复方式。
+3. **交付**：外部 MCP 宿主提交后须先按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true`。终态成功后按[审片细则](references/footage-review.md#样片和最终成片交付前)核对实际导出的版本和接点，给出完整文件和验收结论。有已知实质问题的完整导出标为审片版，注明版本和秒点；剪映草稿给出 Web 下载和本机导入说明。失败或取消时报告实际状态和可用恢复方式。

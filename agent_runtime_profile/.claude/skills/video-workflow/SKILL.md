@@ -5,7 +5,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 # ArcReel 视频工作流
 
-主循环：`get_workflow_plan` 查权威计划 → 按 `next_action`（或用户点名且 `status.operations` 准入的操作）调用工具 → 展示摘要与审核结论 → 获确认后刷新计划继续。
+主循环：`get_workflow_plan` 查权威计划 → 按 `next_action`（或用户点名且 `status.operations` 准入的操作）调用工具 → ArcReel 自检与定向处理 → 在已授权范围内刷新计划继续。涉及明确的内容确认、操作边界或用户点名审核时才等待。
 
 ## 宿主入口差异
 
@@ -68,7 +68,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 空资产分类是合法状态，不得据此回退。按集 ID 调一次 `mcp__arcreel__generate_assets({"episode_id": <args.episode_id>})` 生成本集引用且缺图的全部资产（含商品与衍生；需查全项目资产进度调 `mcp__arcreel__get_asset_sheet_status`）。按 `succeeded` / `failed` / `blocked` / `skipped` 逐 ID 汇报；缺 `description` 的 `blocked` 项按[工作流计划契约](references/workflow-plan.md)补齐后重试。
 
-生成成功后按 [generate-assets](../generate-assets/SKILL.md) 的「审核检查点：审图」派发 `review-images`（外部宿主按[审图细则](../generate-assets/references/image-review.md)执行）并将结论交用户确认后再继续。
+生成成功后按 [generate-assets](../generate-assets/SKILL.md) 的「审核检查点：审图」派发 `review-images`（外部宿主按[审图细则](../generate-assets/references/image-review.md)执行）。已授权整集制作时，处理已发现的实质问题后继续；待用户决定的创作取舍按授权边界处理。
 
 ## 5. `generate_storyboards` / `generate_grid`：分镜图与多宫格
 
@@ -77,11 +77,11 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 - `generate_storyboards`：提交前按 [generate-storyboard](../generate-storyboard/SKILL.md) 核对图像能力与参考图上限（广告项目同时核对[商品保真](references/ad-mode.md#商品保真检查分镜图--参考生视频前)），再调用 `mcp__arcreel__generate_storyboards({"script": target.script_filename, "segment_ids": requested_ids})`（`requested_ids` 为空时省略 `segment_ids`）。
 - `generate_grid`：调用 `mcp__arcreel__generate_grid({"script": target.script_filename})` 且**省略 `scene_ids`**（补缺并跳过待切分或在途宫格）。宫格为两段式：联合图就绪后请用户审阅（可用 `mcp__arcreel__list_grids` / `mcp__arcreel__regenerate_grid` / `mcp__arcreel__restore_resource_version` 调整），**获用户明确同意后再调用 `mcp__arcreel__split_grids`** 切分落格。切换 `grid_storyboard` 开关（经 `patch_project`）不会让旧分镜图失效，要按新装配重画须带显式 ID。
 
-分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」派发 `review-images` 并将结论交用户确认。
+普通分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」审查。Segment 整板复用原生逐格审查，读回实际判定，按镜序核对相邻整板接点。已授权整集制作时，由 ArcReel 处理审出的问题；仍按普通宫格切分和用户明确要求的确认约定执行。
 
 ## 6. `generate_videos` 与 `repair_video_units` / `patch_episode_script`
 
-采用本流程做完整视频时，按[样片、图文稿和交付验收](references/production-delivery.md)执行。先选从开头连续、合计约一分钟的完整 Segment（不足一分钟用全量），按原生准入生成并剪成样片。样片通过质检后，请用户只确认一次视频效果，确认后连续生成其余单元。用户已明确同意跳过样片确认时，仍先完成相同质检和记录。分批时在每个选定批次独立检查准入。用户只要求分镜、图或提示词稿时，止于要求的产物。
+采用本流程做完整视频时，按[样片、图文稿和交付验收](references/production-delivery.md)执行。先选从开头连续、合计约一分钟的完整 Segment（不足一分钟用全量），按原生准入生成并剪成样片。ArcReel 自行对照实际素材核对角色身份、状态和跨段因果，修好实质问题再启动相同拍法的其余批次。用户明确要求确认样片时，完成自审后再发给用户。互不依赖的工作可继续推进；分批时逐批核对原生准入。用户只要求分镜、图或提示词稿时，止于要求的产物。
 
 - **修正脚本**：收到 `repair_video_units` 或 `patch_episode_script` 时，用 `mcp__arcreel__get_episode_script`（或直接用 `next_action.args.base_revision`）加一次 `mcp__arcreel__patch_episode_script` 批量修完 `requested_ids`，再按需点名重做。
 - **整批准入与档位确认**：只有 `steps[].admission.decision == "admitted"` 才入队；`confirm_request_duration` 按 `admission.confirmation.tiers[]` 向用户展示单元、档位与费用，获确认后带 `confirmed_request_durations` 重查计划与提交；`blocked` 时逐单元报告原因与 `action`，修完后整批重来，不拆批先跑一半。

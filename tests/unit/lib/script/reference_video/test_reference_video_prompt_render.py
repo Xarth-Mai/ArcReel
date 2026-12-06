@@ -106,6 +106,22 @@ def test_v3_storyboard_and_shot_dialogue_use_the_rendered_request_bindings():
     assert rendered.prompt.count("我来了。") == 1
 
 
+def test_segment_board_reference_keeps_identity_with_actual_character_images():
+    rendered = render_unit_prompt(
+        "[Action and performance] 坐着的 @[李四] 看向 @[张三]。\n@[张三]{李四，你听我说。}",
+        _project(),
+        _refs(("scene", "酒馆"), ("character", "李四"), ("character", "张三"), ("storyboard", "整板")),
+        _SOFT,
+    )
+
+    assert "<Subject 2> 是 李四，参考 @图片2" in rendered.prompt
+    assert "<Subject 3> 是 张三，参考 @图片3" in rendered.prompt
+    assert "<Picture 1> 是 @图片4 的整张故事板" in rendered.prompt
+    assert "身份和造型以对应 Subject 图为准" in rendered.prompt
+    assert "坐着的 <Subject 2> 看向 <Subject 3>" in rendered.prompt
+    assert "<Subject 3>说 {李四，你听我说。}" in rendered.prompt
+
+
 def test_silent_episode_sends_dialogue_without_any_audio_binding():
     """本集无声：不组装参考音频、prompt 里不出现 @音频N，台词照常下发作口型参考。"""
     rendered = render_unit_prompt(

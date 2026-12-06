@@ -29,14 +29,14 @@ description: 为分镜生成、预览、局部编辑、配置尾帧或回滚分�
 
 1. **核对依赖与上限** — 确认出场资产图齐备且参考图数未超限，必要时用 `get_prompt_preview` 预览。
 2. **入队生成** — 调 `mcp__arcreel__generate_storyboards`，服务端按相邻分镜自动串联依赖。
-3. **审核检查点** — 按「审核检查点：审图」审阅新写入的分镜图，将结论交用户确认后再决定批准、编辑、重画或回滚旧版。
+3. **审核检查点** — 按「审核检查点：审图」审阅新写入的分镜图，并按本轮授权处理可定位的问题。
 
 ## 审核检查点：审图
 
-分镜图写入后（宫格项目在切分落格之后），先看图再交用户确认，详见[审图细则](../generate-assets/references/image-review.md)。
+分镜图写入后（宫格项目在切分落格之后）先看图，详见[审图细则](../generate-assets/references/image-review.md)。
 
 1. **审阅**：内嵌宿主由主 Agent 为本轮生成成功的分镜按相邻顺序、每组至多 20 张并行派发只读子智能体 `review-images`（写明图片类型 `storyboard`、剧本路径如 `scripts/episode_1.json`、本组分镜 ID 与用户关注点）；外部 MCP 宿主直接按[审图细则](../generate-assets/references/image-review.md)调用 `mcp__arcreel__inspect_images` 审阅。
-2. **交给用户**：汇总结论，称呼分镜用本集位置（如「分镜 5」）而非内部 ID。有建议重做、编辑或存疑的分镜时，请用户确认处理清单（内嵌宿主用 `AskUserQuestion` 的 `multiSelect: true` 一次勾选）。用户确认前不重新生成，也不编辑。
+2. **处理结论**：授权范围内修复有实证的错误，保留已通过的画格，再核对相邻接点。用户明确要求审核，或需决定超出授权的编辑、重做时，再提交处理清单。称呼分镜用本集位置（如「分镜 5」）。
 3. **执行**：按用户勾选走下节「编辑 vs 重新生成」或用 `restore_resource_version` 回滚，完成后可对新版本再审一次验收。
 
 用户追问某几张分镜图时，直接用 `mcp__arcreel__inspect_images` 看图回答，不必派发子智能体。
