@@ -4,6 +4,7 @@ import json
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -13,9 +14,11 @@ from lib.backends.text_backends.base import ImageInput
 from lib.episode.episode_ledger import episode_outline_context
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.material.work_files import local_work_files
+from lib.project.project_manager import ProjectManager
 from lib.prompts.prompt_builders_reference import render_episode_direction
 from lib.script.script_plan_validation import EpisodePlanSource, read_episode_plan_source
 from lib.script.script_review import content_fingerprint_of_data
+from lib.script.storyboard_sequence import segment_storyboard_plan_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +28,7 @@ class ContextBuilder:
     direction: dict[str, Any] | None
     episode: int
     project_details: dict[str, Any]
+    previous_handoff: tuple[str, str] | None = None
 
     @classmethod
     def build(
@@ -45,7 +49,37 @@ class ContextBuilder:
             for key in ("overview", "style", "style_description", "source_language")
             if project.get(key)
         }
-        return cls(source, outline, script.get("direction"), episode, details)
+        previous_handoff = None
+        episodes = project.get("episodes", [])
+        for prior, current in pairwise(episodes):
+            if current.get("episode") != episode:
+                continue
+            filename = prior.get("script_file")
+            if not filename:
+                break
+            manager = ProjectManager.for_project_dir(project_path)
+            try:
+                prior_script = manager.load_script_readonly(project_path.name, Path(filename).name)
+            except FileNotFoundError:
+                break
+            units = prior_script.get("video_units") or []
+            if units:
+                closing = segment_storyboard_plan_text(units[-1])
+                for line in reversed(closing.splitlines()):
+                    if line.startswith(("段末交接：", "Total duration and ending:")):
+                        previous_handoff = (filename, line)
+                        break
+            break
+        return cls(source, outline, script.get("direction"), episode, details, previous_handoff)
+
+    def render_previous_handoff(self) -> str:
+        if self.previous_handoff is None:
+            return ""
+        filename, text = self.previous_handoff
+        return (
+            f"上一集已定稿的计划末态（{filename}）：\n{text}\n"
+            "核对时间、地点、角色已知信息和持物状态。仅在原文连续时接起动作，明确有依据的转场。"
+        )
 
     def render(self, *, include_project: bool = False, include_director_shots: bool = True) -> str:
         blocks = []
@@ -53,6 +87,8 @@ class ContextBuilder:
             blocks.append("作品概要、世界观和视觉风格：\n" + json.dumps(self.project_details, ensure_ascii=False))
         if self.outline:
             blocks.append("已确认的分集规划：\n" + json.dumps(self.outline, ensure_ascii=False))
+        if previous := self.render_previous_handoff():
+            blocks.append(previous)
         if self.direction:
             title = "已确认的整集导演设计与镜序" if include_director_shots else "已确认的整集叙事弧线、场次与镜号范围"
             direction = render_episode_direction(self.direction, include_shots=include_director_shots)
@@ -76,6 +112,9 @@ class ContextBuilder:
             revisions[f"project.json#episodes/{self.episode}/outline"] = content_fingerprint_of_data(self.outline)
         if self.direction:
             revisions[f"episode/{self.episode}/confirmed_direction"] = content_fingerprint_of_data(self.direction)
+        if self.previous_handoff:
+            filename, text = self.previous_handoff
+            revisions[f"{filename}#closing_state"] = content_fingerprint_of_data(text)
         return revisions
 
 

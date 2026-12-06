@@ -38,6 +38,7 @@ from lib.speech.speech_presentation import (
     MediaCurrency,
     MediaSelection,
     PresentationMedia,
+    RecordedSpeechTiming,
     SpeechPresentation,
     materialize_speech_presentation,
     presentation_artifact_paths,
@@ -264,12 +265,21 @@ class PresentationReadModelService:
             )
 
         try:
+            timing_media = audio_media
+            if timing_media is None and provider_audio_enabled and admission.mode is SpeechMode.CHARACTER_SPEECH:
+                timing_media = video_media
+            timing = (
+                await asyncio.to_thread(RecordedSpeechTiming.read, project_path, timing_media.evidence)
+                if timing_media is not None
+                else None
+            )
             presentation = materialize_speech_presentation(
                 admission.preparation,
                 variant=variant,
                 video=video_media,
                 narration_audio=audio_media,
                 provider_audio_enabled=provider_audio_enabled,
+                timing=timing,
             )
         except (TypeError, ValueError) as exc:
             raise PresentationUnavailableError("selected media cannot form the requested presentation") from exc

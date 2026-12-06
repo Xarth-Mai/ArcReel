@@ -96,9 +96,9 @@ export function CreateProjectModal() {
   const [step, setStep] = useState<WizardStep>(1);
   const [basics, setBasics] = useState<WizardBasicsValue>({
     title: "",
-    contentMode: null,
+    contentMode: "drama",
     aspectRatio: "9:16",
-    generationRoute: null,
+    generationRoute: "reference_video",
     gridStoryboard: false,
   });
   const [duration, setDuration] = useState<WizardDurationValue>({

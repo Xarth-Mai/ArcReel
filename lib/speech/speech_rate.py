@@ -23,7 +23,7 @@ from lib.infra.text_metrics import count_reading_units
 DEFAULT_SPEECH_RATE_UPS: float = 5.0
 
 SPEECH_RATE_UPS_BY_LANGUAGE: dict[str, float] = {
-    "zh": 5.0,
+    "zh": 7.0,
     "en": 2.5,
     "vi": 2.5,
     "ru": 2.5,

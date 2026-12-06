@@ -59,7 +59,7 @@ export interface PresentationReadModel {
   subtitles: PresentationSubtitleCue[];
   subtitle_basis: ArtifactBasisDescriptor;
   presentation_basis: ArtifactBasisDescriptor;
-  timing: "mechanical";
+  timing: "mechanical" | "recorded";
   subtitles_adjustable: boolean;
   subtitles_webvtt: string;
 }

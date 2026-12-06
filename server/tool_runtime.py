@@ -291,6 +291,11 @@ class CallerContext:
     user_id: str
     source: Literal["embedded", "mcp", "webui"]
     batch_waiter: BatchWaiter | None = None
+    background: bool = False
+
+    @property
+    def waits_for_generation(self) -> bool:
+        return self.source == "embedded" and not self.background
 
     def waiting_with(self, **options: Any) -> CallerContext:
         """给等待器绑定额外选项（如 ``on_enqueued`` / ``stop_on_failure``）；没有等待器时原样返回。"""
@@ -344,6 +349,13 @@ class ToolOutcome[ResultT]:
     problem: ToolProblem | None = None
 
 
+class BackgroundGenerationRequest(BaseModel):
+    background: bool = Field(
+        default=False,
+        description="Enqueue and return a durable batch immediately so independent work can proceed.",
+    )
+
+
 class GenerationBatchToolRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -382,7 +394,7 @@ async def submit_media_generation(
         admission=admission,
         dependencies=dependencies,
     )
-    if caller.source != "embedded":
+    if not caller.waits_for_generation:
         batch, _enqueued, _enqueue_failures = await submit_generation_batch(
             project_name=scope.project_name,
             operation=operation,
@@ -1255,14 +1267,14 @@ async def _submit_text_task(
             batch_unit_id=unit_id,
             queue=services.queue,
         )
-        registered_services = caller.source == "embedded" and not enqueue.get("deduped")
+        registered_services = caller.waits_for_generation and not enqueue.get("deduped")
         if registered_services:
             _TEXT_TASK_SERVICES[enqueue["task_id"]] = (scope, services)
         try:
             batch = await services.queue.get_generation_batch(
                 project_name=scope.project_name, batch_id=batch_id, user_id=caller.user_id
             )
-            if caller.source != "embedded":
+            if not caller.waits_for_generation:
                 return ToolOutcome(value=batch)
             task = await wait_for_task(enqueue["task_id"], queue=services.queue)
         finally:
@@ -1333,7 +1345,7 @@ _TextInstructions = Annotated[
 _DRY_RUN_DESCRIPTION = "仅返回 prompt，不调用模型"
 
 
-class GenerateEpisodeScriptRequest(BaseModel):
+class GenerateEpisodeScriptRequest(BackgroundGenerationRequest):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     episode_id: PositiveEpisode = Field(description=EPISODE_ID_DESCRIPTION)
@@ -1387,7 +1399,7 @@ class GenerateEpisodeScriptRequest(BaseModel):
         )
 
 
-class GenerateScriptPlanRequest(BaseModel):
+class GenerateScriptPlanRequest(BackgroundGenerationRequest):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     episode_id: PositiveEpisode = Field(description=EPISODE_ID_DESCRIPTION)
@@ -1444,7 +1456,7 @@ async def generate_episode_script(
         unit_id=episode_resource_id(text_request.episode),
         payload=text_request.to_payload(),
         scope=scope,
-        caller=_caller,
+        caller=replace(_caller, background=request.value.background),
         services=services,
     )
 
@@ -1489,7 +1501,7 @@ async def generate_script_plan(
         unit_id=episode_resource_id(text_request.episode),
         payload=text_request.to_payload(),
         scope=scope,
-        caller=_caller,
+        caller=replace(_caller, background=request.value.background),
         services=services,
     )
 
@@ -2103,11 +2115,11 @@ class CreateProjectToolRequest(BaseModel):
 
     name: str = Field(description="项目唯一标识，只能包含字母、数字和连字符；后续工具以它寻址项目")
     title: str = Field(default="", description="用户可见的项目标题")
-    content_mode: ContentMode = Field(
-        default="narration", description="内容模式：narration 说书解说、drama 剧集、ad 广告/短片"
+    content_mode: ContentMode | SkipJsonSchema[None] = Field(
+        default=None, description="内容模式：新漫剧默认 drama；也可选择 narration 说书解说或 ad 广告/短片"
     )
-    generation_mode: Literal["storyboard", "reference_video"] = Field(
-        default="storyboard", description="生成模式：storyboard 先出分镜图再生视频、reference_video 参考图直接生视频"
+    generation_mode: Literal["storyboard", "reference_video"] | SkipJsonSchema[None] = Field(
+        default=None, description="生成模式：剧情默认 reference_video；可显式选择 storyboard 或 reference_video"
     )
     grid_storyboard: bool = Field(default=False, description="是否使用宫格分镜；广告/短片项目不支持")
     aspect_ratio: str = Field(default="9:16", description="画面比例，如 9:16、16:9")
@@ -2243,15 +2255,17 @@ async def create_project(
 
     def _create() -> dict[str, Any]:
         name = services.projects.normalize_project_name(value.name)
-        with services.projects.creating_project(name, content_mode=value.content_mode, publish=False):
+        content_mode = value.content_mode or ("drama" if value.generation_mode is None else "narration")
+        with services.projects.creating_project(name, content_mode=content_mode, publish=False):
             project = services.projects.create_project_metadata(
                 name,
                 value.title,
-                content_mode=value.content_mode,
+                content_mode=content_mode,
                 aspect_ratio=value.aspect_ratio,
                 default_duration=value.default_duration,
                 extras={
-                    "generation_mode": value.generation_mode,
+                    "generation_mode": value.generation_mode
+                    or ("reference_video" if content_mode == "drama" else "storyboard"),
                     "grid_storyboard": value.grid_storyboard,
                 },
                 target_duration=value.target_duration,

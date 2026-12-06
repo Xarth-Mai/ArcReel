@@ -27,7 +27,7 @@ class TestSpeechRateUnitsPerSecond:
         assert speech_rate_units_per_second("klingon") == DEFAULT_SPEECH_RATE_UPS
 
     def test_registered_languages_return_positive_rate(self):
-        assert speech_rate_units_per_second("zh") > 0
+        assert speech_rate_units_per_second("zh") == 7.0
         assert speech_rate_units_per_second("en") > 0
         assert speech_rate_units_per_second("vi") > 0
         assert speech_rate_units_per_second("ru") > 0
@@ -97,7 +97,7 @@ class TestSpeechRateOverride:
         assert not is_valid_speech_rate(1e-302)
         assert not is_valid_speech_rate(1e-308)
         assert not is_valid_speech_rate(5e-324)
-        assert estimate_spoken_seconds("你好世界", "zh", 1e-308) == pytest.approx(0.8)
+        assert estimate_spoken_seconds("你好世界", "zh", 1e-308) == pytest.approx(4 / 7)
 
     def test_lower_bound_keeps_downstream_microseconds_within_int64(self):
         probe_units = 1e6

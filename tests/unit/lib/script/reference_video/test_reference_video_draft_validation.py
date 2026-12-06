@@ -12,6 +12,7 @@ from lib.script.reference_video.draft_validation import (
     assert_shot_markers_preserved,
     dialogue_speakers,
     normative_lines,
+    project_director_shot_packing,
     validate_dialogue_load,
     validate_shot_timeline,
     validate_source_text_anchor,
@@ -23,6 +24,20 @@ PROJECT = {
     "scenes": {"酒馆": {}},
     "props": {"长剑": {}},
 }
+
+
+def test_dialogue_budget_extends_supported_tier_without_rewriting_shots_or_dialogue():
+    first = "@[甲]{一二三四五六七八九十。}"
+    shots = [{"number": 1, "start_ms": 0, "frame": "A"}, {"number": 2, "start_ms": 1000, "frame": "B"}]
+    placements = [{"source_line": 1, "duration_seconds": 2, "setup": "开场", "shots": shots, "handoff": "结束"}]
+    packed = project_director_shot_packing(
+        [first, "@[乙]{走。}"], placements, ["一段原文"], "zh", 5.0, supported_durations=[2, 4]
+    )[0]
+    assert packed["duration_seconds"] == 4
+    assert "[Shot 2] At 00:02.200, [D2]" in packed["text"]
+    assert first in packed["text"]
+    assert shots[1]["start_ms"] == 1000
+
 
 DERIVATIVE_PROJECT = {
     "characters": {"李明": {"derivatives": {"劲装": {}}}, "王五": {}},

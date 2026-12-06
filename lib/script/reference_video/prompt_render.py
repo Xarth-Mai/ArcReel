@@ -130,14 +130,14 @@ def render_unit_prompt(
         else {}
     )
 
-    registered, missing = resolve_references(mentions, project)
+    catalog = build_reference_catalog(project)
+    registered, missing = resolve_references(mentions, project, catalog=catalog)
     warnings = [_warning_unregistered(name) for name in missing] + warnings
     subjects = {ref.name for ref in registered}
 
     character_image_no = {ref.name: i for i, ref in enumerate(references, start=1) if ref.type == "character"}
 
     characters = _character_bucket(project)
-    catalog = build_reference_catalog(project)
     bindings = derive_voice_bindings(
         utterances,
         characters,

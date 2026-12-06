@@ -67,6 +67,10 @@ class InspectVideoUnitsRequest(BaseModel):
         max_length=MAX_FRAMES_PER_UNIT,
         description="只看这些源素材秒数对应的显示帧，覆盖自动抽帧；对本次所有单元使用同一组时刻",
     )
+    boundary_frames: bool = Field(
+        default=False,
+        description="Show each selected take's actual first and last displayed frames for continuity review.",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,14 +129,19 @@ async def _inspect_unit(
     frames: int,
     limiter: asyncio.Semaphore,
     at_seconds: list[float] | None = None,
+    boundary_frames: bool = False,
 ) -> InspectedUnit:
     if video is None or version is None or cache_file is None:
         return InspectedUnit(unit_id=unit_id, version=version, status="video_missing")
     async with limiter:
         try:
             frame_times = await probe_video_frame_times(video)
-            signals, cached = await signals_for(video, frame_times, cache_file=cache_file)
-            if at_seconds is not None and max(at_seconds) > signals.duration_seconds + 0.001:
+            if boundary_frames:
+                signals, cached = None, False
+                at_seconds = [frame_times[0], frame_times[-1]]
+            else:
+                signals, cached = await signals_for(video, frame_times, cache_file=cache_file)
+            if at_seconds is not None and signals is not None and max(at_seconds) > signals.duration_seconds + 0.001:
                 return InspectedUnit(
                     unit_id=unit_id,
                     version=version,
@@ -165,15 +174,17 @@ async def inspect_video_units(
 ) -> ToolOutcome[InspectVideoUnitsResult]:
     unit_ids = list(dict.fromkeys(request.value.unit_ids))
     at_seconds = request.value.at_seconds
-    if len(unit_ids) * (len(at_seconds) if at_seconds is not None else 1) > MAX_FRAMES_PER_CALL:
+    boundary_frames = request.value.boundary_frames
+    if boundary_frames and at_seconds is not None:
+        return tool_problem("Choose either boundary_frames or at_seconds.", code="invalid_request")
+    explicit_count = 2 if boundary_frames else len(at_seconds) if at_seconds is not None else None
+    if len(unit_ids) * (explicit_count or 1) > MAX_FRAMES_PER_CALL:
         return tool_problem(
             f"一次最多看 {MAX_FRAMES_PER_CALL} 帧，请减少选定的单元或时刻后分批调用",
             code="frame_budget_exceeded",
             params={"max_frames_per_call": MAX_FRAMES_PER_CALL},
         )
-    frames = (
-        len(at_seconds) if at_seconds is not None else min(request.value.frames, MAX_FRAMES_PER_CALL // len(unit_ids))
-    )
+    frames = explicit_count or min(request.value.frames, MAX_FRAMES_PER_CALL // len(unit_ids))
     try:
 
         def find_missing_units() -> tuple[dict[str, Any], list[str]]:
@@ -234,6 +245,7 @@ async def inspect_video_units(
                     frames=frames,
                     limiter=limiter,
                     at_seconds=at_seconds,
+                    boundary_frames=boundary_frames,
                 )
                 for unit_id, version, video in targets
             )

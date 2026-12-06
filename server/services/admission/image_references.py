@@ -22,7 +22,12 @@ from lib.generation.generation_result import GenerationAction, GenerationProblem
 from lib.i18n import _
 from lib.project.resource_paths import resource_relative_path
 from lib.prompts.reference_image_numbering import PREVIOUS_STORYBOARD_ROLE, require_reference_image_limit
-from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
+from lib.script.storyboard_sequence import (
+    find_storyboard_item,
+    get_storyboard_items,
+    segment_storyboard_scene_indices,
+    segment_storyboards_enabled,
+)
 from server.services.tasks.generation_context import ImageLaneRequest, ImageLaneResult, resolve_generation_context
 
 
@@ -150,14 +155,18 @@ def planned_previous_storyboard_id(items: Sequence[Any], id_field: str, index: i
     return str(previous_item.get(id_field) or "").strip() or None
 
 
-def planned_previous_storyboard_ids(script: dict, requested_ids: Sequence[str] | None) -> list[str]:
-    items, id_field, *_ = get_storyboard_items(script)
+def planned_previous_storyboard_ids(
+    script: dict, requested_ids: Sequence[str] | None, *, segment_board: bool = False
+) -> list[str]:
+    items, id_field, *_ = get_storyboard_items(script, include_reference=segment_board)
+    scenes = segment_storyboard_scene_indices(script, items) if segment_board else None
     requested = set(requested_ids) if requested_ids is not None else None
     return [
         previous_id
         for index, item in enumerate(items)
         if (requested is None or str(item.get(id_field)) in requested)
         and (previous_id := planned_previous_storyboard_id(items, id_field, index)) is not None
+        and (scenes is None or (scenes[index] is not None and scenes[index] == scenes[index - 1]))
     ]
 
 
@@ -198,9 +207,15 @@ def check_storyboard_image_limit(
     )
     visuals = [ref.visual for ref in assembled.references]
     if planned_ids and not any(ref.role == PREVIOUS_STORYBOARD_ROLE for ref in visuals):
-        items, id_field, *_ = get_storyboard_items(script)
+        segment_board = segment_storyboards_enabled(project)
+        items, id_field, *_ = get_storyboard_items(script, include_reference=segment_board)
         resolved = find_storyboard_item(items, id_field, resource_id)
         previous_id = planned_previous_storyboard_id(items, id_field, resolved[1]) if resolved else None
+        if previous_id is not None and resolved is not None and segment_board:
+            scenes = segment_storyboard_scene_indices(script, items)
+            index = resolved[1]
+            if scenes[index] is None or scenes[index] != scenes[index - 1]:
+                previous_id = None
         if previous_id is not None and previous_id in planned_ids:
             expected_rel = resource_relative_path("storyboards", previous_id)
             if expected_rel not in {ref.artifact_path for ref in assembled.references}:

@@ -62,8 +62,47 @@ def segment_storyboard_plan_text(item: Mapping[str, Any]) -> str:
     return text
 
 
+_SEGMENT_SHOT_LINE = re.compile(r"(^[ \t]*\[Shot [1-9][0-9]*\][^\n]*)", re.MULTILINE)
+_DIRECTOR_SHOT_ID = re.compile(r"\[D([1-9][0-9]{0,8})\]")
+
+
 def segment_storyboard_shot_count(text: str) -> int:
-    return max(1, len(re.findall(r"^[ \t]*\[Shot [1-9][0-9]*\]", text, re.MULTILINE)))
+    return max(1, len(_SEGMENT_SHOT_LINE.findall(text)))
+
+
+def segment_storyboard_scene_indices(script: Mapping[str, Any], items: Sequence[Any]) -> list[int | None]:
+    """Map whole units to director scenes only when the complete shot order is present."""
+    direction = script.get("direction")
+    scenes = direction.get("scenes") if isinstance(direction, Mapping) else None
+    unknown: list[int | None] = [None] * len(items)
+    if not isinstance(scenes, list) or not all(isinstance(item, Mapping) for item in items):
+        return unknown
+    sequence: list[int] = []
+    for index, scene in enumerate(scenes):
+        shots = scene.get("shots") if isinstance(scene, Mapping) else None
+        if not isinstance(shots, list) or not shots:
+            return unknown
+        sequence.extend([index] * len(shots))
+    headings = [_SEGMENT_SHOT_LINE.findall(segment_storyboard_plan_text(item)) for item in items]
+    tagged = [[int(match[1]) for line in unit if (match := _DIRECTOR_SHOT_ID.search(line))] for unit in headings]
+    result: list[int | None] = []
+    if any(tagged):
+        for unit, ids in zip(headings, tagged, strict=True):
+            valid = bool(ids) and len(ids) == len(unit) and ids == sorted(set(ids))
+            if valid and ids[-1] <= len(sequence) and sequence[ids[0] - 1] == sequence[ids[-1] - 1]:
+                result.append(sequence[ids[0] - 1])
+            else:
+                result.append(None)
+        return result
+    counts = [len(unit) for unit in headings]
+    if 0 in counts or sum(counts) != len(sequence):
+        return unknown
+    offset = 0
+    for count in counts:
+        end = offset + count - 1
+        result.append(sequence[offset] if sequence[offset] == sequence[end] else None)
+        offset += count
+    return result
 
 
 def segment_storyboard_grid(shots: int) -> tuple[int, int]:
@@ -71,14 +110,15 @@ def segment_storyboard_grid(shots: int) -> tuple[int, int]:
     return columns, ceil(shots / columns)
 
 
-STORYBOARD_FRAME_LINE = re.compile(r"(?m)^[ \t]*故事板定格[:：][ \t]*(\S[^\r\n]*)")
+STORYBOARD_FRAME_LINE = re.compile(r"(?m)^[ \t]*故事板定格[:：][ \t]*(\S[^\r\n]*(?:\n[ \t]{2,}\S[^\r\n]*)*)")
+STORYBOARD_CAMERA_LINE = re.compile(r"(?m)^[ \t]*(?:摄影[:：]|\[Composite camera move\])[ \t]*(\S[^\r\n]*)")
 
 
 def segment_storyboard_frame_text(text: str) -> str:
     """Project planned panels without feeding competing motion prose back to the image model."""
-    from lib.script.reference_video.text_parser import extract_mentions
+    from lib.script.reference_video.text_parser import extract_mentions, render_mentions
 
-    blocks = re.split(r"(?m)(^[ \t]*\[Shot [1-9][0-9]*\][^\n]*)", text)
+    blocks = _SEGMENT_SHOT_LINE.split(text)
     if not any(STORYBOARD_FRAME_LINE.search(body) for body in blocks[2::2]):
         return text
     frames = []
@@ -87,6 +127,8 @@ def segment_storyboard_frame_text(text: str) -> str:
             heading = shot.split("]", 1)[0].strip() + "]"
             references = re.search(r"(?m)^[ \t]*本镜参考[:：][^\r\n]+", body)
             lines = [heading, frame[0].strip()]
+            if (camera := STORYBOARD_CAMERA_LINE.search(body)) and "\n" not in frame[1]:
+                lines.append("Camera intent at the selected instant — " + render_mentions(camera[1], str))
             if references and not extract_mentions(frame[1]):
                 lines.append(references[0].strip())
             frames.append("\n".join(lines))

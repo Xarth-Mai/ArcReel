@@ -216,6 +216,10 @@ async def prepare_declarative_inputs(
             if asset_uris is not None and asset_uris[index] is not None:
                 continue
             url_targets.append(("reference_images", index, Path(path)))
+    raw_audio = assets.get("reference_audio_files")
+    audio_paths = raw_audio if isinstance(raw_audio, list) else []
+    if "reference_audio_files" in url_sources:
+        url_targets.extend(("reference_audio_files", index, Path(path)) for index, path in enumerate(audio_paths))
 
     issued_urls_by_slot: dict[tuple[str, int | None], str] = {}
     issued_lease_ids: list[str] = []
@@ -267,8 +271,6 @@ async def prepare_declarative_inputs(
             remote_ref_indices=provider_asset_ref_indices,
             model=model,
         )
-        raw_audio = assets.get("reference_audio_files")
-        audio_paths = raw_audio if isinstance(raw_audio, list) else []
         audio_data = (
             await asyncio.to_thread(_audio_assets, audio_paths) if "reference_audio_files" in inline_sources else None
         )
@@ -280,7 +282,11 @@ async def prepare_declarative_inputs(
             raw_val = assets.get(source)
             prepared_asset: AssetData | str | Sequence[AssetData | str] | None
             if source == "reference_audio_files":
-                prepared_asset = audio_data
+                prepared_asset = (
+                    [issued_urls_by_slot[(source, index)] for index in range(len(audio_paths))] or None
+                    if eff == "url"
+                    else audio_data
+                )
             elif source == "reference_images":
                 if not ref_paths:
                     prepared_asset = None

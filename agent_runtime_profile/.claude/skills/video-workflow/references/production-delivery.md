@@ -25,3 +25,7 @@ Use the user's template or the [bundled template](prompt-review-template.docx). 
 ## Sample and full cut
 
 Use complete units covering the trigger, action, and outcome of a continuous event. Follow [footage review](../../edit-video/references/footage-review.md#sample-and-final-delivery). Only dependent work waits for the tested ending or reference. Review the exported episode's picture, sound, dialogue, and seams. When review identifies a production defect, fix the source shot or asset for the affected units. Keep usable versions and recheck the changed seams. Call the episode deliverable only after the required real-media checks pass.
+
+For a seam carrying a change in pose, contact, wardrobe or a prop, call `inspect_video_units` with the adjacent IDs in viewing order and `boundary_frames: true`. Compare the earlier take's last frame with the later take's first. For a trimmed cut, use `at_seconds` on each selected take at its actual source cut. Keep a correct take when the seam can be repaired by a cut that retains the narrative action.
+
+When a character's thought spans cuts and the project has that character's authorized cloned TTS voice configured, write the complete off-screen utterance once in the opening voice-over unit. Generate one take and place it once as narration. Keep following shots free of duplicate speech marks and play the thought over their picture and room tone. Check that it finishes before conflicting dialogue or the end of the timeline.

@@ -71,11 +71,12 @@ async def _enqueue_without_wait(**kwargs):
     return [], failures
 
 
-@pytest.mark.parametrize("source", ["mcp", "embedded"])
+@pytest.mark.parametrize(("source", "background"), [("mcp", False), ("embedded", False), ("embedded", True)])
 async def test_repeated_host_submission_reuses_the_paid_task(
     session_factory,
     tmp_path: Path,
     source: Literal["mcp", "embedded"],
+    background: bool,
 ) -> None:
     queue = GenerationQueue(session_factory=session_factory)
     assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
@@ -92,7 +93,12 @@ async def test_repeated_host_submission_reuses_the_paid_task(
     )
     kwargs = {
         "scope": ProjectScope(project_name="demo", data_root=tmp_path),
-        "caller": CallerContext(user_id="default", source=source, batch_waiter=_enqueue_without_wait),
+        "caller": CallerContext(
+            user_id="default",
+            source=source,
+            batch_waiter=None if background else _enqueue_without_wait,
+            background=background,
+        ),
         "services": services,
         "operation": "generate_storyboards",
         "preflight": GenerationResultBuilder("generate_storyboards", GenerationSelectionMode.EXPLICIT).build(),
@@ -107,6 +113,9 @@ async def test_repeated_host_submission_reuses_the_paid_task(
     assert first.batch.batch_id != second.batch.batch_id
     assert first.batch.members[0].task_id == second.batch.members[0].task_id
     assert second.batch.members[0].deduped is True
+    if background:
+        assert first.successes is None
+        assert not first.batch.done
 
 
 async def test_embedded_submission_keeps_non_default_user_on_batch_and_task(session_factory, tmp_path: Path) -> None:

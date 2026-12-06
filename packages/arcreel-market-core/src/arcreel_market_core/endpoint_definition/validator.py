@@ -562,7 +562,7 @@ class _SemanticChecker:
             if source not in self._rules.input_sources:
                 self.errors.append(self._media_type_mismatch(join_path(join_path("inputs", name), "source"), source))
             encoding = str(declaration.get("encoding"))
-            if encoding == "url" and source not in IMAGE_INPUT_SOURCES:
+            if encoding == "url" and source not in {*IMAGE_INPUT_SOURCES, "reference_audio_files"}:
                 self._error(
                     join_path(join_path("inputs", name), "encoding"),
                     DefinitionErrorCode.INPUT_ENCODING_NOT_ALLOWED,

@@ -17,6 +17,7 @@ from lib.speech.speech_composition import (
 from lib.speech.speech_presentation import (
     MechanicalSubtitleTiming,
     PresentationMedia,
+    RecordedSpeechTiming,
     materialize_speech_presentation,
 )
 
@@ -63,6 +64,32 @@ def _speech(mode: SpeechMode, *utterances: tuple[str | None, str]) -> SpeechPrep
             for index, (speaker, text) in enumerate(utterances)
         ),
     )
+
+
+def test_recorded_speech_keeps_gaps_and_omits_unheard_lines(tmp_path):
+    video = _media("ref.mp4", kind="v", duration=6)
+    folder = tmp_path / "subtitles" / "timing"
+    folder.mkdir(parents=True)
+    (folder / f"{'a' * 64}.json").write_text(
+        '[[800000, 1600000, "我来找你"], [3900000, 4900000, "快过来"]]', encoding="utf-8"
+    )
+    timing = RecordedSpeechTiming.read(tmp_path, video.evidence)
+    assert timing is not None
+    assert RecordedSpeechTiming.read(tmp_path, _media("new.wav", kind="a", duration=6).evidence) is None
+    result = materialize_speech_presentation(
+        _speech(
+            SpeechMode.CHARACTER_SPEECH, ("Alice", "我来找你。"), ("Alice", "你看清楚了吗？"), ("Alice", "快过来！")
+        ),
+        variant=POST_PRODUCTION,
+        video=video,
+        provider_audio_enabled=True,
+        timing=timing,
+    )
+    assert result.timing == "recorded"
+    assert [(cue.start_microseconds, cue.end_microseconds, cue.text) for cue in result.subtitles] == [
+        (800000, 1600000, "我来找你。"),
+        (3900000, 4900000, "快过来！"),
+    ]
 
 
 def test_character_post_uses_actual_video_boundary_and_unity_provider_audio() -> None:

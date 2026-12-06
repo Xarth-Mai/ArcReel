@@ -85,6 +85,7 @@ from server.services.admission.video_batch_admission import (
 )
 from server.services.admission.video_quote import quote_sheet, quote_storyboard_video_units
 from server.tool_runtime import (
+    BackgroundGenerationRequest,
     CallerContext,
     ProjectScope,
     Services,
@@ -159,7 +160,7 @@ VideoTarget = Annotated[
 ]
 
 
-class GenerateVideosRequest(BaseModel):
+class GenerateVideosRequest(BackgroundGenerationRequest):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     script: ScriptFilename = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
@@ -183,6 +184,10 @@ class GenerateVideosRequest(BaseModel):
             "与 confirmed_request_duration_seconds 同时给出时，本字段按 unit 覆盖。"
             "预检结果里的同名字段可以原样传入；其中没有点名的 unit 不受影响。"
         ),
+    )
+    ready_only: StrictBool = Field(
+        default=False,
+        description="For a reference-video episode, submit independent ready units while reporting missing dependencies.",
     )
     preview: StrictBool = Field(
         default=False,
@@ -214,6 +219,7 @@ class _VideoCall:
     caller: CallerContext
     services: Services
     preview: bool = False
+    ready_only: bool = False
 
     @property
     def project_name(self) -> str:
@@ -606,6 +612,8 @@ async def _generate_reference_units(
         config_resolver=call.services.capabilities,
         currency_resolver=resolver,
     )
+    if call.ready_only and selection is GenerationSelectionMode.MISSING_ONLY:
+        admission = replace(admission, defer_missing_dependencies=True)
     if call.preview:
         return ReferenceGenerationPreview(admission)
     if not admission.admitted:
@@ -706,7 +714,7 @@ async def _run_reference_batch(
         return _preview_outcome(result.admission, builder, log)
     if isinstance(result, BatchAdmissionRefused):
         return _batch_admission_response(result, log, builder, states)
-    if call.caller.source == "mcp" and result.batch is not None:
+    if not call.caller.waits_for_generation and result.batch is not None:
         return generation_batch_submission_outcome(result.batch)
     batch = builder.build()
     return generation_result_outcome(
@@ -1341,12 +1349,15 @@ async def generate_videos(
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[GenerationToolValue]:
+    caller = replace(caller, background=request.value.background)
     args = request.value
-    call = _VideoCall(scope=scope, caller=caller, services=services, preview=args.preview)
+    call = _VideoCall(scope=scope, caller=caller, services=services, preview=args.preview, ready_only=args.ready_only)
     target = args.target
     log: list[str] = []
     try:
         context = await run_sync_transaction(_video_request_context, call, args)
+        if args.ready_only and (not isinstance(target, EpisodeTarget) or context.reference_route is None):
+            raise ValueError("ready_only requires a reference-video episode target")
         if isinstance(target, EpisodeTarget):
             await asyncio.to_thread(_check_target_episode, call, context, target.episode_id)
             return await _generate_episode(call, context, log)

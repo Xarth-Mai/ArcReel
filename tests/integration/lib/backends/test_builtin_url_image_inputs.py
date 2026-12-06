@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 import logging
+from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock
@@ -699,7 +701,7 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
             )
 
             mm_vid_body: dict[str, Any] = {}
-            router.post("https://mm-vid.test/v2/video_generation").mock(
+            mm_submit = router.post("https://mm-vid.test/v2/video_generation").mock(
                 side_effect=lambda r: (
                     mm_vid_body.update(json.loads(r.content)),
                     httpx.Response(200, json={"task_id": "mm-j1", "base_resp": {"status_code": 0}}),
@@ -715,25 +717,34 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
                 )
             )
             router.get("https://mm-vid.test/out.mp4").mock(return_value=httpx.Response(200, content=b"mp4"))
+            mm_definition = deepcopy(builtin_definitions()["minimax-h3"])
+            mm_definition["inputs"]["ref_audio"]["encoding"] = "url"
+            mm_audio = tmp_path / "actor.wav"
+            mm_audio.write_bytes(b"RIFF-test-WAVE")
             mm_vid_backend = DeclarativeVideoBackend(
                 api_key="mm-k",
                 base_url="https://mm-vid.test",
                 model="MiniMax-H3",
-                definition=builtin_definitions()["minimax-h3"],
+                definition=mm_definition,
                 provider="minimax",
                 external_image_session_factory=db_factory,
             ).with_prefer_image_url(True)
-            await mm_vid_backend.generate(
-                VideoGenerationRequest(
-                    prompt="p",
-                    output_path=tmp_path / "mm_vid.mp4",
-                    start_image=evicted_formal,
-                    duration_seconds=6,
-                    resolution="768p",
-                )
+            mm_request = VideoGenerationRequest(
+                prompt="p",
+                output_path=tmp_path / "mm_vid.mp4",
+                start_image=evicted_formal,
+                reference_audio_files=[mm_audio],
+                duration_seconds=6,
+                resolution="768p",
             )
+            await mm_vid_backend.generate(mm_request)
             mm_first_frame = next(item for item in mm_vid_body["content"] if item.get("role") == "first_frame")
             assert mm_first_frame["image_url"]["url"].startswith(f"https://{BUCKET}.s3.example/")
+            mm_voice = next(item for item in mm_vid_body["content"] if item.get("role") == "reference_audio")
+            assert mm_voice["audio_url"]["url"].startswith(f"https://{BUCKET}.s3.example/")
+            mm_audio.unlink()
+            await mm_vid_backend.resume_video("mm-j1", replace(mm_request, output_path=tmp_path / "mm_resume.mp4"))
+            assert mm_submit.call_count == 1
 
 
 async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_unready_url(

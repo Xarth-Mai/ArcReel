@@ -106,6 +106,22 @@ async def test_cut_review_returns_displayed_frames_and_refuses_out_of_range_time
     assert not envelope.images
 
 
+async def test_boundary_review_uses_actual_start_and_end_of_each_selected_take(tmp_path: Path) -> None:
+    ctx = _harness(tmp_path, ["E1S01", "E1S02"])
+    _install(ctx, "E1S01", "red")
+    _install(ctx, "E1S02", "blue")
+
+    outcome, envelope = await _inspect(ctx, {"unit_ids": ["E1S01", "E1S02"], "boundary_frames": True})
+
+    assert outcome.problem is None
+    assert [unit["sheets"][0]["times"] for unit in envelope.structured["inspect_video_units"]["units"]] == [
+        [0.0, 0.96],
+        [0.0, 0.96],
+    ]
+    assert [_dominant(item.data) for item in envelope.images] == ["red", "blue"]
+    assert not list((ctx.project_path / ".cache").rglob("*.json"))
+
+
 async def test_naming_an_older_version_shows_that_versions_picture(tmp_path: Path) -> None:
     ctx = _harness(tmp_path, ["E1S01"])
     _install(ctx, "E1S01", "red")

@@ -400,6 +400,33 @@ async def test_text_mcp_migration_rejection_cleans_only_the_fresh_batch(
     assert batch_count == 1
 
 
+async def test_embedded_background_plans_can_enqueue_two_episodes(tmp_path: Path, concurrent_session_factory) -> None:
+    projects = ProjectManager(tmp_path / "projects")
+    projects.create_project("drama", content_mode="drama")
+    projects.create_project_metadata("drama", "Drama", "", "drama")
+    register_project_sources(
+        projects,
+        "drama",
+        whole_source={"novel.txt": "走到村口。\n走进村庄。"},
+        own_episodes=("走到村口。", "走进村庄。"),
+    )
+    queue = GenerationQueue(session_factory=concurrent_session_factory, project_manager=projects)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
+    services = Services(projects, object(), ConfigResolver(async_session_factory), queue)
+    scope = ProjectScope(project_name="drama", data_root=projects.data_root)
+    caller = CallerContext(user_id=DEFAULT_USER_ID, source="embedded")
+
+    for episode in (1, 2):
+        result = await generate_script_plan(
+            ToolRequest(GenerateScriptPlanRequest(episode_id=episode, background=True)), scope, caller, services
+        )
+        assert result.problem is None
+
+    tasks = (await queue.list_tasks(project_name="drama"))["items"]
+    assert {task["resource_id"] for task in tasks} == {"episode-1", "episode-2"}
+    assert {task["status"] for task in tasks} == {"queued"}
+
+
 @pytest.mark.parametrize("source", ["mcp", "embedded"])
 @pytest.mark.parametrize("cancel_state", ["fresh", "task", "membership"])
 async def test_text_submission_cancellation_only_cleans_a_fresh_batch(
@@ -1092,7 +1119,8 @@ async def test_missing_text_default_survives_submission_execution_and_persistenc
 
 
 @pytest.mark.parametrize(
-    "race", ["before_retry", "after_reply", "after_reply_caps", "complete", "partial", "provider_error"]
+    "race",
+    ["before_retry", "after_reply", "media_after_reply", "after_reply_caps", "complete", "partial", "provider_error"],
 )
 @pytest.mark.usefixtures("video_request_facts")
 async def test_reference_authoring_partial_commit_and_accounting(file_db_factory, monkeypatch, race):
@@ -1126,6 +1154,11 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     def external_edit():
         current = json.loads(path.read_text())
         current["video_units"][-1]["note"] = "人工修改"
+        path.write_text(json.dumps(current))
+
+    def finish_media():
+        current = json.loads(path.read_text())
+        current["video_units"][-1]["generated_assets"] = {"video_clip": "reference_videos/E1U5.mp4"}
         path.write_text(json.dumps(current))
 
     def after_write(name, source, paths):
@@ -1165,6 +1198,8 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
             result = await super().generate(*args, **kwargs)
             if race == "after_reply" and backend.generate.await_count == 2:
                 await run_sync_transaction(external_edit)
+            if race == "media_after_reply" and backend.generate.await_count == 2:
+                await run_sync_transaction(finish_media)
             if race == "after_reply_caps" and backend.generate.await_count == 2:
                 await run_sync_transaction(
                     projects.update_project, "demo", lambda data: data.update(default_duration=6)
@@ -1209,7 +1244,7 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     assert outcome.problem is None, outcome.problem
     expected_ids = (
         ["E1U1", "E1U2", "E1U3", "E1U4"]
-        if race == "complete"
+        if race in {"complete", "media_after_reply"}
         else (["E1U1", "E1U3", "E1U4"] if race == "partial" else ["E1U1"])
     )
     assert outcome.value.written_ids == expected_ids
@@ -1233,7 +1268,7 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
         member["outcome"]
         == task["result"]["outcome"]
         == receipt["outcome"]
-        == ("complete" if race == "complete" else "partial")
+        == ("complete" if race in {"complete", "media_after_reply"} else "partial")
     )
     assert member["failed_units"] == task["result"]["failed_units"] == receipt["failed_units"]
     saved = json.loads(path.read_text())["video_units"]
@@ -1245,6 +1280,8 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
         assert unit["text"] == f"晨光{unit_id.removeprefix('E1U')}"
         assert "pending_authoring" not in unit
     assert saved[-1]["text"] == units[-1]["text"]
+    if race == "media_after_reply":
+        assert saved[-1]["generated_assets"]["video_clip"] == "reference_videos/E1U5.mp4"
     if race == "partial":
         assert saved[1] == units[1]
         assert "patch_episode_script" in member["failed_units"][0]["message"]

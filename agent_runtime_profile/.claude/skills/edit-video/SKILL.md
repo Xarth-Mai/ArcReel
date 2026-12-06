@@ -25,7 +25,7 @@ For any new paid decision outside the current scope, use `AskUserQuestion` with 
 
 `narration_overrun` and `narration_source_collision` are warnings. Within timeline editing, adjust trims, add an eligible clip or end hold, move the narration with `place_narration`, or lower source volume. Rewrites or re-generating longer video follow their own confirmation and quote rules.
 
-Upload music in the Web UI. Find it via `get_timeline` with `view: "bgm"`. Use the selected track or pick one that fits the brief, then use `insert_bgm` with absolute timeline time. For adjacent tracks, keep ranges nonoverlapping and use a short fade where needed. Check `bgm_missing` and the timeline end.
+Choose one suitable commercially cleared instrumental cue from `get_timeline` with `view: "bgm"`. Add a second cue when the dramatic shift calls for it. Use `insert_bgm` in absolute timeline time, keep the bed under speech, and apply short fades on nonoverlapping ranges. Check the mix with dialogue audible. With no cleared cue, keep the scene sound.
 
 For history use `get_timeline` with `view: "revisions"` and `manage_timeline` with `action: "restore_revision"`. For naming use `action: "rename"`. Only trash a timeline with explicit approval via `action: "delete"`. If rendering blocks deletion, wait for the current job.
 

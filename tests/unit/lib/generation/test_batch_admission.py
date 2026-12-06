@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, cast
 
 import pytest
@@ -89,6 +90,22 @@ def test_consent_only_problems_are_not_blockers():
     admission = _admission(UnitAdmissionTicket(unit_id="E1U1"), _confirmation_ticket("E1U2", request=8))
 
     assert admission.decision is BatchAdmissionDecision.CONFIRMATION_REQUIRED
+
+
+def test_ready_episode_allows_independent_unit_while_missing_board_is_reported():
+    ready = UnitAdmissionTicket(unit_id="E1U1")
+    missing = refused_ticket(
+        "E1U2",
+        code="reference_asset_missing",
+        detail="storyboard",
+        action=GenerationAction.GENERATE_DEPENDENCY,
+    )
+    partial = replace(_admission(ready, missing), defer_missing_dependencies=True)
+    assert partial.admitted
+    assert partial.refused_tickets == (missing,)
+    assert partial.withheld_problem_for(ready) is None
+    assert not replace(partial, tickets=(missing,)).admitted
+    assert not replace(partial, tickets=(ready, missing, _confirmation_ticket("E1U3", request=8))).admitted
 
 
 def test_a_real_blocker_outranks_pending_consent():

@@ -79,7 +79,7 @@ from lib.script.reference_video.request_projection import (
 from lib.script.reference_video.units import reference_video_bucket
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_editor import ScriptEditError
-from lib.script.script_models import ReferenceResource, is_pending_authoring
+from lib.script.script_models import is_pending_authoring
 from lib.speech.speech_artifact_provenance import build_video_duration_basis
 from lib.speech.speech_composition import admit_script_unit, video_unit_replan_problems
 from server.services.currency.video_artifact_currency import (
@@ -105,34 +105,6 @@ async def _stage_provider_media_for_task(
     return await stage_provider_media_for_task(project_path, task_id, inputs, stage=stage_provider_media)
 
 
-def _render_unit_prompt(
-    unit: dict,
-    project: dict,
-    settings: VoiceRenderSettings,
-    *,
-    request_references: list[ReferenceResource] | None = None,
-) -> RenderedUnitPrompt:
-    """把 unit 的书写文稿渲染成三段论 backend prompt（见 ``lib.script.reference_video.prompt_render``）。
-
-    负向约束由 ``reference_video/unit`` 模版第三段的 ``Avoid`` 行承担，本路径不追加反向尾词；
-    ``storyboard/video`` 模版的 ``Avoid`` 行只服务图生视频路径。
-
-    空提示词的*结构校验*已上移到入队守卫点（``TaskSpec.from_request``），两条入队路径
-    （WebUI / SDK）在入队时即拒绝空提示词。此处保留一道防御性空检查，因为参考生视频的
-    提示词源是*可变*的 script 文件且执行期从新读取（队列 dedup 不看 payload，无法靠入队
-    快照兜底）：若提示词在入队后被改空、或在途遗留任务漏过守卫，这道检查避免空提示词被
-    机器生成的第一/三段撑成非空文本绕过 backend 的空值保护、白白消耗付费配额。检查落在
-    *引用语法文本*而非渲染结果上——三段论渲染恒产出非空第三段，渲染后已无从判别。
-
-    """
-    return render_video_unit_prompt(
-        unit,
-        project,
-        settings,
-        request_references=request_references,
-    )
-
-
 def default_unit_duration(request_facts: VideoRequestFactsResult, project: dict) -> int:
     """新建 unit 的默认时长（秒）：项目偏好 > 收窄后的最短档位 > 兜底。
 
@@ -150,73 +122,14 @@ def default_unit_duration(request_facts: VideoRequestFactsResult, project: dict)
     return min(durations)
 
 
-def _build_reference_audio_wiring(
-    rendered: RenderedUnitPrompt,
-    audio_paths: dict[str, Path],
-    *,
-    reference_audio_per_image: bool,
-) -> tuple[list[Path], list[int] | None]:
-    """把渲染产物的 ``audio_speakers``（+ 图号对齐下标）组装成请求字段，narration/drama 与 ad
-    共用同一份组装口径。
-
-    ``reference_audio_per_image`` 为 True 时（backend 要求音频逐段挂在具体参考素材项上），
-    渲染层已按 ``VoiceRenderSettings.requires_reference_image`` 门控排除无参考图的 speaker，
-    ``audio_speaker_reference_index`` 此时不应再有 None——仍按下标同时过滤两个列表而非直接
-    zip 全量，是为了在渲染层与本处口径将来漂移时，两个列表始终等长同序，不会因为其中一个
-    多出未过滤的 None 项而导致音频与参考图下标错位、静默绑错角色。
-    """
-    if reference_audio_per_image:
-        paired = [
-            (audio_paths[name], idx)
-            for name, idx in zip(rendered.audio_speakers, rendered.audio_speaker_reference_index, strict=True)
-            if idx is not None
-        ]
-        return [path for path, _ in paired], [idx for _, idx in paired]
-    return [audio_paths[name] for name in rendered.audio_speakers], None
-
-
-def reference_video_visual_basis_digest(
-    *,
-    project: dict[str, Any],
-    project_path: Path,
-    unit: dict[str, Any],
-    request_assets: Sequence[ResolvedReferenceAsset],
-    request_facts: VideoRequestFacts,
-) -> str:
-    """Hash the exact projected reference request and every prompt-affecting input."""
-
-    audio_paths = resolve_reference_audio_paths(project, project_path)
-    rendered = render_video_unit_prompt(
-        unit,
-        project,
-        VoiceRenderSettings.from_request_facts(request_facts, audio_ready=audio_paths),
-        request_references=[asset.reference for asset in request_assets],
-    )
-    if request_facts.reference_audio_per_image:
-        audio_wiring = [
-            (speaker, target)
-            for speaker, target in zip(
-                rendered.audio_speakers,
-                rendered.audio_speaker_reference_index,
-                strict=True,
-            )
+def _reference_audio_bindings(rendered: RenderedUnitPrompt, *, per_image: bool) -> list[tuple[str, int | None]]:
+    if per_image:
+        return [
+            (name, target)
+            for name, target in zip(rendered.audio_speakers, rendered.audio_speaker_reference_index, strict=True)
             if target is not None
         ]
-        audio_speakers = [speaker for speaker, _target in audio_wiring]
-        audio_targets: list[int] | None = [target for _speaker, target in audio_wiring]
-    else:
-        audio_speakers = list(rendered.audio_speakers)
-        audio_targets = None
-    return materialized_reference_video_visual_basis_digest(
-        rendered_prompt=rendered.prompt,
-        aspect_ratio=resolve_video_aspect_ratio(project),
-        reference_images=[asset.path for asset in request_assets],
-        request_assets=request_assets,
-        reference_audio_files=[audio_paths[speaker] for speaker in audio_speakers],
-        reference_audio_speakers=audio_speakers,
-        reference_audio_targets=audio_targets,
-        request_facts=request_facts,
-    )
+    return [(name, None) for name in rendered.audio_speakers]
 
 
 def materialized_reference_video_visual_basis_digest(
@@ -401,24 +314,6 @@ async def execute_reference_video_task(
         raise RuntimeError("allowed reference request is missing its request facts")
     resolution = request_facts.resolution
 
-    def _current_visual_basis_digest() -> str:
-        try:
-            return reference_video_visual_basis_digest(
-                project=project,
-                project_path=project_path,
-                unit=unit,
-                request_assets=constrained_entries,
-                request_facts=request_facts,
-            )
-        except OSError as exc:
-            if not exc.filename or Path(exc.filename) not in constrained_refs:
-                raise
-            read_video_image_slots(None, None, constrained_refs, model_name)
-            raise VideoCapabilityError(
-                "video_reference_images_unreadable", model=model_name, names=Path(exc.filename).name
-            ) from exc
-
-    visual_basis_digest = await asyncio.to_thread(_current_visual_basis_digest)
     effective_duration = projection.request_duration.seconds
     warnings: list[dict[str, Any]] = []
     duration_warning = projection.request_duration.warning(provider=actual_provider_id, model=model_name)
@@ -427,7 +322,7 @@ async def execute_reference_video_task(
 
     audio_paths = await asyncio.to_thread(resolve_reference_audio_paths, project, project_path)
     voice_settings = VoiceRenderSettings.from_request_facts(request_facts, audio_ready=audio_paths)
-    rendered = _render_unit_prompt(
+    rendered = render_video_unit_prompt(
         unit,
         project,
         voice_settings,
@@ -438,12 +333,37 @@ async def execute_reference_video_task(
         snapshot = request_facts.request_snapshot
         limit = segment_prompt_limit(snapshot.effective.get("max_prompt_chars") if snapshot else None)
         validate_video_prompt_length(rendered_prompt, limit=limit, provider=actual_provider_id, model=model_name)
-    reference_audio_files, reference_audio_targets = _build_reference_audio_wiring(
-        rendered, audio_paths, reference_audio_per_image=voice_settings.requires_reference_image
-    )
     if rendered.unbound_audio:
         raise VideoCapabilityError("segment_storyboard_audio_unbound", names="、".join(rendered.unbound_audio))
-    warnings = [*warnings, *rendered.warnings]
+    warnings.extend(rendered.warnings)
+    audio_bindings = _reference_audio_bindings(rendered, per_image=voice_settings.requires_reference_image)
+    audio_names = [name for name, _ in audio_bindings]
+    reference_audio_files = [audio_paths[name] for name in audio_names]
+    reference_audio_targets = (
+        [target for _, target in audio_bindings if target is not None]
+        if voice_settings.requires_reference_image
+        else None
+    )
+
+    def visual_digest(image_paths: Sequence[Path], audio_files: Sequence[Path]) -> str:
+        try:
+            return materialized_reference_video_visual_basis_digest(
+                rendered_prompt=rendered_prompt,
+                aspect_ratio=aspect_ratio,
+                reference_images=image_paths,
+                request_assets=constrained_entries,
+                reference_audio_files=audio_files,
+                reference_audio_speakers=audio_names,
+                reference_audio_targets=reference_audio_targets,
+                request_facts=request_facts,
+            )
+        except OSError as exc:
+            if not exc.filename or Path(exc.filename) not in image_paths:
+                raise
+            read_video_image_slots(None, None, list(image_paths), model_name)
+            raise VideoCapabilityError(
+                "video_reference_images_unreadable", model=model_name, names=Path(exc.filename).name
+            ) from exc
 
     provider_refs = constrained_refs
     provider_audio = reference_audio_files or None
@@ -451,6 +371,7 @@ async def execute_reference_video_task(
     checkpoint_hook: Callable[[], Awaitable[Mapping[str, object] | None]] | None = None
     asset_choices: tuple[ReferenceAssetChoice | None, ...] = ()
     if task_id is None:
+        visual_basis_digest = await asyncio.to_thread(visual_digest, constrained_refs, reference_audio_files)
         asset_choices = await generator.choose_reference_image_assets(
             await asyncio.to_thread(
                 reference_image_sources,
@@ -458,7 +379,7 @@ async def execute_reference_video_task(
                 [(entry.path, str(entry.reference.name)) for entry in constrained_entries],
             )
         )
-    if task_id is not None:
+    else:
         artifact_episode = script_input.episode
         artifact_speech_preparation = admit_script_unit("video_units", unit).preparation
         artifact_duration_basis = build_video_duration_basis(effective_duration)
@@ -472,20 +393,6 @@ async def execute_reference_video_task(
             )
             for entry in constrained_entries
         )
-        if reference_audio_targets is None:
-            audio_names = rendered.audio_speakers
-            audio_target_values: list[int | None] = [None] * len(reference_audio_files)
-        else:
-            audio_names = [
-                name
-                for name, target in zip(
-                    rendered.audio_speakers,
-                    rendered.audio_speaker_reference_index,
-                    strict=True,
-                )
-                if target is not None
-            ]
-            audio_target_values = list(reference_audio_targets)
         audio_inputs = tuple(
             ProviderMediaInput(
                 path=path,
@@ -495,11 +402,18 @@ async def execute_reference_video_task(
                 kind="voice_reference",
                 target_index=target,
             )
-            for name, path, target in zip(audio_names, reference_audio_files, audio_target_values, strict=True)
+            for (name, target), path in zip(audio_bindings, reference_audio_files, strict=True)
         )
         audio_targets_tuple = tuple(reference_audio_targets) if reference_audio_targets is not None else None
         stage = stage_media_for_task or _stage_provider_media_for_task
-        staged_media = await stage(project_path, task_id, image_inputs + audio_inputs)
+        try:
+            staged_media = await stage(project_path, task_id, image_inputs + audio_inputs)
+        except OSError as exc:
+            if exc.filename and Path(exc.filename) in constrained_refs:
+                raise VideoCapabilityError(
+                    "video_reference_images_unreadable", model=model_name, names=Path(exc.filename).name
+                ) from exc
+            raise
         try:
             staged_reference_digests = {
                 media.source_locator: media.sha256 for media in staged_media if media.role == "reference_image"
@@ -541,17 +455,7 @@ async def execute_reference_video_task(
                 if choice is not None
             )
             provider_audio = staged_audio_paths or None
-            visual_basis_digest = await asyncio.to_thread(
-                materialized_reference_video_visual_basis_digest,
-                rendered_prompt=rendered_prompt,
-                aspect_ratio=aspect_ratio,
-                reference_images=provider_refs,
-                request_assets=constrained_entries,
-                reference_audio_files=staged_audio_paths,
-                reference_audio_speakers=audio_names,
-                reference_audio_targets=reference_audio_targets,
-                request_facts=request_facts,
-            )
+            visual_basis_digest = await asyncio.to_thread(visual_digest, provider_refs, staged_audio_paths)
             staged_request_assets = tuple(
                 replace(entry, path=path) for entry, path in zip(constrained_entries, provider_refs, strict=True)
             )

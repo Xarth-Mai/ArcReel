@@ -75,6 +75,7 @@ from lib.script.storyboard_sequence import (
     StoryboardImageUnavailable,
     build_storyboard_dependency_plan,
     get_storyboard_items,
+    segment_storyboard_scene_indices,
     segment_storyboards_enabled,
 )
 from server.services.admission.cost_estimation import (
@@ -310,7 +311,18 @@ def plan_storyboard_image_batch(
     segment_board = segment_storyboards_enabled(project)
     items, id_field, char_field, scene_field, prop_field = get_storyboard_items(script, include_reference=segment_board)
     if segment_board:
-        items = [{**item, "image_prompt": item.get("text"), "segment_break": True} for item in items]
+        scene_indices = segment_storyboard_scene_indices(script, items)
+        items = [
+            {
+                **item,
+                "image_prompt": item.get("text"),
+                "segment_break": bool(item.get("segment_break"))
+                or index == 0
+                or scene_indices[index] is None
+                or scene_indices[index] != scene_indices[index - 1],
+            }
+            for index, item in enumerate(items)
+        ]
     items_by_id = {str(item[id_field]): item for item in items if item.get(id_field)}
     selection = select_generation_targets(
         candidates=[
@@ -341,7 +353,13 @@ def plan_storyboard_image_batch(
         item = items_by_id[state.unit_id]
         if segment_board and observation is not None:
             assembled = storyboard_image_input(
-                project, script, episode=episode, resource_id=state.unit_id, observation=observation
+                project,
+                script,
+                episode=episode,
+                resource_id=state.unit_id,
+                observation=observation,
+                catalog=catalog,
+                item_index=index_by_id[state.unit_id],
             )
             segment_lanes[state.unit_id] = "i2i" if assembled.references else "t2i"
             reference_problem = (

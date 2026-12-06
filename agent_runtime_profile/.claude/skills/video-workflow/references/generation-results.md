@@ -2,7 +2,7 @@
 
 所有生成工具返回按 ID 分账的结构化结果，一律读结构化字段，不解析面向人的散文文本决定重试或下一步。
 
-远程 MCP 宿主调用长任务工具返回 `generation_batch` 时，保存 `batch_id`，按每次返回的 `poll_after_seconds` 调用 `mcp__arcreel__get_generation_batch`，直到 `done: true` 再读取终态 `generation_result`；内嵌 ArcReel Agent 由宿主自动等到终态。
+When a generation tool returns `generation_batch`, keep its `batch_id` and use `poll_after_seconds` for the next `mcp__arcreel__get_generation_batch` call. Use completed members when their prerequisites are met. Read the terminal `generation_result` when `done: true`. An embedded call waits for completion by default. Use its `background: true` option where supported to continue independent work.
 
 ## 目标选择语义
 

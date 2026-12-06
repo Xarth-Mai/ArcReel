@@ -1595,6 +1595,27 @@ class ScriptGenerator:
         """待编写单元的时长：编写不改时长，取档校验按落地正文对着这份值重算。"""
         return {str(unit["unit_id"]): int(unit["duration_seconds"]) for unit in targets.entries}
 
+    @staticmethod
+    def _same_reference_authoring_input(before: dict, current: dict | None) -> bool:
+        if current is None:
+            return False
+
+        def without_media(document: dict) -> dict:
+            units = document.get("video_units")
+            if not isinstance(units, list):
+                return document
+            return {
+                **document,
+                "video_units": [
+                    {key: value for key, value in unit.items() if key != "generated_assets"}
+                    if isinstance(unit, dict)
+                    else unit
+                    for unit in units
+                ],
+            }
+
+        return without_media(before) == without_media(current)
+
     async def _author_reference_units(
         self,
         episode: int,
@@ -1649,6 +1670,15 @@ class ScriptGenerator:
         conflict = "formal_revision_conflict: 正式脚本已变化，已停止写回"
         caps_changed = "视频模型配置已变化，已停止写回，请重新发起编写"
 
+        def base_matches() -> bool:
+            if content_fingerprint(path) == formal_baseline:
+                return True
+            try:
+                current = json.loads(path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, ValueError):
+                return False
+            return isinstance(current, dict) and self._same_reference_authoring_input(round_targets.script, current)
+
         def require_current_capabilities(project: dict[str, Any]) -> None:
             if plan_capability_inputs(project) != capability_inputs:
                 raise PromptAuthoringTargetError(caps_changed)
@@ -1666,7 +1696,7 @@ class ScriptGenerator:
 
         try:
             for attempt in range(1 if segment_board else 2):
-                if await asyncio.to_thread(content_fingerprint, path) != formal_baseline:
+                if not await asyncio.to_thread(base_matches):
                     reason = conflict
                     break
                 await asyncio.to_thread(lambda: require_current_capabilities(self._load_project_json()))
@@ -1715,7 +1745,7 @@ class ScriptGenerator:
                     validate_response, round_targets, result.text
                 )
                 failures.update(round_failures)
-                if not accepted and await run_noninterruptible_sync(content_fingerprint, path) != formal_baseline:
+                if not accepted and not await run_noninterruptible_sync(base_matches):
                     reason = conflict
                     break
                 if accepted:
@@ -1777,13 +1807,35 @@ class ScriptGenerator:
         episode: int,
         check_project: Callable[[dict[str, Any]], None],
     ) -> tuple[dict, str]:
-        script = dict(targets.script)
-        script["video_units"] = [accepted.get(item["unit_id"], item) for item in targets.items]
-        script["metadata"] = {
-            **(script.get("metadata") or {}),
-            "generator": self.generator.model if self.generator else "unknown",
-        }
-        self._save_script(script, filename, expected_fingerprint=baseline, project_update=check_project)
+        def merged_script(current: dict) -> dict:
+            units = []
+            for item in current["video_units"]:
+                if item["unit_id"] in accepted:
+                    merged = dict(accepted[item["unit_id"]])
+                    if "generated_assets" in item:
+                        merged["generated_assets"] = item["generated_assets"]
+                    else:
+                        merged.pop("generated_assets", None)
+                    item = merged
+                units.append(item)
+            return {
+                **current,
+                "video_units": units,
+                "metadata": {
+                    **(current.get("metadata") or {}),
+                    "generator": self.generator.model if self.generator else "unknown",
+                },
+            }
+
+        script = merged_script(targets.script)
+        try:
+            self._save_script(script, filename, expected_fingerprint=baseline, project_update=check_project)
+        except ScriptWriteConflict as exc:
+            current = exc.current_content
+            if current is None or not self._same_reference_authoring_input(targets.script, current):
+                raise
+            script = merged_script(current)
+            self._save_script(script, filename, expected_fingerprint=exc.actual, project_update=check_project)
         self._quality_probe(script, episode)
         return script, content_fingerprint_of_data(script)
 

@@ -57,7 +57,7 @@ protected: false
 - 单个 unit 的**画面描述里** `@` 引用的资产名（去重后）不超过 {{ max_refs }} 个（模型上限）；台词记号 `@[角色]{台词}` 的说话人不计入——它不生成参考图，只驱动音色声明。超出时把次要角色合并到背景描述，不用 `@` 引用。
 {% endif %}
 {% if max_prompt_chars %}
-- The compiled prompt limit is {{ max_prompt_chars }} characters. Aim for {{ max_prompt_chars * 75 // 100 }} characters of authored text to leave room for attachment definitions, voice and style. Keep the dialogue verbatim in its speaking window. Give the character budget to the visible action, cause and effect, cuts and speech timing. Keep only distinct facts in the summary, continuity and sound sections. Remove duplicated action summaries and generic style wording before cutting any shot instruction.
+- The compiled prompt limit is {{ max_prompt_chars }} characters. Aim for {{ max_prompt_chars * 65 // 100 }} authored characters, including exact dialogue, to leave room for attachment definitions, voice and style. Give the budget to each shot's visible action, cause and effect, cuts and speech timing. Use a short sentence per shared section where possible. Remove duplicated action summaries and generic style wording before cutting any shot instruction.
 {% endif %}
 
 # 上下文
@@ -99,13 +99,17 @@ protected: false
    - `[Composite camera move]` 写定稿的景别、机位、构图、焦点和运镜。多人同框时先把 `@[角色]` 与画内位置、身体朝向及可见部分对应起来，例如「从坐着的 @[听者] 右肩外侧拍，焦点在对面站着的 @[说者] 面部」。区分机身移动、变焦和移焦。换机位沿用世界空间中的地标和光源，过轴有可见依据。
    - `[Action and performance]` 按初态、触发、接触或受力、结果和反应写连续的画面内容。多人交互中，开口、转头、伸手、受力等关键动作使用与对白同一套 `@[角色]` 引用，写明作用对象及接触点。佩戴物随身体运动，用肢体作动作主语，例如「右前臂搭膝，手镯仍戴在右腕」；只有分镜明确安排摘下、松开或交接时才改变物件状态。短促动作给明确的完成时刻，以即时反应、下一句对白或切镜接住结果。按照自然语速和走位安排同时发生的表演，换镜续接已发生的相位。切入本镜时写清当前声源和听者反应，必要时在发声前自然移开手，除非定稿要求遮挡。
      For an impulsive impact, let the reach or wind-up flow directly into contact. If contact is split across angles, cut on motion and carry the impact sound or response into the next beat.
+     Once the action lands, show the weight settle at the planned point of support. Keep hands and props in their final positions. Use breathing, an eyeline or the listener's reaction to sustain the beat.
    - `[Spoken dialogue]` 该镜开始发声时才写。先写发声窗口和实际声源，再用 `@[角色]{原话}` 或 `{原画外音}` 逐字保留定稿发声。同一句跨镜时，后一镜只描述声源延续、可见人物口型与听者反应。
+     Start the line with enough lead time for a natural reading. Give the last syllable a clear finish before the unit ends. For a cutaway during speech, carry the same uninterrupted voice and show the listener's response.
    - `[Environmental response and sound]` 写现场底声、动作音、呼吸和道具音的来源。画外声交代方位及人物能否听见，跨切声桥交代提前进入、延续和收止的时机。按现场状态保留应有的底声和动作音。
 6. `Total duration and ending:` 复核镜头覆盖本段时长、末句有足够的发声时间，并交代最后一帧的动作进度、朝向和物件状态。片尾原定有静默余量时保留。
 7. `Negative prompt:` 写定稿对字幕、外观、动作连续性等的具体限制，以及防直视镜头和背景人物擅自发声的要求。`overall_soundscape:` 写贯穿本段的声场，各个同步音已写在所属镜头。`non_diegetic_music:` 写项目对配乐的要求。
 
 {% if segment_storyboards %}
 同场接续时，把前段末态写成本段开场的已成立事实，再推进一个新动作。若原分镜指定承接半秒，沿用它的机位高度、人物站位、接触点和声桥；跳时或换场则沿用定稿指定的转场方式。只读衔接参考供确定状态，前后段的台词和行动留在各自段落。
+
+Put every story-relevant change in the shot's Action and performance, including who moves, when contact changes, and where the object or person ends up. Give the retrieval of a hidden object a visible action before its next use. A dropped shoe stays on the floor and its wearer keeps the same exposed foot until an assigned action changes that state. For a purposeful ellipsis, give the cut an observable cue that makes the skipped change clear.
 
 For a fall, keep the support or edge, the body's change in height and the landing spatially related. Show the loss of support with a foot, slipping grip or visible drop against a fixed landmark. Carry the motion into the next shot and leave the planned reaction time. For a failed retry, show the new contact after the earlier effect has settled and hold the inert state through the character's immediate reaction.
 

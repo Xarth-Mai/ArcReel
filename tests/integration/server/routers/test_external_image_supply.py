@@ -20,6 +20,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lib.asset_library import ingest
+from lib.custom_provider.declarative_image_inputs import prepare_declarative_inputs
 from lib.db import get_async_session
 from lib.db.base import utc_now
 from lib.db.models.asset_library import AssetLibraryAccount, ProviderAssetLink
@@ -390,6 +391,43 @@ async def test_public_relay_security_boundary_auth_disabled_restart_and_project_
         assert clear_resp.status_code == 200, clear_resp.text
         assert clear_resp.json()["public_base_url"] is None
         assert restarted.get(f"{path}?token={raw_token}").status_code == 403
+
+
+async def test_declarative_reference_audio_uses_ordered_signed_urls(
+    supply_api, supply_sessions, supply_project, tmp_path
+):
+    assert supply_api.put(
+        "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://relay.example.com"}
+    ).is_success
+    paths = [tmp_path / "first.wav", tmp_path / "second.mp3"]
+    payloads = [b"RIFF-test-first-WAVE", b"ID3-test-second"]
+    for path, payload in zip(paths, payloads, strict=True):
+        path.write_bytes(payload)
+
+    prepared = await prepare_declarative_inputs(
+        {
+            "kind": "declarative",
+            "inputs": {"voices": {"source": "reference_audio_files", "encoding": "url"}},
+        },
+        {"reference_audio_files": paths},
+        provider="custom-1",
+        model="test",
+        require_declared_inputs=True,
+        task_id="test-audio-refs",
+        session_factory=supply_sessions,
+        data_root=supply_project.data_root,
+    )
+    assert len(prepared.lease_ids) == 2
+    urls = prepared.encoded["voices"]
+    assert isinstance(urls, list)
+    for url, payload, mime in zip(urls, payloads, ("audio/wav", "audio/mpeg"), strict=True):
+        parsed = urlsplit(url)
+        assert parsed.netloc == "relay.example.com"
+        assert supply_api.get(parsed.path).status_code == 403
+        response = supply_api.get(f"{parsed.path}?{parsed.query}")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == mime
+        assert response.content == payload
 
 
 async def test_public_base_url_validation_and_reachability_probe(supply_api, supply_app):

@@ -66,6 +66,7 @@ from lib.script.storyboard_sequence import (
     segment_storyboard_frame_text,
     segment_storyboard_grid,
     segment_storyboard_plan_text,
+    segment_storyboard_scene_indices,
     segment_storyboard_shot_count,
     segment_storyboards_enabled,
 )
@@ -379,6 +380,23 @@ def storyboard_image_input(
                 assembly.add_sheet(catalog, ref.type, ref.name)
         for name in missing:
             assembly.gap(InputGap(UNREGISTERED_REFERENCE_CODE, name=name))
+        scene_indices = segment_storyboard_scene_indices(script, items)
+        scene_index = scene_indices[index]
+        staging = ""
+        if scene_index is not None:
+            scene = script["direction"]["scenes"][scene_index]
+            if isinstance(scene.get("staging"), str) and scene["staging"].strip():
+                staging = (
+                    "Shared scene staging. Use it for geography, camera axis and motivated lighting. "
+                    "Each panel sets its own visible action and prop state.\n" + scene["staging"].strip() + "\n"
+                )
+            if index > 0 and scene_indices[index - 1] == scene_index and not item.get("segment_break"):
+                assembly.add_previous_storyboard(items[index - 1], id_field=id_field, episode=episode)
+                if any(ref.visual.role == PREVIOUS_STORYBOARD_ROLE for ref in assembly.references):
+                    staging += (
+                        "The final reference image is the preceding board. Use its last panel for the incoming "
+                        "light direction, exposure, palette and spatial orientation. Draw only the new panels.\n"
+                    )
         shots = segment_storyboard_shot_count(panels)
         columns, rows = segment_storyboard_grid(shots)
         people = [ref.name for ref in refs if ref.type == "character"]
@@ -386,14 +404,19 @@ def storyboard_image_input(
             "多人身份对应：" + "；".join(f"{name}对应@[{name}]" for name in people) + "。\n" if len(people) > 1 else ""
         )
         prompt = (
-            f"绘制同一 Segment 的一张完整导演故事板，横向 16:9，{columns} 列 × {rows} 行，"
-            "画板黑底，各格用细白色圆角边框和窄留白分隔，格内按视频目标画幅构图。"
-            f"按从左到右、从上到下绘制 {shots} 个 Shot 的单帧构图。"
-            "每格对应一个镜头，剩余格位留空。按各格定格构图拍清站位、视线和接触点；只表现该瞬间可见的地点、人物和道具状态。"
-            "同一场景的门、窗、地标和光源保持同一布局，画外部分保留真实遮挡。"
-            "逐格使用「本镜参考」及定格中指明的资产：角色图提供身份和造型，场景图提供布局，道具图提供外形。"
+            f"Direct one 16:9 cinematic contact sheet, {columns} 列 × {rows} 行, with {shots} shot panels "
+            "in left-to-right, top-to-bottom order. Use thin white rounded borders on black and leave spare cells empty. "
+            "Compose for the target shot aspect ratio inside each panel.\n"
+            "Shot design — read the sequence as a scene. Make the beat legible through the focal subject, "
+            "foreground and background, eye trace and the actor's weight, hands or expression. Use the selected "
+            "instant to resolve camera intent and keep off-screen characters and props off screen. For a close-up "
+            "of a held or worn prop, keep its contact with the hand or body visible at the correct scale.\n"
+            "Visual development — cast references set identity and wardrobe, location references set geography "
+            "and surfaces, and prop references set shape and scale. Keep a shared set layout, practical light "
+            "direction, color temperature, exposure and shadow softness across the angles. Change them only "
+            "when a visible motivated event changes the scene.\n"
             "按该格决定物件是否可见及其位置，佩戴物随对应身体部位。字幕、字卡与说明性叠字交由后期制作；"
-            "只有剧情要求观众看到的实体物件文字进入格内。\n" + identities + panels
+            "只有剧情要求观众看到的实体物件文字进入格内。\n" + staging + identities + panels
         )
         if not text.strip():
             assembly.gap(InputGap(PROMPT_PENDING_CODE, name=resource_id))

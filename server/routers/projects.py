@@ -293,13 +293,13 @@ class CreateProjectRequest(BaseModel):
     name: str | None = None
     title: str | None = None
     style: str | None = ""
-    content_mode: ContentMode | None = "narration"
+    content_mode: ContentMode | None = None
     aspect_ratio: str | None = "9:16"
     default_duration: int | None = None
     episode_target_duration: int | None = None
     target_duration: int | None = Field(default=None, gt=0)
     brief: str | None = None
-    generation_mode: Literal["storyboard", "reference_video"]
+    generation_mode: Literal["storyboard", "reference_video"] | None = None
     grid_storyboard: bool = False
     speech_rate_units_per_second: SpeechRateOverride = None
     style_template_id: str | None = None
@@ -670,7 +670,7 @@ async def create_project(
                     )
                 style_prompt = resolve_template_prompt(req.style_template_id)
 
-            content_mode = req.content_mode or "narration"
+            content_mode = req.content_mode or ("drama" if req.generation_mode is None else "narration")
             if content_mode == "ad":
                 if req.default_duration is not None:
                     raise HTTPException(status_code=400, detail=_t("ad_no_default_duration"))
@@ -704,20 +704,22 @@ async def create_project(
             extras.update(normalized_reasoning)
             if req.model_settings is not None:
                 extras["model_settings"] = req.model_settings
-            extras["generation_mode"] = req.generation_mode
+            extras["generation_mode"] = req.generation_mode or (
+                "reference_video" if content_mode == "drama" else "storyboard"
+            )
             extras["grid_storyboard"] = req.grid_storyboard
             if speech_rate is not None:
                 extras[SPEECH_RATE_FIELD] = speech_rate
             try:
                 with (
-                    manager.creating_project(project_name, content_mode=req.content_mode or "narration", publish=False),
+                    manager.creating_project(project_name, content_mode=content_mode, publish=False),
                     project_change_source("webui"),
                 ):
                     project = manager.create_project_metadata(
                         project_name,
                         title or manual_name,
                         style_prompt,
-                        req.content_mode,
+                        content_mode,
                         aspect_ratio=req.aspect_ratio,
                         default_duration=req.default_duration,
                         episode_target_duration=episode_target_duration,

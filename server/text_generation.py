@@ -1111,6 +1111,7 @@ async def generate_reference_script_plan(
                 TextTaskType.SCRIPT, project_name=project_name, purpose=CallPurpose.SCRIPT_GENERATION
             )
         if scene_first:
+            prior_handoff = creative_context.render_previous_handoff() if creative_context else ""
             direction_prompt = build_episode_direction_prompt(
                 novel_text=novel_text,
                 project_overview=cast(dict[str, Any], prompt_inputs["project_overview"]),
@@ -1119,7 +1120,7 @@ async def generate_reference_script_plan(
                 style=str(project.get("style_description") or project.get("style") or ""),
                 aspect_ratio=resolve_video_aspect_ratio(project, "reference_videos"),
                 target_language=cast(str, prompt_inputs["target_language"]),
-                instructions=instructions,
+                instructions="\n\n".join(filter(None, (instructions, prior_handoff))) or None,
                 episode_target_duration=cast(int | None, prompt_inputs["episode_target_duration"]),
                 source_language=cast(str | None, prompt_inputs["source_language"]),
                 speech_rate_override=cast(float | None, prompt_inputs["speech_rate_override"]),
@@ -1221,6 +1222,7 @@ async def generate_reference_script_plan(
                 source_anchor_lines(novel_text),
                 cast(str | None, prompt_inputs["source_language"]),
                 cast(float | None, prompt_inputs["speech_rate_override"]),
+                supported_durations=split_caps.reference_durations,
             )
         raw_units = build_reference_units_from_flat(flat_units, unit_ids=[""] * len(flat_units))
         content = with_new_assets({"units": raw_units}, new_assets)

@@ -13,4 +13,6 @@ status: accepted
 
 调用协议层按具体端点、请求变体与图片槽位声明 URL 传图能力（涵盖声明式端点 `encoding: "url"`、支持 JSON URL 或原生 URL 参数的内置图像/视频通道），并在供应商模型层级提供实例本地显式切换开关；默认沿用端点原有传输方式，不静默将 Base64 改为 URL，以免产生意外流量费用或扩大媒体披露范围。走 URL 传图的槽位跳过内联体积压缩（见 [ADR 0012](0012-reference-compression-conservative-ceiling.md)），同时保持适用的供应商素材引用 `asset://` 优先于图片 URL（见 [ADR 0113](0113-generation-selects-provider-assets-by-actual-inference-credential.md)）。
 
+声明式视频端点也可以对 `reference_audio_files` 显式声明 `encoding: "url"`。WAV 和 MP3 沿用同一套限时签名、冻结字节和租约，按提示词中的音频编号保持顺序。模型的 URL 传图偏好只影响图片槽位；音频仍由端点单独声明。
+
 范围与验收见 [Spec #4205](https://github.com/ArcReel/ArcReel/issues/4205)。

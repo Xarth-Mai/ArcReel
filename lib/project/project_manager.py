@@ -122,6 +122,7 @@ from lib.script.reference_video.duration_migration import migrate_script_unit_du
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_models import get_generated_assets
 from lib.speech.audio_utils import resolve_audio_ref_path, resolve_stale_reference_audio
+from lib.speech.character_voice import PROJECT_FIELD as CHARACTER_VOICE_BINDING_FIELD
 from lib.speech.narration_config import (
     NARRATION_CONFIG_FIELDS,
     NARRATION_DELIVERY_FIELD,
@@ -2557,6 +2558,10 @@ class ProjectManager:
         generation_mode = project.setdefault("generation_mode", _DEFAULT_GENERATION_MODE)
         if not isinstance(generation_mode, str) or generation_mode not in VALID_GENERATION_MODES:
             raise ValueError(f"generation_mode 值无效: {generation_mode!r}，必须是 {sorted(VALID_GENERATION_MODES)}")
+        if resolved_mode == "drama" and generation_mode == "reference_video":
+            project.setdefault(EPISODE_TARGET_DURATION_FIELD, 75)
+            project.setdefault(CHARACTER_VOICE_BINDING_FIELD, "reference_audio")
+            project.setdefault("video_generate_audio", True)
         grid_storyboard = project.setdefault("grid_storyboard", False)
         if not isinstance(grid_storyboard, bool):
             raise ValueError(f"grid_storyboard 必须是布尔值，当前为 {grid_storyboard!r}")

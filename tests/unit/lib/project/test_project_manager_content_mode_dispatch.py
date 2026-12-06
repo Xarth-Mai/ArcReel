@@ -23,6 +23,32 @@ def _pm(tmp_path: Path) -> ProjectManager:
     return pm
 
 
+def test_new_reference_drama_defaults_preserve_explicit_preferences(tmp_path: Path):
+    manager = ProjectManager(tmp_path / "projects")
+    manager.create_project("automatic", content_mode="drama")
+    project = manager.create_project_metadata(
+        "automatic", content_mode="drama", extras={"generation_mode": "reference_video"}
+    )
+    assert project["episode_target_duration"] == 75
+    assert project["character_voice_binding"] == "reference_audio"
+    assert project["video_generate_audio"] is True
+
+    manager.create_project("explicit", content_mode="drama")
+    project = manager.create_project_metadata(
+        "explicit",
+        content_mode="drama",
+        episode_target_duration=90,
+        extras={
+            "generation_mode": "reference_video",
+            "character_voice_binding": "prompt",
+            "video_generate_audio": False,
+        },
+    )
+    assert project["episode_target_duration"] == 90
+    assert project["character_voice_binding"] == "prompt"
+    assert project["video_generate_audio"] is False
+
+
 def _narration_script_with_data_under_scenes() -> dict:
     """content_mode=narration，但内容存在 `scenes` 键下、无 `segments` 键的畸形脚本。"""
     return {

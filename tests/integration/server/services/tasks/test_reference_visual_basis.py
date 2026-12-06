@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
+from lib.script.reference_video.prompt_render import render_video_unit_prompt, resolve_reference_audio_paths
 from lib.script.reference_video.request_projection import resolve_reference_assets
+from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from tests.factories import make_video_request_facts
 from tests.integration.server.services.tasks.reference_video_tasks_support import (
     load_project_and_unit,
@@ -13,7 +16,10 @@ from tests.integration.server.services.tasks.reference_video_tasks_support impor
 
 
 def test_reference_visual_basis_hashes_only_audio_sent_for_the_unit(tmp_path: Path) -> None:
-    from server.services.tasks.reference_video_tasks import reference_video_visual_basis_digest
+    from server.services.tasks.reference_video_tasks import (
+        _reference_audio_bindings,
+        materialized_reference_video_visual_basis_digest,
+    )
 
     proj_dir = write_project(tmp_path)
     project, unit = load_project_and_unit(proj_dir, "E1U1")
@@ -51,29 +57,29 @@ def test_reference_visual_basis_hashes_only_audio_sent_for_the_unit(tmp_path: Pa
     )
     request_assets = resolve_reference_assets(project, proj_dir, unit)
 
-    original = reference_video_visual_basis_digest(
-        project=project,
-        project_path=proj_dir,
-        unit=unit,
-        request_assets=request_assets,
-        request_facts=request_facts,
+    paths = resolve_reference_audio_paths(project, proj_dir)
+    rendered = render_video_unit_prompt(
+        unit, project, VoiceRenderSettings.from_request_facts(request_facts, audio_ready=paths)
     )
+    speakers = [name for name, _ in _reference_audio_bindings(rendered, per_image=False)]
+
+    def digest() -> str:
+        return materialized_reference_video_visual_basis_digest(
+            rendered_prompt=rendered.prompt,
+            aspect_ratio=resolve_video_aspect_ratio(project),
+            reference_images=[asset.path for asset in request_assets],
+            request_assets=request_assets,
+            reference_audio_files=[paths[name] for name in speakers],
+            reference_audio_speakers=speakers,
+            reference_audio_targets=None,
+            request_facts=request_facts,
+        )
+
+    original = digest()
     unrelated_audio.write_bytes(b"unrelated-v2")
-    after_unrelated_change = reference_video_visual_basis_digest(
-        project=project,
-        project_path=proj_dir,
-        unit=unit,
-        request_assets=request_assets,
-        request_facts=request_facts,
-    )
+    after_unrelated_change = digest()
     used_audio.write_bytes(b"used-v2")
-    after_used_change = reference_video_visual_basis_digest(
-        project=project,
-        project_path=proj_dir,
-        unit=unit,
-        request_assets=request_assets,
-        request_facts=request_facts,
-    )
+    after_used_change = digest()
 
     assert after_unrelated_change == original
     assert after_used_change != original

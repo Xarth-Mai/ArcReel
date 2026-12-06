@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Collection, Container, Iterable
+from math import ceil
 from typing import Any
 
 from lib.project.asset_types import asset_name_comparison_key
@@ -472,6 +473,7 @@ def project_director_shot_packing(
     source_lines: list[str],
     source_language: str | None = None,
     speech_rate_override: float | None = None,
+    supported_durations: Collection[int] = (),
 ) -> list[dict]:
     ordered = [shot["number"] for unit in placements for shot in unit["shots"]]
     if ordered != list(range(1, len(director_shots) + 1)):
@@ -483,21 +485,37 @@ def project_director_shot_packing(
         if not 1 <= source_line <= len(source_lines):
             raise ValueError(f"生成分组引用了不存在的原文行 L{source_line}")
         lines = [unit["setup"]]
+        shots = [dict(shot) for shot in unit["shots"]]
+        duration = unit["duration_seconds"]
         speech_windows = [
-            (shot["number"], shot["start_ms"], needed)
-            for shot in unit["shots"]
+            (index, needed)
+            for index, shot in enumerate(shots)
             if (
                 needed := dialogue_spoken_seconds(
                     director_shots[shot["number"] - 1], source_language, speech_rate_override
                 )
             )
         ]
-        end_times = [start for _, start, _ in speech_windows[1:]] + [unit["duration_seconds"] * 1000]
-        for (number, start_ms, needed), end_ms in zip(speech_windows, end_times, strict=False):
+        next_speakers = [index for index, _ in speech_windows[1:]] + [len(shots)]
+        for (index, needed), next_index in zip(speech_windows, next_speakers, strict=False):
+            start_ms = shots[index]["start_ms"]
+            end_ms = shots[next_index]["start_ms"] if next_index < len(shots) else duration * 1000
             window_seconds = (end_ms - start_ms) / 1000
             if needed > window_seconds * (1 + SPEECH_OVERFLOW_TOLERANCE):
-                raise ValueError(f"导演镜头 D{number} 的原对白可用 {window_seconds:g} 秒，自然发声约需 {needed:.1f} 秒")
-        for local_number, shot in enumerate(unit["shots"], start=1):
+                missing_ms = ceil(needed * 1000) - (end_ms - start_ms)
+                new_duration = min(
+                    (tier for tier in supported_durations if tier * 1000 >= duration * 1000 + missing_ms),
+                    default=None,
+                )
+                if new_duration is None:
+                    number = shots[index]["number"]
+                    raise ValueError(
+                        f"导演镜头 D{number} 的原对白可用 {window_seconds:g} 秒，自然发声约需 {needed:.1f} 秒"
+                    )
+                for later in shots[next_index:]:
+                    later["start_ms"] += missing_ms
+                duration = new_duration
+        for local_number, shot in enumerate(shots, start=1):
             number = shot["number"]
             planned = canonicalize_reference_plan_lines(director_shots[number - 1])
             seconds, millis = divmod(shot["start_ms"], 1000)
@@ -513,7 +531,7 @@ def project_director_shot_packing(
         projected.append(
             {
                 "text": "\n".join(lines),
-                "duration_seconds": unit["duration_seconds"],
+                "duration_seconds": duration,
                 "source_text": source_lines[source_line - 1],
             }
         )

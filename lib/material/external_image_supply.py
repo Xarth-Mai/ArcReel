@@ -91,8 +91,9 @@ PURPOSE_BY_HOLDER_KIND: dict[HolderKind, str] = {
 }
 VALID_LEASE_PURPOSES: frozenset[str] = frozenset(PURPOSE_BY_HOLDER_KIND.values())
 
-_ALLOWED_EXTENSIONS: frozenset[str] = frozenset(IMAGE_CONTENT_TYPES)
-_PUBLIC_RELAY_FILENAME_RE = re.compile(r"^([0-9a-f]{32})\.(png|jpg|jpeg|webp)$")
+_RELAY_CONTENT_TYPES = {**IMAGE_CONTENT_TYPES, ".wav": "audio/wav", ".mp3": "audio/mpeg"}
+_ALLOWED_EXTENSIONS: frozenset[str] = frozenset(_RELAY_CONTENT_TYPES)
+_PUBLIC_RELAY_FILENAME_RE = re.compile(r"^([0-9a-f]{32})\.(png|jpg|jpeg|webp|wav|mp3)$")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _RETRY_BASE = timedelta(minutes=5)
 _RETRY_CAP = timedelta(hours=6)
@@ -844,7 +845,7 @@ async def issue_external_image_url(
         raise ValueError(f"unsupported lease purpose: {resolved_purpose!r}")
     digest = _validate_digest(source.content_digest)
     file_ext = _normalize_file_ext(source.file_ext)
-    content_type = IMAGE_CONTENT_TYPES[file_ext]
+    content_type = _RELAY_CONTENT_TYPES[file_ext]
 
     async with session_factory() as session:
         connection = await ObjectStorageConnectionRepository(session).get()
@@ -967,7 +968,7 @@ async def verify_and_read_public_relay(
         return "denied", None
 
     content_type = (
-        lease.content_type if lease.content_type in IMAGE_CONTENT_TYPES.values() else "application/octet-stream"
+        lease.content_type if lease.content_type in _RELAY_CONTENT_TYPES.values() else "application/octet-stream"
     )
     return "ok", PublicRelayPayload(
         lease_id=lease.lease_id,
@@ -1276,7 +1277,7 @@ def _resolve_local_image_ext(path: Path, data: bytes) -> str:
     if mime is not None and mime in _MIME_TO_IMAGE_EXT:
         return _MIME_TO_IMAGE_EXT[mime]
     suffix = path.suffix.lower()
-    if suffix in IMAGE_CONTENT_TYPES:
+    if suffix in _RELAY_CONTENT_TYPES:
         return suffix
     return ".png"
 
@@ -1319,7 +1320,7 @@ def _resolve_frozen_source_sync(
     if direct is not None:
         _project_path, work_file = direct
         ext = work_file.extension or Path(work_file.path).suffix.lower()
-        file_ext = normalize_media_extension(ext) if ext in IMAGE_CONTENT_TYPES else ".png"
+        file_ext = normalize_media_extension(ext) if ext in _RELAY_CONTENT_TYPES else ".png"
         return FrozenImageSource(
             content_digest=work_file.digest,
             file_ext=file_ext,
@@ -1337,7 +1338,7 @@ def _resolve_frozen_source_sync(
             _project_path, work_file = remote
             if hmac.compare_digest(work_file.digest, frozen_digest):
                 ext = work_file.extension or Path(work_file.path).suffix.lower()
-                file_ext = normalize_media_extension(ext) if ext in IMAGE_CONTENT_TYPES else ".png"
+                file_ext = normalize_media_extension(ext) if ext in _RELAY_CONTENT_TYPES else ".png"
                 return FrozenImageSource(
                     content_digest=frozen_digest,
                     file_ext=file_ext,

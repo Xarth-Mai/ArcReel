@@ -1830,7 +1830,6 @@ async def test_execute_reference_video_task_prompt_matches_full_refs(
     assert "<酒馆>@图片" in prompt
     assert "<瓶子>@图片" in prompt
     from lib.script.reference_video.request_projection import clamp_reference_assets
-    from server.services.tasks.reference_video_tasks import reference_video_visual_basis_digest
 
     expected_facts = make_video_request_facts(
         route="reference_video",
@@ -1846,14 +1845,15 @@ async def test_execute_reference_video_task_prompt_matches_full_refs(
         has_audio_track=True,
         audio_switch_controllable=True,
     )
-    expected_digest = reference_video_visual_basis_digest(
-        project=project,
-        project_path=proj_dir,
-        unit=script["video_units"][0],
-        request_assets=clamp_reference_assets(
-            resolve_reference_assets(project, proj_dir, script["video_units"][0]),
-            3,
-        ),
+    expected_assets = clamp_reference_assets(resolve_reference_assets(project, proj_dir, script["video_units"][0]), 3)
+    expected_digest = rvt.materialized_reference_video_visual_basis_digest(
+        rendered_prompt=prompt,
+        aspect_ratio=captured["aspect_ratio"],
+        reference_images=[asset.path for asset in expected_assets],
+        request_assets=expected_assets,
+        reference_audio_files=[],
+        reference_audio_speakers=[],
+        reference_audio_targets=None,
         request_facts=expected_facts,
     )
     assert captured["visual_basis_digest"] == expected_digest
@@ -2207,6 +2207,8 @@ async def test_execute_reference_video_task_stages_actual_request_and_checkpoint
     from lib.script.reference_video.execution_checkpoint import ReferenceSubmissionCheckpoint
     from server.services.tasks import reference_video_tasks as rvt
 
+    render = MagicMock(wraps=rvt.render_video_unit_prompt)
+    monkeypatch.setattr(rvt, "render_video_unit_prompt", render)
     proj_dir = write_project(tmp_path)
     tts_audio = proj_dir / "audio" / "segment_E1U1.wav"
     tts_audio.parent.mkdir()
@@ -2294,6 +2296,7 @@ async def test_execute_reference_video_task_stages_actual_request_and_checkpoint
 
     assert events == ["checkpoint", "provider_submit"]
     assert result["resource_id"] == "E1U1"
+    assert render.call_count == 2  # Two separate task executions, one render each.
     assert submitted_visual_bases["task-submit"] != submitted_visual_bases["task-baseline"]
     checkpoint = ReferenceSubmissionCheckpoint.from_json(persisted["raw"])
     assert persisted["task_id"] == "task-submit"

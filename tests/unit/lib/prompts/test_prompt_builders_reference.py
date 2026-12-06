@@ -2,14 +2,43 @@
 
 import pytest
 
+from lib.project.project_manager import ProjectManager
 from lib.prompts.prompt_builders_reference import (
     build_episode_direction_prompt,
     build_reference_units_split_prompt,
     build_reference_video_prompt,
     render_reference_units_for_prompt_authoring,
 )
+from lib.script.production_context import ContextBuilder
+from lib.script.script_plan_validation import EpisodePlanSource
 
 _SCENE_REFERENCE_RULE = "同一地点的连续单元**逐条重复引用**同一个场景资产，不能只在第一个单元写一次。"
+
+
+def test_next_episode_reads_previous_planned_handoff_without_replacing_its_source(tmp_path):
+    manager = ProjectManager(tmp_path / "projects")
+    path = manager.create_project("demo")
+    manager.create_project_metadata("demo", "Demo", "Animation", "drama")
+    manager.save_script(
+        "demo",
+        {
+            "title": "Opening",
+            "episode": 1,
+            "content_mode": "drama",
+            "video_units": [
+                {"unit_id": "E1U1", "duration_seconds": 4, "text": "段末交接：钥匙留在桌下，门仍锁着。"},
+            ],
+        },
+        "episode_1.json",
+        validate=False,
+    )
+    project = manager.load_project("demo")
+    project["episodes"].append({"episode": 4, "title": "Continuation"})
+    result = ContextBuilder.build(path, project, 4, {}, source=EpisodePlanSource("第二幕原文", "source/episode_4.txt"))
+
+    assert "钥匙留在桌下，门仍锁着" in result.render()
+    assert "第二幕原文" in result.render()
+    assert "scripts/episode_1.json#closing_state" in result.revisions()
 
 
 @pytest.mark.parametrize("seconds", [None, 130])
@@ -164,7 +193,7 @@ def test_build_reference_video_prompt_max_refs_none_skips_rule():
 def test_reference_authoring_uses_the_configured_final_request_budget():
     prompt = _prompt_authoring_prompt(max_prompt_chars=8123)
     assert "The compiled prompt limit is 8123 characters" in prompt
-    assert "Aim for 6092 characters of authored text" in prompt
+    assert "Aim for 5279 authored characters" in prompt
     assert "attachment definitions, voice and style" in prompt
     assert "The compiled prompt limit" not in _prompt_authoring_prompt()
 

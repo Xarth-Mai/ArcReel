@@ -713,13 +713,14 @@ class TestUrlInputEncoding:
         assert diagnostics.valid
         assert diagnostics.errors == ()
 
-    def test_url_encoding_is_rejected_on_reference_audio_files(self):
+    def test_url_encoding_is_accepted_on_reference_audio_files(self):
         definition = custom_endpoint_definition()
+        definition["submit"]["body"].pop("image", None)
         definition["inputs"] = {"voices": {"source": "reference_audio_files", "encoding": "url"}}
         definition["submit"]["body"]["voices"] = [{"$each": {"in": "inputs.voices", "as": "v", "item": "{{ v }}"}}]
         definition["capabilities"] = {"reference_audio_mode": "direct", "max_reference_audio_count": 2}
 
         diagnostics = validate_definition(definition)
 
-        assert not diagnostics.valid
-        assert ("inputs.voices.encoding", "input_encoding_not_allowed") in _codes(diagnostics)
+        assert diagnostics.valid
+        assert diagnostics.errors == ()

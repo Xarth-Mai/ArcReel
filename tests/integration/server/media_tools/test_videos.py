@@ -1556,6 +1556,25 @@ async def test_generate_videos_episode_scope_ad_reference_does_not_claim_orphan_
     assert [spec.resource_id for spec in enqueued] == ["E1U1"]
 
 
+async def test_ready_episode_enqueues_current_unit_while_another_awaits_authoring(
+    ad_reference_ctx: ToolHarness,
+) -> None:
+    pending = _ad_reference_unit(unit_id="E1U2", pending_authoring=True)
+    ad_reference_ctx.pm.script_payload["video_units"].append(pending)
+    enqueued: list[Any] = []
+
+    outcome = await run_generate_videos(
+        ad_reference_ctx,
+        _EPISODE_1,
+        ready_only=True,
+        batch_waiter=_successful_reference_batch(ad_reference_ctx, enqueued),
+    )
+
+    result = read_generation_result(outcome)
+    assert [spec.resource_id for spec in enqueued] == ["E1U1"]
+    assert result.blocked == ["E1U2"]
+
+
 async def test_generate_videos_episode_scope_reference_blocks_a_clip_whose_manifest_state_is_unreadable(
     ad_reference_ctx: ToolHarness,
 ) -> None:

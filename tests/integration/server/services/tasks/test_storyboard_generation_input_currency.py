@@ -7,6 +7,7 @@ import pytest
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
+from lib.artifacts.generation_input import project_input_observation, storyboard_image_input
 from lib.backends.image_errors import ImageCapabilityError
 from lib.generation.task_failure import parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
@@ -15,6 +16,7 @@ from lib.infra.api_errors import BadRequestError
 from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.artifact_selection import CurrentReferenceAssets, current_segment_storyboard
 from lib.script.reference_video.reference_assets import resolve_reference_assets
+from server.services.admission.storyboard_batch import plan_storyboard_image_batch
 from server.services.tasks import generation_tasks
 from tests.factories import make_display_names
 from tests.fakes import use_generation_context, use_project_manager
@@ -32,6 +34,53 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 ITEM_ID = "E1S02"
 DERIVATIVE_SHEET = "characters/derivatives/Alice/劲装.png"
+
+
+def test_segment_boards_inherit_scene_staging_and_only_the_same_scene_board(tmp_path):
+    path = prepare_files(tmp_path)
+    fixture = ad_pm(path, with_sheet=True)
+    fixture.project.update(content_mode="drama", grid_storyboard=True)
+    persist_active_fake_project(fixture, generation_mode="reference_video")
+    project = fixture.project
+    boards = [
+        {
+            "unit_id": f"E1U{i}",
+            "text": "[Shot 1]\n摄影：近景，以书桌前缘作前景。\n故事板定格：他放下信件。\n  灯从右前方照亮纸面。",
+            "duration_seconds": 8,
+        }
+        for i in range(1, 4)
+    ]
+    script = {
+        "video_units": boards,
+        "direction": {"scenes": [{"shots": ["a", "b"], "staging": "West window"}, {"shots": ["c"]}]},
+    }
+    relpath = "storyboards/scene_E1U1.png"
+    (path / relpath).write_bytes(b"previous board")
+    boards[0]["generated_assets"] = {"storyboard_image": relpath}
+    register_stale_visual_claim(path, ArtifactKey.episode_storyboard(1, "E1U1"), relpath)
+    resolver = active_artifact_currency_resolver(path, project)
+    plan = plan_storyboard_image_batch(
+        project=project,
+        script=script,
+        script_file="episode_1.json",
+        episode=1,
+        resolver=resolver,
+        project_path=path,
+        image_limit=(5, "test"),
+        requested_ids=["E1U1", "E1U2", "E1U3"],
+    )
+    assert [(task.unit_id, task.dependency_resource_id) for task in plan.task_specs(source="embedded")] == [
+        ("E1U1", None),
+        ("E1U2", "E1U1"),
+        ("E1U3", None),
+    ]
+    observation = project_input_observation(path)
+    second = storyboard_image_input(project, script, episode=1, resource_id="E1U2", observation=observation)
+    third = storyboard_image_input(project, script, episode=1, resource_id="E1U3", observation=observation)
+    assert [ref.visual.logical_id for ref in second.references] == ["E1U1"]
+    assert "West window" in second.semantics.image_prompt
+    assert "灯从右前方" in second.semantics.image_prompt
+    assert not third.references
 
 
 def _project_with_derivative_product_and_previous(project_path):

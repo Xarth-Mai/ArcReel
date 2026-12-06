@@ -993,9 +993,7 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
             task_id=request.task_id,
         )
 
-    def _request_context(
-        self, request: VideoGenerationRequest, *, require_declared_inputs: bool = False
-    ) -> dict[str, object]:
+    def _request_context(self, request: VideoGenerationRequest) -> dict[str, object]:
         return self._engine.request_context(
             {
                 "prompt": request.prompt,
@@ -1006,14 +1004,8 @@ class DeclarativeVideoBackend(ProviderJobIdPersistenceMixin):
                 "generate_audio": request.generate_audio,
                 "seed": request.seed,
             },
-            {
-                "start_image": request.start_image,
-                "end_image": request.end_image,
-                "reference_images": request.reference_images,
-                "reference_audio_files": request.reference_audio_files,
-            },
+            {},
             submitted_base_url=request.submitted_base_url,
-            require_declared_inputs=require_declared_inputs,
         )
 
     async def _poll_download(

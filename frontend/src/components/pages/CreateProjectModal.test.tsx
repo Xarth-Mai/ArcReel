@@ -152,20 +152,14 @@ async function createWithDefaults() {
 describe("CreateProjectModal", () => {
   beforeEach(() => installStubs());
 
-  it("has no default content mode or generation route and lists what step 1 still needs", () => {
+  it("starts with drama and reference video and requires a project title", () => {
     render(<CreateProjectModal />);
-    for (const radio of screen.getAllByRole("radio")) {
-      if (/竖屏/.test(radio.closest("label")?.textContent ?? "")) continue;
-      expect(radio).not.toBeChecked();
-    }
+    expect(screen.getByRole("radio", { name: /剧情演绎/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /参考生视频/ })).toBeChecked();
     expect(nextButton()).toBeDisabled();
-    expect(nextButton()).toHaveAccessibleDescription("还需要：项目标题、创作类型、生成方式");
+    expect(nextButton()).toHaveAccessibleDescription("还需要：项目标题");
 
     fireEvent.change(screen.getByRole("textbox", { name: "项目标题" }), { target: { value: "demo" } });
-    fireEvent.click(screen.getByRole("radio", { name: /剧情演绎/ }));
-    expect(nextButton()).toHaveAccessibleDescription("还需要：生成方式");
-
-    fireEvent.click(screen.getByRole("radio", { name: /参考生视频/ }));
     expect(nextButton()).toBeEnabled();
     expect(nextButton()).not.toHaveAccessibleDescription();
   });

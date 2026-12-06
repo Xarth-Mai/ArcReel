@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from lib.artifacts.generation_input import PROMPT_PENDING_CODE
 from lib.generation.generation_result import (
     GenerationAction,
     GenerationProblem,
@@ -144,12 +145,29 @@ class BatchAdmission:
     operation: str
     selection: GenerationSelectionMode
     tickets: tuple[UnitAdmissionTicket, ...]
+    defer_missing_dependencies: bool = False
+
+    def _holding_tickets(self) -> list[UnitAdmissionTicket]:
+        can_defer = self.defer_missing_dependencies and any(ticket.admitted for ticket in self.tickets)
+        return [
+            ticket
+            for ticket in self.tickets
+            if ticket.batch_problems
+            and not (
+                can_defer
+                and all(
+                    problem.code == PROMPT_PENDING_CODE
+                    or problem.action in {GenerationAction.GENERATE_DEPENDENCY, GenerationAction.WAIT_FOR_TASK}
+                    for problem in ticket.batch_problems
+                )
+            )
+        ]
 
     @property
     def decision(self) -> BatchAdmissionDecision:
         if self.tickets and all(ticket.reference_limit_exceeded for ticket in self.tickets):
             return BatchAdmissionDecision.BLOCKED
-        holding = [ticket for ticket in self.tickets if ticket.batch_problems]
+        holding = self._holding_tickets()
         if not holding:
             return BatchAdmissionDecision.ADMITTED
         if all(ticket.confirmation_only for ticket in holding):
@@ -172,7 +190,7 @@ class BatchAdmission:
     def holding_unit_ids(self) -> tuple[str, ...]:
         """The units whose own problems kept the whole batch from being created."""
 
-        return tuple(ticket.unit_id for ticket in self.tickets if ticket.batch_problems)
+        return tuple(ticket.unit_id for ticket in self._holding_tickets())
 
     def withheld_problem_for(self, ticket: UnitAdmissionTicket) -> GenerationProblem | None:
         """The reason this ticket has none of its own, or ``None`` if it does.

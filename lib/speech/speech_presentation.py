@@ -8,11 +8,17 @@ media probing, browser playback, and editor serialization remain adapters.
 from __future__ import annotations
 
 import base64
+import json
 import math
 from dataclasses import dataclass
+from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Literal, Protocol
+from unicodedata import normalize
 
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactBasisDescriptor
+from lib.infra.content_digest import canonical_json_digest, unprefixed
+from lib.infra.path_safety import try_safe_join
 from lib.speech.narration_delivery import POST_PRODUCTION, USE_TTS
 from lib.speech.speech_artifact_provenance import (
     RenditionVariant,
@@ -69,7 +75,7 @@ class PresentationMedia:
 
 @dataclass(frozen=True, slots=True)
 class SubtitleCue:
-    """One contiguous, mechanically allocated subtitle interval."""
+    """One contiguous subtitle interval in the source media timeline."""
 
     start_microseconds: int
     duration_microseconds: int
@@ -158,6 +164,78 @@ class MechanicalSubtitleTiming:
 
 
 @dataclass(frozen=True, slots=True)
+class RecordedSpeechTiming:
+    """Word times measured from the selected audio guide the original subtitle text."""
+
+    words: tuple[tuple[int, int, str], ...]
+
+    @classmethod
+    def read(cls, project_path: Path, media: SelectedMediaEvidence) -> RecordedSpeechTiming | None:
+        token = unprefixed(media.content_digest)
+        path = try_safe_join(project_path, f"subtitles/timing/{token}.json")
+        if path is None:
+            return None
+        try:
+            rows = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        if not isinstance(rows, list) or not all(
+            isinstance(row, list)
+            and len(row) == 3
+            and type(row[0]) is int
+            and type(row[1]) is int
+            and 0 <= row[0] < row[1]
+            and isinstance(row[2], str)
+            for row in rows
+        ):
+            raise ValueError("invalid recorded speech timing")
+        return cls(tuple((start, end, text) for start, end, text in rows))
+
+    @property
+    def basis_identity(self) -> dict[str, object]:
+        return {"kind": "recorded-word-times", "version": 1, "words": canonical_json_digest(self.words)}
+
+    def distribute(
+        self,
+        utterances: tuple[SubtitleUtteranceEvidence, ...],
+        *,
+        boundary_microseconds: int,
+    ) -> tuple[SubtitleCue, ...]:
+        def letters(text: str) -> str:
+            return "".join(char for char in normalize("NFKC", text).casefold() if char.isalnum())
+
+        recognized: list[str] = []
+        timing: list[tuple[int, int]] = []
+        for start, end, word in self.words:
+            text = letters(word)
+            if start >= boundary_microseconds:
+                continue
+            recognized.append(text)
+            timing.extend([(start, min(end, boundary_microseconds))] * len(text))
+        intended = [letters(utterance.text) for utterance in utterances]
+        matches = {
+            planned + offset: heard + offset
+            for planned, heard, length in SequenceMatcher(
+                None, "".join(intended), "".join(recognized), autojunk=False
+            ).get_matching_blocks()
+            for offset in range(length)
+        }
+        cues: list[SubtitleCue] = []
+        offset = 0
+        for utterance, text in zip(utterances, intended, strict=True):
+            positions = [matches[index] for index in range(offset, offset + len(text)) if index in matches]
+            offset += len(text)
+            if not positions or len(positions) < math.ceil(len(text) * 0.8):
+                continue
+            start, end = timing[positions[0]][0], timing[positions[-1]][1]
+            if cues:
+                start = max(start, cues[-1].end_microseconds)
+            if end > start:
+                cues.append(SubtitleCue(start, end - start, utterance.text, utterance.owner, utterance.speaker))
+        return tuple(cues)
+
+
+@dataclass(frozen=True, slots=True)
 class VideoPresentationTrack:
     media: PresentationMedia
     start_microseconds: int
@@ -205,7 +283,7 @@ class SpeechPresentation:
     subtitles: tuple[SubtitleCue, ...]
     subtitle_basis: ArtifactBasis
     presentation_basis: ArtifactBasis
-    timing: Literal["mechanical"] = "mechanical"
+    timing: Literal["mechanical", "recorded"] = "mechanical"
     subtitles_adjustable: bool = True
     provenance: Literal["verified"] = "verified"
 
@@ -320,6 +398,7 @@ def materialize_speech_presentation(
         subtitles=subtitles,
         subtitle_basis=subtitle_basis,
         presentation_basis=presentation_basis,
+        timing="recorded" if isinstance(timing_adapter, RecordedSpeechTiming) else "mechanical",
     )
 
 

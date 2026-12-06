@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -25,6 +26,7 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.project.resource_paths import resource_relative_path
 from lib.script.script_models import resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton
+from lib.script.storyboard_sequence import segment_storyboards_enabled
 from server.media_tools.context import (
     GenerationToolValue,
     RequestedIds,
@@ -43,7 +45,15 @@ from server.services.admission.storyboard_batch import (
     STORYBOARD_BATCH_OPERATION,
     plan_storyboard_image_batch,
 )
-from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolRequest, submit_media_generation
+from server.tool_runtime import (
+    BackgroundGenerationRequest,
+    CallerContext,
+    ProjectScope,
+    Services,
+    ToolOutcome,
+    ToolRequest,
+    submit_media_generation,
+)
 
 _OPERATION = STORYBOARD_BATCH_OPERATION
 
@@ -83,7 +93,7 @@ class _FailureRecorder:
             self.output_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-class GenerateStoryboardsRequest(BaseModel):
+class GenerateStoryboardsRequest(BackgroundGenerationRequest):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     script: ScriptFilename = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
@@ -100,6 +110,7 @@ async def generate_storyboards(
     services: Services,
 ) -> ToolOutcome[GenerationToolValue]:
     try:
+        caller = replace(caller, background=request.value.background)
         script_filename = request.value.script
         segment_ids = normalize_requested_ids(request.value.segment_ids, field="segment_ids")
 
@@ -129,7 +140,9 @@ async def generate_storyboards(
 
         project_dir, project_data, script, episode = await run_sync_transaction(load_inputs)
         image_limit = await reference_image_limit(scope.project_name, project_data, project_dir)
-        previous_ids = planned_previous_storyboard_ids(script, segment_ids) if image_limit[0] is not None else []
+        previous_ids = planned_previous_storyboard_ids(
+            script, segment_ids, segment_board=segment_storyboards_enabled(project_data)
+        )
         active_ids = await active_storyboard_ids(
             services.queue,
             project_name=scope.project_name,
