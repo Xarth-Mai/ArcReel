@@ -41,7 +41,7 @@ _DIRECTOR_SHOT_ID = re.compile(r"\[D([1-9][0-9]*)\]")
 _PLANNED_SHOT_REFS = re.compile(r"(?m)^[ \t]*本镜参考：[^\r\n]+")
 _PLAN_INLINE_MARKER = re.compile(
     r'(?P<literal>@\[[^\]\r\n]*\]|\{[^{}]*\}|｛[^｛｝]*｝|“[^”\r\n]*”|"[^"\r\n]*")'
-    r"|(?<=[^ \t\r\n])[ \t]*(?=\[Shot [1-9][0-9]*\][ \t]+(?:At[ \t]+)?[0-9]{2}:[0-9]{2}\.[0-9]{3}\b"
+    r"|(?<=[^ \t\r\n])[ \t]*(?:\\n[ \t]*)?(?=\[Shot [1-9][0-9]*\][ \t]+(?:At[ \t]+)?[0-9]{2}:[0-9]{2}\.[0-9]{3}\b"
     r"|(?:故事板定格|本镜末态|段末交接|可交接状态|下一段接手状态|台本)[:：])"
 )
 _PLAN_SHOT_RANGE = re.compile(r"(?m)^([ \t]*\[Shot [1-9][0-9]*\])[ \t]+(?=[0-9]{2}:[0-9]{2}\.[0-9]{3}\b)")
@@ -499,7 +499,7 @@ def project_director_shot_packing(
                 raise ValueError(f"导演镜头 D{number} 的原对白可用 {window_seconds:g} 秒，自然发声约需 {needed:.1f} 秒")
         for local_number, shot in enumerate(unit["shots"], start=1):
             number = shot["number"]
-            planned = director_shots[number - 1]
+            planned = canonicalize_reference_plan_lines(director_shots[number - 1])
             seconds, millis = divmod(shot["start_ms"], 1000)
             minutes, seconds = divmod(seconds, 60)
             lines.append(f"[Shot {local_number}] At {minutes:02}:{seconds:02}.{millis:03}, [D{number}]")

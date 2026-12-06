@@ -327,7 +327,7 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
                 "title": "村口",
                 "staging": "来路在石桥另一边，先辨清看向桥头的方向",
                 "shots": [
-                    "村外看向桥头，张三等在石阶\n故事板定格：张三侧身站在桥头石阶上。",
+                    "村外看向桥头，张三等在石阶\\n故事板定格：张三侧身站在桥头石阶上。",
                     "从桥头回看，@ [张三（值夜人）]{你来啦。}",
                 ],
             }
@@ -389,6 +389,7 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
         assert saved["direction"]["coverage"] == direction["coverage"]
         first_unit = saved["units"][0]["text"]
         assert first_unit.count("故事板定格：") == 1
+        assert "\\n" not in first_unit
         assert "故事板定格：张三侧身站在桥头石阶上。" in first_unit
         assert "故事板定格：村外看向桥头" not in first_unit
         assert "故事板定格：桥头在远处" in saved["units"][1]["text"]
