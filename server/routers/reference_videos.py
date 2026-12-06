@@ -53,6 +53,7 @@ from lib.script.reference_video.unit_capabilities import hydrate_reference_units
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_batch_edit import ScriptBatchEditResult
 from lib.script.script_editor import ScriptEditError, new_item_id
+from lib.script.storyboard_sequence import segment_storyboards_enabled
 from lib.speech.speech_composition import admit_script_unit, refresh_video_unit_replan_state
 from server.auth import CurrentUser
 from server.error_handlers import script_edit_detail
@@ -581,15 +582,28 @@ async def generate_unit(
     _require_unit_ready(unit)
     guard_prompt = str(unit.get("text") or "")
     request_options = (req or GenerateUnitRequest()).projection_options()
+    project_path = await _project_path(project_name)
     projection = await project_reference_unit_request(
         request_facts_lookup=configured_reference_request_facts(project, ConfigResolver(async_session_factory)),
         project=project,
         script=script,
         unit=unit,
-        project_path=await _project_path(project_name),
+        project_path=project_path,
         options=request_options,
     )
     _raise_projection_blocker(projection, _t, names, allow_duration_confirmation=False)
+    if segment_storyboards_enabled(project):
+        preview = await asyncio.to_thread(
+            render_reference_prompt_preview,
+            project=project,
+            unit=unit,
+            project_path=project_path,
+            projection=projection,
+            translate=_t,
+            names=names,
+        )
+        if preview["unavailable"]:
+            raise HTTPException(status_code=400, detail=preview["unavailable"])
 
     try:
         spec = TaskSpec.from_request(

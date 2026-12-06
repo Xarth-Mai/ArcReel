@@ -551,6 +551,25 @@ def test_generate_unit_enqueues_task(reference_videos_client: TestClient, monkey
     assert enqueued[0]["payload"]["reference_request_options"] == {}
 
 
+def test_generate_segment_rejects_compiled_prompt_error_before_enqueuing(
+    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    uid = _seed_unit(reference_videos_client)
+    monkeypatch.setattr("server.routers.reference_videos.segment_storyboards_enabled", lambda _project: True)
+    monkeypatch.setattr(
+        "server.routers.reference_videos.render_reference_prompt_preview",
+        lambda **_kwargs: {"unavailable": "Compiled prompt exceeds the limit"},
+    )
+    queue = AsyncMock()
+    use_generation_queue(monkeypatch, queue)
+
+    response = reference_videos_client.post(f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/generate")
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Compiled prompt exceeds the limit"
+    queue.enqueue_task.assert_not_awaited()
+
+
 def test_generate_unit_requires_and_persists_explicit_duration_confirmation(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
