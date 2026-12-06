@@ -4,7 +4,9 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
+from openai import UnprocessableEntityError
 from PIL import Image
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
@@ -16,7 +18,7 @@ from lib.i18n import _, render_generation_input_error
 from lib.infra.api_errors import BadRequestError
 from lib.project.project_manager import ProjectManager
 from lib.script.production_context import ContextBuilder
-from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
+from lib.script.reference_video.artifact_selection import CurrentReferenceAssets, current_segment_storyboard
 from lib.script.reference_video.reference_assets import resolve_reference_assets
 from lib.script.script_plan_validation import EpisodePlanSource
 from server.services.tasks import generation_tasks
@@ -127,18 +129,24 @@ async def test_generated_storyboard_with_derivative_product_and_previous_is_curr
 
 
 @pytest.mark.parametrize(
-    ("repair_succeeds", "all_failed", "concurrent_write"),
+    ("repair_succeeds", "all_failed", "concurrent_write", "repair_case"),
     [
-        (True, False, None),
-        (False, False, None),
-        (True, True, None),
-        (True, False, "board"),
-        (True, False, "video"),
-        (True, False, "text"),
+        (True, False, None, None),
+        (False, False, None, None),
+        (True, True, None, None),
+        (True, False, "board", None),
+        (True, False, "video", None),
+        (True, False, "text", None),
+        (False, False, None, "script"),
+        (False, False, None, "assets"),
+        (True, False, None, "provider_rejects_prior"),
+        (False, False, None, "provider_rejects_request"),
+        (True, False, None, "full_reference_capacity"),
+        (True, False, None, "edit_after_approval"),
     ],
 )
 async def test_native_storyboard_task_reviews_and_repairs_before_binding(
-    tmp_path, monkeypatch, repair_succeeds, all_failed, concurrent_write
+    tmp_path, monkeypatch, repair_succeeds, all_failed, concurrent_write, repair_case
 ):
     project_path = prepare_files(tmp_path)
     fixture = ad_pm(project_path, with_sheet=True)
@@ -170,6 +178,8 @@ async def test_native_storyboard_task_reviews_and_repairs_before_binding(
     pm = ProjectManager(tmp_path)
     generator = FakeGenerator(project_path)
     _patch(monkeypatch, pm, generator)
+    if repair_case == "full_reference_capacity":
+        use_generation_context(monkeypatch, fake_resolve_ctx(generator, image_max_reference_images=2))
     candidate = tmp_path / "candidate.png"
     submissions = []
     candidate_inputs = []
@@ -177,6 +187,13 @@ async def test_native_storyboard_task_reviews_and_repairs_before_binding(
 
     async def generate_candidate(**kwargs):
         submissions.append(kwargs)
+        if repair_case in {"provider_rejects_prior", "provider_rejects_request"} and len(submissions) == 2:
+            assert len(kwargs["reference_images"]) == 3
+            raise UnprocessableEntityError(
+                "This model cannot run the current setup.",
+                response=httpx.Response(422, request=httpx.Request("POST", "https://example.test/images")),
+                body={"code": "unsupported_capability" if repair_case == "provider_rejects_prior" else "bad_input"},
+            )
         size, color = ((60, 40), "red") if len(submissions) == 1 else ((90, 40), "blue")
         await asyncio.to_thread(Image.new("RGB", size, color).save, candidate)
         candidate_inputs.append(await asyncio.to_thread(candidate.read_bytes))
@@ -197,7 +214,7 @@ async def test_native_storyboard_task_reviews_and_repairs_before_binding(
             await asyncio.to_thread(update_other_unit)
         assert kwargs["board"] == candidate
         assert "海浪声" in kwargs["plan"]
-        if len(submissions) == 2:
+        if len(submissions) > 1:
             assert kwargs["preserved_shots"] == (() if all_failed else (1, 3, 4, 5, 6))
             assert await asyncio.to_thread(kwargs["prior_board"].read_bytes) == candidate_inputs[0]
 
@@ -221,6 +238,7 @@ async def test_native_storyboard_task_reviews_and_repairs_before_binding(
                     observed="看向桌面" if shot == 2 and repair else "看向门",
                     reason="视线目标错误",
                     correction="让角色看向门",
+                    repair_stage=repair_case if shot == 2 and repair_case in {"script", "assets"} else "storyboard",
                 )
                 for shot in range(1, 7)
             ]
@@ -241,6 +259,20 @@ async def test_native_storyboard_task_reviews_and_repairs_before_binding(
         assert len(submissions) == 1
         return
 
+    if repair_case in {"script", "assets"}:
+        with pytest.raises(StoryboardReviewRejected, match=f'"repair_stage":"{repair_case}"'):
+            await run()
+        assert len(submissions) == 1
+        assert not pm.load_script("demo", "episode_1.json")["video_units"][0].get("generated_assets")
+        return
+
+    if repair_case == "provider_rejects_request":
+        with pytest.raises(UnprocessableEntityError):
+            await run()
+        assert len(submissions) == 2
+        assert not pm.load_script("demo", "episode_1.json")["video_units"][0].get("generated_assets")
+        return
+
     if not repair_succeeds:
         with pytest.raises(StoryboardReviewRejected, match="让角色看向门"):
             await run()
@@ -250,16 +282,18 @@ async def test_native_storyboard_task_reviews_and_repairs_before_binding(
         return
 
     result = await run()
-    assert len(submissions) == 2
+    assert len(submissions) == (3 if repair_case == "provider_rejects_prior" else 2)
     assert len(generator.image_calls) == 1
     assert "3 列 × 2 行" in generator.image_calls[0]["prompt"]
     assert "故事板定格：" in generator.image_calls[0]["prompt"]
+    assert "字幕、字卡与说明性叠字交由后期制作" in generator.image_calls[0]["prompt"]
+    assert "实体物件文字进入格内" in generator.image_calls[0]["prompt"]
     assert "多人身份对应：Alice对应图1；Bob对应图2。" in generator.image_calls[0]["prompt"]
     assert "海浪声" not in generator.image_calls[0]["prompt"]
     assert "Shot 2: 让角色看向门" in submissions[1]["prompt"]
-    if all_failed:
-        assert submissions[1]["reference_images"] == submissions[0]["reference_images"]
-        assert "按下列实际审查意见修正各格" in submissions[1]["prompt"]
+    if all_failed or repair_case in {"provider_rejects_prior", "full_reference_capacity"}:
+        assert submissions[-1]["reference_images"] == submissions[0]["reference_images"]
+        assert "按下列实际审查意见修正各格" in submissions[-1]["prompt"]
     else:
         assert generator.image_reference_bytes[0][-1] == candidate_inputs[0]
     assert [attempt["cells"][1]["verdict"] for attempt in result["storyboard_review"]] == ["repair", "pass"]
@@ -275,6 +309,24 @@ async def test_native_storyboard_task_reviews_and_repairs_before_binding(
     assert [asset.reference.type for asset in resolved] == ["character", "character", "storyboard"]
     claims = CurrentReferenceAssets(project_path, project).snapshot_selected_claims(resolved)
     assert claims[-1].key == ArtifactKey.episode_storyboard(1, "E1U01")
+    if repair_case == "edit_after_approval":
+        resolver = active_artifact_currency_resolver(project_path, project)
+        assert current_segment_storyboard(project_path, resolver, 1, unit) == project_path / result["file_path"]
+        with pm.locked_script("demo", "episode_1.json", validate=False) as current:
+            current["video_units"][0]["text"] = "[Shot 1] Alice 从屋外跑进来。"
+        selection = CurrentReferenceAssets(project_path, pm.load_project("demo"))
+        assert all(selection.is_available(asset) for asset in resolved[:-1])
+        assert not selection.is_available(resolved[-1])
+        assert (project_path / result["file_path"]).is_file()
+        current_unit = pm.load_script("demo", "episode_1.json")["video_units"][0]
+        assert (
+            current_segment_storyboard(
+                project_path, active_artifact_currency_resolver(project_path, project), 1, current_unit
+            )
+            is None
+        )
+        with pytest.raises(ValueError, match="no longer current"):
+            selection.snapshot_selected_claims(resolved)
 
 
 async def test_previous_storyboard_is_named_when_it_exceeds_the_limit(tmp_path, monkeypatch):

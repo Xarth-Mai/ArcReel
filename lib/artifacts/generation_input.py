@@ -66,6 +66,7 @@ from lib.script.storyboard_sequence import (
     segment_storyboard_frame_text,
     segment_storyboard_grid,
     segment_storyboard_neighbor_context,
+    segment_storyboard_plan_text,
     segment_storyboard_shot_count,
     segment_storyboards_enabled,
 )
@@ -369,7 +370,7 @@ def storyboard_image_input(
         from lib.script.reference_video.draft_validation import render_direction_coverage
         from lib.script.reference_video.text_parser import derive_references_from_text, strip_speech_marks
 
-        text = str(item.get("text") or "")
+        text = segment_storyboard_plan_text(item)
         refs, missing = derive_references_from_text(text, dict(project), catalog=catalog)
         for ref in refs:
             if ref.type == "product":
@@ -392,7 +393,8 @@ def storyboard_image_input(
             "每格对应一个镜头，剩余格位留空。沿用参考资产的身份、造型和空间，"
             "按每格指定的角色确定谁站、谁坐、谁行动。人物面貌与轮廓取自对应角色图，表情和姿态按本格表演。"
             "逐格选能读出关键剧情的单一瞬间，拍清动作主体、接触或支撑点、人物站位和道具状态。"
-            "只画本镜当下的地点与动作阶段，后续场景和动作结果留给对应格。画面内无文字。\n"
+            "只画本镜当下的地点与动作阶段，后续场景和动作结果留给对应格。"
+            "字幕、字卡与说明性叠字交由后期制作；只有剧情要求观众看到的实体物件文字进入格内。\n"
             "有「故事板定格」时以这一行选取具体时刻，从同镜动态依据核对是谁在看、所在空间及身体左右；"
             "动作跨多个姿势时只画最能验证关键结果或接触的一态。逐镜标有「本镜参考」时优先按该行匹配入画资产。\n"
             "先按分镜建立近处和远处的地标、遮挡与视线，再从参考图沿用材质和布局。"

@@ -31,6 +31,19 @@ def test_episode_direction_gets_configured_timing_before_shot_design(seconds):
     assert ("本集成片目标约 130 秒" in prompt) is (seconds is not None)
     assert "完整原文" in prompt
     assert "约 4.5 字/秒" in prompt
+    assert "必拍事件要落实到有时长的镜头正文" in prompt
+
+
+def test_director_grouping_uses_real_performance_time_and_state_references():
+    prompt = _split_prompt(
+        director_plan="D1 先失重然后落地。D2 被抱起，腕上的饰物仍未摘下。",
+        supported_durations=[4, 8, 12],
+    )
+
+    assert "D1 先失重然后落地。D2 被抱起，腕上的饰物仍未摘下。" in prompt
+    assert "必须依次发生的动作、结果反应和读字时间相加" in prompt
+    assert "单独的道具图只提供物件外形" in prompt
+    assert "保留人物身份依据" in prompt
 
 
 def _prompt_authoring_prompt(**overrides) -> str:

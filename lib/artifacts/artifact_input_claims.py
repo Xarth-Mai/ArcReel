@@ -119,6 +119,7 @@ def resolve_usable_artifact_input_claim(
     key: ArtifactKey,
     artifact_path: str,
     content_digest: str | None = None,
+    require_current: bool = False,
 ) -> ArtifactInputClaim | None:
     """Return recheck evidence for one usable formal input.
 
@@ -126,7 +127,7 @@ def resolve_usable_artifact_input_claim(
     provider-boundary check recheck the identical claim that was selected.
     """
 
-    entry = resolver.resolve_usable_entry(key, artifact_path=artifact_path)
+    entry = resolver.resolve_usable_entry(key, artifact_path=artifact_path, require_current=require_current)
     if entry is None:
         return None
     observed_digest = resolver.artifact_content_digest(entry.artifact_path)
@@ -149,6 +150,7 @@ def snapshot_usable_artifact_input_claim(
     key: ArtifactKey,
     artifact_path: str,
     content_digest: str | None = None,
+    require_current: bool = False,
 ) -> ArtifactInputClaim | None:
     """Select one formal input and freeze its byte identity."""
 
@@ -159,6 +161,7 @@ def snapshot_usable_artifact_input_claim(
         key=key,
         artifact_path=artifact_path,
         content_digest=content_digest,
+        require_current=require_current,
     )
 
 

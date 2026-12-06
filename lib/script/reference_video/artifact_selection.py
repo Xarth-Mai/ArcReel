@@ -14,18 +14,32 @@ from lib.artifacts.artifact_activation import (
     resolve_usable_artifact_input_claim,
     snapshot_usable_artifact_input_claim,
 )
-from lib.artifacts.artifact_manifest import ArtifactKey
+from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.project.asset_types import BUCKET_KEY, asset_name_comparison_key
 from lib.script.reference_video.request_projection import FilesystemReferenceAssets, ResolvedReferenceAsset
+from lib.script.storyboard_sequence import StoryboardImageUnavailable, resolve_storyboard_video_image
+
+
+def current_segment_storyboard(
+    project_path: Path, resolver: ArtifactCurrencyResolver, episode: int, item: dict
+) -> Path | None:
+    unit_id = item["unit_id"]
+    try:
+        image = resolve_storyboard_video_image(project_path=project_path, resource_id=unit_id, item=item)
+    except StoryboardImageUnavailable:
+        return None
+    comparison = resolver.compare(
+        ArtifactKey.episode_storyboard(episode, unit_id), artifact_path=image.relative_to(project_path).as_posix()
+    )
+    return image if comparison.status == ArtifactStatus.CURRENT else None
 
 
 class CurrentReferenceAssets:
     """Select reference images through filesystem and active-Manifest ownership.
 
     Product originals are user-owned source media and remain filesystem-gated.
-    Every generated sheet is a formal artifact: after schema activation its exact
-    asset-sheet claim must be current or stale, and selected claims can be frozen
-    for a fresh check at the provider boundary.
+    A Segment storyboard selected for a new submission must match the current
+    plan. Asset sheets can still be selected from the project's existing versions.
     """
 
     def __init__(
@@ -68,6 +82,11 @@ class CurrentReferenceAssets:
         claim = self._claim_for(asset)
         if claim is None:
             return True
+        if asset.kind == "storyboard":
+            return (
+                self._resolver.resolve_usable_entry(claim.key, artifact_path=claim.artifact_path, require_current=True)
+                is not None
+            )
         return artifact_input_is_usable(
             resolver=self._resolver,
             key=claim.key,
@@ -95,6 +114,7 @@ class CurrentReferenceAssets:
                     resolver=self._resolver,
                     key=claim.key,
                     artifact_path=claim.artifact_path,
+                    require_current=asset.kind == "storyboard",
                 )
             else:
                 content_digest = staged_content_digests.get(claim.artifact_path)
@@ -105,11 +125,12 @@ class CurrentReferenceAssets:
                     key=claim.key,
                     artifact_path=claim.artifact_path,
                     content_digest=content_digest,
+                    require_current=asset.kind == "storyboard",
                 )
             if selected is None:
-                raise ValueError(f"formal artifact input is no longer registered: {claim.artifact_path}")
+                raise ValueError(f"formal artifact input is no longer current or registered: {claim.artifact_path}")
             claims.append(selected)
         return tuple(claims)
 
 
-__all__ = ["CurrentReferenceAssets"]
+__all__ = ["CurrentReferenceAssets", "current_segment_storyboard"]

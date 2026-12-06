@@ -298,7 +298,9 @@ class ArtifactCurrencyResolver:
 
         return self._planner_for(key).resolve_basis(key)
 
-    def resolve_usable_entry(self, key: ArtifactKey, *, artifact_path: str) -> ArtifactManifestEntry | None:
+    def resolve_usable_entry(
+        self, key: ArtifactKey, *, artifact_path: str, require_current: bool = False
+    ) -> ArtifactManifestEntry | None:
         """Return the exact registered entry selected through canonical admission."""
 
         comparison = self.compare(key, artifact_path=artifact_path)
@@ -306,6 +308,8 @@ class ArtifactCurrencyResolver:
             assert comparison.blocker is not None
             raise ArtifactManifestError(comparison.blocker.detail)
         if comparison.status not in {ArtifactStatus.CURRENT, ArtifactStatus.STALE}:
+            return None
+        if require_current and comparison.status is ArtifactStatus.STALE:
             return None
         entry = self.manifest_snapshot.entries.get(key)
         if entry is None or entry.artifact_path != comparison.artifact_path:

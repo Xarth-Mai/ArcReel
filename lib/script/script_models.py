@@ -782,11 +782,18 @@ class ResolvedReferenceAsset:
     kind: str = "asset"
 
 
+class SegmentStoryboardPlan(BaseModel):
+    model_config = _STRICT_CONFIG
+
+    text: str
+    authored_text_digest: str
+
+
 class ReferenceVideoUnit(BaseModel):
     """视频单元——一个视频文件的最小生成粒度。
 
-    ``text`` 是这个单元的唯一持久化内容真相：一段自由书写的正文，参考图与发声归属都从它
-    读时或执行期派生，不另存结构（见 ADR 0064）。unit 是一次生成调用的单元，一个 unit 一个
+    视频参考图和发声归属从 ``text`` 派生（见 ADR 0064）。整板另保留生成提示词编写前的分镜依据。
+    unit 是一次生成调用的单元，一个 unit 一个
     编排时长：``duration_seconds`` 是剧本时长的唯一真相，执行前预检再把它投影到供应商申请档位。
     """
 
@@ -806,6 +813,9 @@ class ReferenceVideoUnit(BaseModel):
     needs_replan: SkipJsonSchema[bool] = Field(default=False, description="该单元需要人工重新规划")
     source_text: SkipJsonSchema[str] = Field(default="", description="该单元所依据的逐字原文摘录")
     pending_authoring: SkipJsonSchema[bool] = Field(default=False, description="该条目待编写")
+    storyboard_plan: SkipJsonSchema[SegmentStoryboardPlan | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _validate_replan_shell(self) -> "ReferenceVideoUnit":

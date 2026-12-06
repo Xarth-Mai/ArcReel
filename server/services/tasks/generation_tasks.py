@@ -94,6 +94,7 @@ from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_utils import render_storyboard_video_prompt
 from lib.prompts.reference_image_numbering import require_reference_image_limit
 from lib.script.production_context import ContextBuilder
+from lib.script.reference_video.artifact_selection import current_segment_storyboard
 from lib.script.reference_video.draft_validation import render_direction_coverage
 from lib.script.reference_video.execution_checkpoint import (
     ProviderMediaInput,
@@ -108,11 +109,10 @@ from lib.script.script_editor import resolve_items
 from lib.script.script_models import is_pending_authoring, resolve_content_mode
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS, resolve_script_kind
 from lib.script.storyboard_sequence import (
-    StoryboardImageUnavailable,
     find_storyboard_item,
     get_storyboard_items,
-    resolve_storyboard_video_image,
     segment_storyboard_neighbor_context,
+    segment_storyboard_plan_text,
     segment_storyboard_shot_count,
     segment_storyboards_enabled,
 )
@@ -508,7 +508,7 @@ async def execute_storyboard_task(
             review_context = ContextBuilder.build(_project_path, _project, _script_input.episode, _script)
             items, id_field, *_ = get_storyboard_items(_script, include_reference=True)
             position = next(index for index, item in enumerate(items) if str(item.get(id_field)) == resource_id)
-            review_plan = str(items[position].get("text") or "")
+            review_plan = segment_storyboard_plan_text(items[position])
             coverage = render_direction_coverage(_script.get("direction"), review_plan)
             if coverage:
                 review_plan += "\n\n本段画格承担的已确认叙事信息（取对应定格中可见的证据）：\n" + coverage
@@ -517,14 +517,11 @@ async def execute_storyboard_task(
                 review_plan += "\n\n相邻段已确认的起止状态，供核对同一动作的物理连续性：\n" + adjacency
             for neighbor_index, label in ((position - 1, "前一段整板"), (position + 1, "后一段整板")):
                 if 0 <= neighbor_index < len(items):
-                    neighbor = items[neighbor_index]
-                    try:
-                        image = resolve_storyboard_video_image(
-                            project_path=_project_path, resource_id=str(neighbor[id_field]), item=neighbor
-                        )
-                    except StoryboardImageUnavailable:
-                        continue
-                    neighbors.append((label, image))
+                    image = current_segment_storyboard(
+                        _project_path, _currency_resolver, _script_input.episode, items[neighbor_index]
+                    )
+                    if image is not None:
+                        neighbors.append((label, image))
         return _StoryboardImageInputs(
             project=_project,
             project_path=_project_path,

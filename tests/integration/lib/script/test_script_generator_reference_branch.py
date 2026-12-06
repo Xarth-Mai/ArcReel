@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from lib.artifacts.artifact_activation import activate_artifact_target_state
+from lib.artifacts.generation_input import project_input_observation, storyboard_image_input
 from lib.config.resolver import ConfigResolver
 from lib.episode.episode_paths import (
     REFERENCE_VIDEO_PROMPT_AUTHORING_QUARANTINE_FILENAME,
@@ -1153,7 +1154,7 @@ async def test_reference_authoring_retries_when_a_planned_shot_is_dropped(refere
 
 
 @pytest.mark.parametrize(
-    "defect", ["missing_sections", "summary_only", "over_budget", "workflow_budget", "source_changed"]
+    "defect", ["missing_sections", "summary_only", "over_budget", "workflow_budget", "source_changed", "refs_changed"]
 )
 async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_structure(
     reference_project, set_video_request_facts, defect
@@ -1183,6 +1184,14 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
         "Negative prompt: 无字幕。\noverall_soundscape: 木门回声。\nnon_diegetic_music: None."
     )
     generator = _idle_generator()
+    project = _json.loads(settings_path.read_text(encoding="utf-8"))
+
+    def board_basis():
+        script = _json.loads(_script_path(reference_project).read_text(encoding="utf-8"))
+        return storyboard_image_input(
+            project, script, episode=1, resource_id="E1U01", observation=project_input_observation(reference_project)
+        ).expected_basis()
+
     budget_candidate: tuple[str, int] | None = None
     if defect == "summary_only":
         _write_formal_units(
@@ -1195,6 +1204,8 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
         first_text, second_text = _prompt_authoring_response("summary: 扶门。"), v3
     else:
         candidate = plan
+        if defect == "refs_changed":
+            candidate = v3.replace("@[酒馆]", "酒馆")
         if defect in {"over_budget", "workflow_budget"}:
             from lib.custom_provider.capabilities import custom_video_snapshot
 
@@ -1229,6 +1240,7 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
         assert generator.generate.await_count == 1
         assert _formal_units(reference_project)["E1U01"]["text"] == plan
         return
+    expected_board_basis = board_basis()
     await ScriptGenerator(reference_project, generator=generator).generate(1)
     assert generator.generate.await_count == 2
     first, second = (call.args[0] for call in generator.generate.await_args_list)
@@ -1247,8 +1259,11 @@ async def test_segment_v3_authoring_uses_neighbor_context_and_retries_missing_st
         assert second.response_schema is None
         assert candidate in second.prompt
         assert f"上限 {expected_limit}" in second.prompt, second.prompt[:450]
+    elif defect == "refs_changed":
+        assert "storyboard_references_changed" in second.prompt
     else:
         assert "v3_sections_invalid" in second.prompt
+    assert board_basis() == expected_board_basis
     assert _formal_units(reference_project)["E1U01"]["text"] == v3
     assert _formal_units(reference_project)["E1U02"]["text"] == "下段从扶住门把接起"
 

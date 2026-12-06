@@ -91,6 +91,7 @@ from lib.script.prompt_authoring_scope import (
     PromptOverwriteRequired,
     select_prompt_authoring,
 )
+from lib.script.reference_video.artifact_selection import current_segment_storyboard
 from lib.script.reference_video.draft_validation import (
     DraftViolation,
     DraftViolations,
@@ -107,6 +108,7 @@ from lib.script.reference_video.draft_validation import (
 )
 from lib.script.reference_video.duration_slots import resolve_duration_slot
 from lib.script.reference_video.prompt_render import render_video_unit_prompt, resolve_reference_audio_paths
+from lib.script.reference_video.reference_assets import unit_reference_declarations
 from lib.script.reference_video.request_projection import ReferenceUnitHydration
 from lib.script.reference_video.unit_capabilities import hydrate_reference_units
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
@@ -154,8 +156,8 @@ from lib.script.script_review import (
 from lib.script.script_skeleton import resolve_declared_kind, resolve_kind_items, rewrite_episode_prefix
 from lib.script.script_structure_validator import validate_script_structure
 from lib.script.storyboard_sequence import (
-    resolve_storyboard_video_image,
     segment_prompt_limit,
+    segment_storyboard_plan_text,
     segment_storyboards_enabled,
 )
 from lib.speech.speech_composition import require_script_unit_admitted
@@ -1697,16 +1699,15 @@ class ScriptGenerator:
                 assert self.generator is not None
                 boards = []
                 if segment_board and TextCapability.VISION in self.generator.backend.capabilities:
+                    board_resolver = active_artifact_currency_resolver(self.project_path, self.project_json)
                     for entry in round_targets.entries:
                         if get_generated_assets(entry).get("storyboard_image"):
                             unit_id = entry["unit_id"]
                             board = await asyncio.to_thread(
-                                resolve_storyboard_video_image,
-                                project_path=self.project_path,
-                                resource_id=unit_id,
-                                item=entry,
+                                current_segment_storyboard, self.project_path, board_resolver, episode, entry
                             )
-                            boards.append((unit_id, board))
+                            if board is not None:
+                                boards.append((unit_id, board))
                 revisions = shared_context.revisions() if shared_context else {}
                 if shared_context and formal_baseline is not None:
                     revisions[path.relative_to(self.project_path).as_posix()] = formal_baseline
@@ -1880,6 +1881,23 @@ class ScriptGenerator:
                 assert_shot_markers_preserved(label, unit["text"], merged["text"])
                 if segment_board:
                     validate_v3_storyboard_prompt(label, merged["text"], unit["duration_seconds"])
+                    plan_text = segment_storyboard_plan_text(unit)
+                    planned_refs = {
+                        (ref.type, ref.name) for ref in unit_reference_declarations(project, {"text": plan_text})
+                    }
+                    authored_refs = {
+                        (ref.type, ref.name) for ref in hydration.declared_references if ref.type != "storyboard"
+                    }
+                    if authored_refs != planned_refs:
+                        raise DraftViolation(
+                            f"{label} 的执行稿改变了整板参考资产，请保留正式分镜的全部画面引用",
+                            code="storyboard_references_changed",
+                            label=label,
+                        )
+                    merged["storyboard_plan"] = {
+                        "text": plan_text,
+                        "authored_text_digest": content_fingerprint_of_data(merged["text"]),
+                    }
                     snapshot = caps.request_snapshot
                     limit = segment_prompt_limit(snapshot.effective.get("max_prompt_chars") if snapshot else None)
                     rendered = render_video_unit_prompt(

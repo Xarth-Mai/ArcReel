@@ -11,6 +11,7 @@ from math import ceil, isqrt
 from pathlib import Path
 from typing import Any
 
+from lib.infra.content_digest import canonical_json_digest
 from lib.infra.path_safety import safe_join, try_safe_join
 from lib.material.work_files import material_file_present
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_relative_path
@@ -46,6 +47,19 @@ def segment_storyboards_enabled(project: Mapping[str, Any]) -> bool:
 
 def segment_prompt_limit(provider_limit: object) -> int:
     return min(provider_limit, 7000) if type(provider_limit) is int else 7000
+
+
+def segment_storyboard_plan_text(item: Mapping[str, Any]) -> str:
+    text = str(item.get("text") or "")
+    plan = item.get("storyboard_plan")
+    if (
+        isinstance(plan, dict)
+        and isinstance(original := plan.get("text"), str)
+        and original.strip()
+        and plan.get("authored_text_digest") == canonical_json_digest(text)
+    ):
+        return original
+    return text
 
 
 def segment_storyboard_shot_count(text: str) -> int:
@@ -87,7 +101,7 @@ def segment_storyboard_neighbor_context(items: Sequence[dict], position: int) ->
     ):
         if not 0 <= index < len(items):
             continue
-        text = str(items[index].get("text") or "")
+        text = segment_storyboard_plan_text(items[index])
         if "SHOT EXECUTION" in text:
             text = text.split("SHOT EXECUTION", 1)[1].split("Total duration and ending", 1)[0]
         shots = list(re.finditer(r"(?m)^[ \t]*\[Shot [1-9][0-9]*\]", text))

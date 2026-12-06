@@ -49,6 +49,12 @@ class TestScenePromptAndPropPrompt:
         assert "祠堂" in prompt
         assert "昏暗古朴" in prompt
 
+    def test_scene_preserves_distinct_landmarks_for_the_planned_route(self):
+        prompt = build_scene_prompt("坡道", "从红门旁的侧墙缺口跑出，再沿沟沿落到下方碎石地。")
+        assert "从红门旁的侧墙缺口跑出，再沿沟沿落到下方碎石地。" in prompt
+        assert "具体出口或障碍和落脚点的相对关系" in prompt
+        assert "相邻两格共享一个可辨地标" in prompt
+
     def test_empty_prop_guard_does_not_add_a_blank_paragraph(self):
         assert "\n\n\n" not in build_prop_prompt("玉佩", "古朴温润")
 

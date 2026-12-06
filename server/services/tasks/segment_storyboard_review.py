@@ -23,6 +23,7 @@ class StoryboardCellReview(BaseModel):
     observed: str = Field(min_length=1)
     reason: str = ""
     correction: str = ""
+    repair_stage: Literal["storyboard", "script", "assets"] = "storyboard"
 
     @model_validator(mode="after")
     def require_actionable_findings(self) -> "StoryboardCellReview":

@@ -16,6 +16,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from openai import UnprocessableEntityError
+
 from lib.artifacts.artifact_activation import (
     register_current_resource_artifact,
     register_task_current_resource_artifact,
@@ -485,12 +487,10 @@ async def run_formal_image_task(
             return
 
         limit = ctx.image.max_reference_images
-        can_repair = bool(reference_images) and (limit is None or len(reference_images) < limit)
-        repair_directory = (
-            await run_sync_transaction(TemporaryDirectory, prefix="arcreel-board-repair-") if can_repair else None
-        )
+        can_attach_prior = bool(reference_images) and (limit is None or len(reference_images) < limit)
+        repair_directory = await run_sync_transaction(TemporaryDirectory, prefix="arcreel-board-repair-")
         try:
-            rejected_board = Path(repair_directory.name) / "storyboard.png" if repair_directory else None
+            rejected_board = Path(repair_directory.name) / "storyboard.png"
 
             async def before_commit(path: Path) -> Mapping[str, Any]:
                 preserved_shots = (
@@ -499,7 +499,7 @@ async def run_formal_image_task(
                 review = await reviewer(path, preserved_shots, rejected_board if reviews else None)
                 reviews.append(review)
                 if review.corrections():
-                    if rejected_board is not None and len(reviews) == 1:
+                    if len(reviews) == 1:
                         await run_sync_transaction(shutil.copyfile, path, rejected_board)
                     raise StoryboardReviewRejected("故事板视觉审查未通过：" + review.model_dump_json())
                 return {"storyboard_review": [attempt.model_dump(mode="json") for attempt in reviews]}
@@ -508,20 +508,23 @@ async def run_formal_image_task(
             try:
                 await generate(plan.prompt, reference_images)
             except StoryboardReviewRejected:
-                if rejected_board is None:
+                if any(cell.verdict == "repair" and cell.repair_stage != "storyboard" for cell in reviews[0].cells):
                     raise
                 corrections = "\n".join(reviews[0].corrections())
-                if any(cell.verdict != "repair" for cell in reviews[0].cells):
+                if can_attach_prior and any(cell.verdict != "repair" for cell in reviews[0].cells):
                     repair_prompt = (
                         f"{plan.prompt}\n\n参考上一版（最后一张参考图，图 {len(reference_images) + 1}），重新绘制完整故事板，修正下列格。"
                         "保留其他格已成立的构图、人物、服装、道具、光线和位置，整张重新出图。\n" + corrections
                     )
-                    await generate(repair_prompt, [*reference_images, rejected_board])
-                else:
-                    await generate(f"{plan.prompt}\n\n按下列实际审查意见修正各格：\n{corrections}", reference_images)
+                    try:
+                        await generate(repair_prompt, [*reference_images, rejected_board])
+                        return
+                    except UnprocessableEntityError as exc:
+                        if exc.code != "unsupported_capability" or len(reviews) != 1:
+                            raise
+                await generate(f"{plan.prompt}\n\n按下列实际审查意见修正各格：\n{corrections}", reference_images)
         finally:
-            if repair_directory is not None:
-                await run_noninterruptible_sync(repair_directory.cleanup)
+            await run_noninterruptible_sync(repair_directory.cleanup)
 
     try:
         async with formal_commit(project_name):
