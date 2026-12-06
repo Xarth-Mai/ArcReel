@@ -17,6 +17,8 @@ _ZH_SENTENCE = re.compile(
     rf"[{_ZH_TERMINATORS}]*[^{_ZH_TERMINATORS}]+[{_ZH_TERMINATORS}]*[{_ZH_CLOSERS}]*",
 )
 _LATIN_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
+_ZH_CLAUSE_BOUNDARY = re.compile(r"(?<=[，、；：])(?![”’」』）】》)])")
+_LATIN_CLAUSE_BOUNDARY = re.compile(r"(?<=[,;:])\s+")
 
 
 def _is_chinese(text: str) -> bool:
@@ -42,3 +44,32 @@ def subtitle_reading_units(text: str) -> int:
 
     language = "zh" if _is_chinese(text) else "en"
     return max(count_reading_units(text, language), 1)
+
+
+def split_subtitle_cues(text: str) -> tuple[str, ...]:
+    """Break long lines at existing clause boundaries while keeping short lines intact."""
+    chinese = _is_chinese(text)
+    limit = 18 if chinese else 12
+    minimum = 6 if chinese else 4
+    boundary = _ZH_CLAUSE_BOUNDARY if chinese else _LATIN_CLAUSE_BOUNDARY
+    cues: list[str] = []
+    for sentence in split_sentences(text):
+        if subtitle_reading_units(sentence) <= limit:
+            cues.append(sentence)
+            continue
+        current = ""
+        for clause in boundary.split(sentence):
+            joined = (current + ("" if chinese or not current else " ") + clause).strip()
+            if (
+                current
+                and subtitle_reading_units(joined) > limit
+                and subtitle_reading_units(current) >= minimum
+                and subtitle_reading_units(clause) >= minimum
+            ):
+                cues.append(current)
+                current = clause.strip()
+            else:
+                current = joined
+        if current:
+            cues.append(current)
+    return tuple(cues)

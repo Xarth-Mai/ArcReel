@@ -49,8 +49,11 @@ protected: false
 - `scenes` 以有完整戏剧进展的场戏为单位。用 `staging` 交代谁想做什么、哪里受阻、怎样行动及局势如何改变。写清入口与地标、人物站位和动线、视角、可听到的声源以及前后场衔接。门窗、墙面、遮挡或距离影响观察时，先弄清观众和人物各自能看到或听到什么。
 - 每条 `shots` 是剪辑序列中的一个实际镜头。让接续的镜头共同回答一个问题：例如先让观众认出观察者的位置和他朝哪里看，再揭示能被他看到或听到的对象，最后给出使他采取下一行动的反应。若一道门、墙或视野限制改变信息，给观众足够的方位线索后再切主观画面。对象可以延迟揭示，让悬念建立在已经看懂的人物立场上。关系变化可借主镜、反打或同一镜内的走位与前后景表现。镜头切换应带来新信息、情绪或时间变化。
 - 每镜按「作用与建议成片时长 → 起幅、位置与初态 → 摄影与可见表演 → 声音 → 末态与切点」写完整正文，可合并成流畅段落。摄影写景别、机位、观察方向、构图、焦点和影响本镜的光影。运镜写可执行的起点、方向、速度、跟随对象与终点；定稿要求固定机位时由画内动作或声音推进。说明为何在此切换，以及下一个镜头接到的状态。
+- For each angle, put the camera and its look direction on the blocking map before choosing the visible cast. A character behind the camera can be an off-screen eyeline or sound source. Show the visible listener's reaction and save the off-screen character's expression or gesture for the angle that reveals them.
+- When a character approaches a new location, frame enough of the place to identify it and follow their route. For a building entrance, describe how the doorway joins its walls and roof or other recognizable structure, and where the character comes from. A tighter angle can use the same doorway once that geography is established.
 - 每镜末尾另起一行「故事板定格：」，从同一机位和同一次动作中选一个可见瞬间，写清画内站位、遮挡与道具状态。用 `@[名称]` 标出这个瞬间可见、需要参考图的全部资产。例如门内过肩镜，门板遮住走廊，只在窄缝露出观察者扶门的手；若要看见观察者全身，在导演镜序中另设门外机位。
 - 场次说明里的必拍事件要落实到有时长的镜头正文。写到人物已到达、已受伤或已改变决定时，回看前一镜有没有交代观众理解结果所需的起因。关键空间可以靠同一地标、声源和反应迅速接起。只在结果本身足以说明过程时省略动作。
+- Give a fall a visible edge or support change and an intelligible landing. For a failed repeat attempt, let the first effect settle, show the new contact or trigger, and give its unchanged result a brief readable beat. Match the next appearance to the last visible posture, location and completed action even when another character's approach is intercut.
 - 让对白、行动与反应顺势交接来加快全场。进入下一情节前，观众需要看见或听见哪条证据才懂得变化？把这条证据放进出镜或入镜的表演时间，可用一次转身、持续的走位或跨切声音完成。优先省略重复信息与普通路程，保留改变行动方向、人物判断或处境的过渡。
 - 让观众看见或听见触发、接触或受力、结果与反应。对话初次建立关系时，把说者和听者摆在共同地标两侧，先让双方的身体朝向和视线在画面中可读；切近景后沿用他们的站位、姿态和世界空间光源。隔门观察可在同一镜里用门外藏身位置、透过同一扇门的现场声和朝门内的视线接起前场，再推近人物或切反应。跨门槛的行动用固定地标交代出入口、前进方向和下一落脚点。跨镜只演完一次动作；短促冲击在结果读懂时就切或让下一句接入，余响可跨切。
 - 声音按现场底声、动作或道具音、对白与画外声组织，交代声源方位、人物能否听见，以及何时跨切或收止。一个动作只响一次。将物理移动、镜头变焦和焦点转移分开写。

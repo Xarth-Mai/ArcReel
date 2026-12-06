@@ -26,7 +26,7 @@ Read `image.i2i.max_reference_images` from `mcp__arcreel__get_model_capabilities
 
 1. Make sure the assets used in the shot are present and within the reference limit.
 2. Conventional boards use native adjacent-shot dependencies. Generate missing Segment boards in parallel and reuse valid boards. Only when a shared reference is known to be missing evidence or contradictory, verify the fix on one affected board while unrelated units proceed.
-3. Save each Segment board as a single image and proceed to V3 authoring. Use the director’s still for each panel and bind its visible subjects. Place the camera on one side of the doorway, for example, and frame only what can be seen from there. Give the video prompt the movement into and out of that moment.
+3. Save each Segment board as a single image. Use the director’s still for each panel and bind its visible subjects. If a character stands behind the camera, show the on-screen character looking off-frame toward them. Keep that cast reference in panels where the character is actually seen. On the full production path, finish native V3 authoring before spending on boards.
 
 ## Review images
 

@@ -111,7 +111,7 @@ class SubtitleTimingPolicy(Protocol):
 class MechanicalSubtitleTiming:
     """Allocate a real media boundary across sentences by reading-unit proportion."""
 
-    policy_version: int = 2
+    policy_version: int = 3
 
     def __post_init__(self) -> None:
         if type(self.policy_version) is not int or self.policy_version <= 0:

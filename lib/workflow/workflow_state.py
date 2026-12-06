@@ -2138,6 +2138,16 @@ class WorkflowStateService:
                     ids=missing_sheets,
                 ),
             )
+        if pending_ids:
+            return respond(
+                target,
+                _action(
+                    WorkflowActionType.AUTHOR_PROMPTS,
+                    "script entries still need prompts",
+                    args=episode_args,
+                    ids=pending_ids,
+                ),
+            )
         if artifacts["storyboards"].get("state") == "blocked" or artifacts["videos"].get("state") == "blocked":
             return respond(target, _action(WorkflowActionType.NONE, "media artifact currency is blocked"))
         if has_storyboard_stage and artifacts["storyboards"]["missing_ids"]:
@@ -2148,16 +2158,6 @@ class WorkflowStateService:
                     "storyboard images are missing",
                     args=episode_args,
                     ids=artifacts["storyboards"]["missing_ids"],
-                ),
-            )
-        if pending_ids:
-            return respond(
-                target,
-                _action(
-                    WorkflowActionType.AUTHOR_PROMPTS,
-                    "script entries still need prompts",
-                    args=episode_args,
-                    ids=pending_ids,
                 ),
             )
         if artifacts["videos"]["missing_ids"]:

@@ -14,8 +14,9 @@ from lib.generation.batch_admission import BatchAdmissionDecision
 from lib.generation.generation_result import GenerationAction, GenerationProblemCode, GenerationSelectionMode
 from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from lib.script.reference_video.request_projection import ReferenceRequestOptions
+from lib.script.reference_video.request_projection import ReferenceRequestOptions, ReferenceUnitRequestProjection
 from lib.script.reference_video.unit_capabilities import evaluate_reference_unit_capabilities
+from lib.script.script_models import ReferenceResource, ResolvedReferenceAsset
 from server.services.admission import video_batch_admission as admission_mod
 from server.services.admission.video_batch_admission import admit_reference_video_batch, admit_storyboard_video_batch
 from server.services.tasks.video_caps import reference_request_facts_lookup
@@ -296,6 +297,51 @@ async def test_extra_tickets_join_the_same_verdict(monkeypatch, tmp_path: Path):
 
     assert admission.decision is BatchAdmissionDecision.BLOCKED
     assert admission.unit_ids == ("E9U9", "E1U1")
+
+
+async def test_segment_admission_uses_compiled_length_with_storyboard_declarations(monkeypatch, tmp_path: Path):
+    _stub_state(monkeypatch)
+    board = ReferenceResource(type="storyboard", name="E1U1")
+    asset = ResolvedReferenceAsset(reference=board, path=tmp_path / "storyboard.png")
+
+    async def _project(**kwargs):
+        return ReferenceUnitRequestProjection(
+            unit_id=kwargs["unit"]["unit_id"],
+            declared_references=(board,),
+            available_assets=(asset,),
+            request_assets=(asset,),
+            declared_generation_type="r2v",
+            hydrated_generation_type="r2v",
+            request_facts=make_video_request_facts(route="reference_video", generation_type="r2v"),
+            planned_duration=8,
+            duration_input=8,
+            request_duration=None,
+            cost=None,
+            problems=(),
+        )
+
+    use_reference_projection(monkeypatch, _project)
+    units = [
+        {"unit_id": "E1U1", "text": "An exterior wide shot."},
+        {"unit_id": "E1U2", "text": "An exterior wide shot. " * 295},
+    ]
+    result = await admit_reference_video_batch(
+        project_name="demo",
+        project={"generation_mode": "reference_video", "grid_storyboard": True},
+        project_path=tmp_path,
+        script={"video_units": units},
+        script_file="episode_1.json",
+        units=units,
+        request_options=ReferenceRequestOptions(),
+        operation="generate_videos",
+        selection=GenerationSelectionMode.EXPLICIT,
+    )
+
+    assert len(units[1]["text"]) < 7000
+    assert result.tickets[0].admitted
+    problem = result.tickets[1].problems[0]
+    assert problem.code == "video_prompt_too_long"
+    assert problem.params["count"] > problem.params["limit"] == 7000
 
 
 def _activated_project_with_unclaimed_sheet(tmp_path: Path) -> dict[str, Any]:

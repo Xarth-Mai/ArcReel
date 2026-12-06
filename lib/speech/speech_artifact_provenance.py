@@ -20,12 +20,12 @@ from lib.infra.schema_guards import is_finite_number, is_str
 from lib.project.asset_types import asset_name_comparison_key, normalize_asset_bucket
 from lib.speech.narration_delivery import POST_PRODUCTION, USE_TTS
 from lib.speech.speech_composition import SpeechMode, SpeechOwner, SpeechPreparation
-from lib.speech.subtitle_sentences import split_sentences
+from lib.speech.subtitle_sentences import split_subtitle_cues
 
 RenditionVariant = Literal["post_production", "use_tts"]
 _DEFAULT_SUBTITLE_TIMING_POLICY: Mapping[str, object] = {
     "kind": "mechanical-sentence-reading-units",
-    "version": 2,
+    "version": 3,
 }
 _DEFAULT_PRESENTATION_MIX_POLICY: Mapping[str, object] = {
     "kind": "provider-original-plus-optional-tts",
@@ -427,7 +427,7 @@ def project_subtitle_utterances(
                 speaker=utterance.speaker,
                 text=sentence,
             )
-            for sentence in ((text,) if subtitle_sentences_prepared else split_sentences(text))
+            for sentence in ((text,) if subtitle_sentences_prepared else split_subtitle_cues(text))
         )
     return tuple(values)
 

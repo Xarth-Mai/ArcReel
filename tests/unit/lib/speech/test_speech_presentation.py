@@ -296,7 +296,7 @@ def test_timing_policy_identity_changes_only_derived_bases() -> None:
         variant=POST_PRODUCTION,
         video=video,
         provider_audio_enabled=True,
-        timing=MechanicalSubtitleTiming(policy_version=3),
+        timing=MechanicalSubtitleTiming(policy_version=4),
     )
 
     assert changed.video.media.evidence == baseline.video.media.evidence

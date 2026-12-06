@@ -2618,7 +2618,10 @@ def test_pending_authoring_entries_ask_to_author_prompts_before_visual_generatio
 
 
 @pytest.mark.parametrize("legacy_invalid_file", [False, True])
-def test_pending_reference_units_ask_to_author_prompts(tmp_path: Path, legacy_invalid_file: bool) -> None:
+@pytest.mark.parametrize("segment_board", [False, True], ids=["references_only", "segment_board"])
+def test_pending_reference_units_ask_to_author_prompts(
+    tmp_path: Path, legacy_invalid_file: bool, segment_board: bool
+) -> None:
     """参考生视频确认后单元全部待编写：下一步补写单元，盘上历史 .invalid.json 不拦截也不被清理。"""
     from lib.episode.episode_paths import REFERENCE_VIDEO_PROMPT_AUTHORING_QUARANTINE_FILENAME
 
@@ -2627,7 +2630,8 @@ def test_pending_reference_units_ask_to_author_prompts(tmp_path: Path, legacy_in
     pm.update_project(
         "demo",
         lambda project: project.update(
-            episodes=[{"episode": 1, "script_file": "scripts/episode_1.json", "ledger_status": "planned"}]
+            episodes=[{"episode": 1, "script_file": "scripts/episode_1.json", "ledger_status": "planned"}],
+            grid_storyboard=segment_board,
         ),
     )
     draft_dir = project_path / "drafts" / "episode_1"
@@ -2658,6 +2662,8 @@ def test_pending_reference_units_ask_to_author_prompts(tmp_path: Path, legacy_in
     assert status.operations["author_prompts"].state == "admitted"
     assert status.next_action.type == "author_prompts"
     assert status.next_action.requested_ids == ["E1U01"]
+    if segment_board:
+        assert status.artifacts["storyboards"]["missing_ids"] == ["E1U01"]
     if legacy_invalid_file:
         assert legacy_path.read_text(encoding="utf-8") == '{"legacy": true}'
 

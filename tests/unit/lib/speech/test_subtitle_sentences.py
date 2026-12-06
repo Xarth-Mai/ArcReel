@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from lib.speech.subtitle_sentences import split_sentences, subtitle_reading_units
+from lib.speech.subtitle_sentences import split_sentences, split_subtitle_cues, subtitle_reading_units
 
 
 @pytest.mark.parametrize(
@@ -47,6 +47,14 @@ def test_abbreviations_may_be_cut_early() -> None:
 
 def test_foreign_words_inside_chinese_text_follow_the_chinese_rule() -> None:
     assert split_sentences("他用 iPhone. 拍了照。然后说 OK! 走吧。") == ("他用 iPhone. 拍了照。", "然后说 OK! 走吧。")
+
+
+def test_long_subtitle_breaks_at_a_clause_without_orphaning_short_address() -> None:
+    assert split_subtitle_cues("大哥，寄宿学校的手续我已经办好了，你满世界跑哪有时间照顾孩子？") == (
+        "大哥，寄宿学校的手续我已经办好了，",
+        "你满世界跑哪有时间照顾孩子？",
+    )
+    assert split_subtitle_cues("娘，你醒醒，再喝一口水吧。") == ("娘，你醒醒，再喝一口水吧。",)
 
 
 @pytest.mark.parametrize(

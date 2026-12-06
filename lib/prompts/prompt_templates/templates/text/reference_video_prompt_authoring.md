@@ -49,7 +49,7 @@ protected: false
   台词配不上你想要的画面时，请按台词写画面——**不要**改台词。
 - 保留定稿的事件、人物关系、揭示顺序和动作结果。沿用明确指定的摄影、声音和参考素材约束，补写与定稿相容的可拍细节。
 {% if segment_storyboards %}
-- 沿用正式分镜中的全部画面资产引用。需要换素材时，先回到正式分镜确认，并更新整板。
+- Preserve the approved visual bindings in the shots that show those assets. A Segment attachment is available across its shots and does not put that subject in every frame. For a reverse angle, describe only the visible foreground, subject and background in the camera and action blocks. Express a behind-camera participant through the on-screen subject's off-screen eyeline or through their actual off-screen speech, without adding a visible reaction for them. Resolve a conflicting shot binding or board in the source plan before authoring.
 {% else %}
 - 正文里新出现的 `@[名称]` 必须是候选表中的登记名（script_plan 没引用过的资产也可以引用，但必须已登记）。
 {% endif %}
@@ -57,7 +57,7 @@ protected: false
 - 单个 unit 的**画面描述里** `@` 引用的资产名（去重后）不超过 {{ max_refs }} 个（模型上限）；台词记号 `@[角色]{台词}` 的说话人不计入——它不生成参考图，只驱动音色声明。超出时把次要角色合并到背景描述，不用 `@` 引用。
 {% endif %}
 {% if max_prompt_chars %}
-- 最终送模提示词上限为 {{ max_prompt_chars }} 字符，包含系统追加的附件、声音和画风声明。逐字台词只放在实际开口的逐镜发声窗，总述与锁定字段只写归属和时序。对白之外的导演说明写成可见动作或环境声，不把解释文字交给角色念。每段正文以 {{ max_prompt_chars * 85 // 100 }} 字符为目标，为系统追加内容留余量。摘要、继承、结尾和整体声场只写该小节独有的事实。预算优先给逐镜画面、动作因果、原话与发声窗。需要收短时先合并重复的总述和约束，提交完整镜序及全部小节。
+- The compiled prompt limit is {{ max_prompt_chars }} characters. Aim for {{ max_prompt_chars * 75 // 100 }} characters of authored text to leave room for attachment definitions, voice and style. Keep the dialogue verbatim in its speaking window. Give the character budget to the visible action, cause and effect, cuts and speech timing. Keep only distinct facts in the summary, continuity and sound sections. Remove duplicated action summaries and generic style wording before cutting any shot instruction.
 {% endif %}
 
 # 上下文
@@ -92,11 +92,13 @@ protected: false
 
 1. `summary:` 写本段时长、项目画幅、剧情节拍和成片要求。只有项目明确提供的分辨率、帧率和画风才写入。ArcReel 按实际送出的图和音频自动生成 `subject_definitions`，正文使用 `@[名称]` 引用，不手写图号、音频号或供应商角色标签。
 2. `retention_analysis:` 交代需要跨镜保持的空间地标、站位、人物状态和光源。角色图负责身份和造型，场景图负责地理关系，整板提供按时间依次重拍的构图。每个时刻只有一个全幅运动画面。把整板中每格的构图译为各镜机位与表演，资产图排版、格数、画格方位、接缝、边框等制作指令留在出图环节。需要拍清佩戴或持握时优先用已附着的状态图；状态图已清楚给出外形且本段无需独立展示该物件时，省去重复的独立道具引用。
+   In an establishing shot, carry the location's visible structure and its connection to the route into the camera block. For example, frame the walls and roof around an entrance with the path leading to it, then keep that entrance as the shared landmark when cutting inside.
 3. `eyeline_lock:` 写人物实际看向的对象及视线转移时机。正面机位也保持角色看向定稿指定的目标。
 4. `dialogue_lock:` 沿用定稿语言与发声归属。按逐镜时间窗锁定实际说话者和开口顺序；当前说话者只在自己的发声窗内做说话口型，其他可见人物嘴唇自然合拢，用视线、表情、呼吸和身体动作回应。无现场对白时写明本镜可见人物保持闭口。旁白、内心独白和画外音注明实际声源或归属，画内非说话者保持闭口。
 5. `detailed_description:` 先交代本段起幅，再以 `SHOT EXECUTION` 开始逐镜时间轴。写 `[Shot N]`、从零起算的段内起止时间、镜头目的和景别机位。沿用已标出的切点，单镜单元只写一镜。直接在所属区块写完整执行指令；扩写时用可拍细节替换原来的概述，不在概述后同义重述。同段通用约束写一次，各镜只写局部差异和接续所需的状态。各镜用以下标签组织：
    - `[Composite camera move]` 写定稿的景别、机位、构图、焦点和运镜。多人同框时先把 `@[角色]` 与画内位置、身体朝向及可见部分对应起来，例如「从坐着的 @[听者] 右肩外侧拍，焦点在对面站着的 @[说者] 面部」。区分机身移动、变焦和移焦。换机位沿用世界空间中的地标和光源，过轴有可见依据。
    - `[Action and performance]` 按初态、触发、接触或受力、结果和反应写连续的画面内容。多人交互中，开口、转头、伸手、受力等关键动作使用与对白同一套 `@[角色]` 引用，写明作用对象及接触点。佩戴物随身体运动，用肢体作动作主语，例如「右前臂搭膝，手镯仍戴在右腕」；只有分镜明确安排摘下、松开或交接时才改变物件状态。短促动作给明确的完成时刻，以即时反应、下一句对白或切镜接住结果。按照自然语速和走位安排同时发生的表演，换镜续接已发生的相位。切入本镜时写清当前声源和听者反应，必要时在发声前自然移开手，除非定稿要求遮挡。
+     For an impulsive impact, let the reach or wind-up flow directly into contact. If contact is split across angles, cut on motion and carry the impact sound or response into the next beat.
    - `[Spoken dialogue]` 该镜开始发声时才写。先写发声窗口和实际声源，再用 `@[角色]{原话}` 或 `{原画外音}` 逐字保留定稿发声。同一句跨镜时，后一镜只描述声源延续、可见人物口型与听者反应。
    - `[Environmental response and sound]` 写现场底声、动作音、呼吸和道具音的来源。画外声交代方位及人物能否听见，跨切声桥交代提前进入、延续和收止的时机。按现场状态保留应有的底声和动作音。
 6. `Total duration and ending:` 复核镜头覆盖本段时长、末句有足够的发声时间，并交代最后一帧的动作进度、朝向和物件状态。片尾原定有静默余量时保留。
@@ -105,7 +107,7 @@ protected: false
 {% if segment_storyboards %}
 同场接续时，把前段末态写成本段开场的已成立事实，再推进一个新动作。若原分镜指定承接半秒，沿用它的机位高度、人物站位、接触点和声桥；跳时或换场则沿用定稿指定的转场方式。只读衔接参考供确定状态，前后段的台词和行动留在各自段落。
 
-遇到失衡、踩空或下坠，动作栏给出能看见的失去支撑证据，例如脚底离地、手滑脱或视野内身体相对地标下沉。主观机位可以用视野下缘的手脚和固定地标呈现身体运动。进入后一镜时沿用同一运动方向，及时完成落点并留出已定的反应时间。
+For a fall, keep the support or edge, the body's change in height and the landing spatially related. Show the loss of support with a foot, slipping grip or visible drop against a fixed landmark. Carry the motion into the next shot and leave the planned reaction time. For a failed retry, show the new contact after the earlier effect has settled and hold the inert state through the character's immediate reaction.
 
 例如前段结束时纸袋已从右手交接到对方左手，袋底仍受托。下一段可以从近景看见该左手托住袋底，再接右手松开。原分镜没有再次交袋的拍点，就保持这次接触的进度。采用实际分镜中的时间、镜号和持物手。
 

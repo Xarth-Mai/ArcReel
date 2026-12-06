@@ -11,9 +11,12 @@ Use `mcp__arcreel__generate_narration_audio({"script": "episode_1.json"})` to fi
 
 Poll `generation_batch` at `poll_after_seconds` until `done: true`. If interrupted, recover the existing batch and check `list_active_tasks` before filling gaps. Narration and video generation are independent.
 
+Read the approved script to identify who owns each voice-over. For a character's inner thoughts, use the same chosen TTS voice as their character sample and keep the on-screen mouth closed. For a separate narrator, choose a voice that fits the story and its delivery. Project TTS has one active voice: when different voices are needed, submit the matching units under each voice separately and verify the generated audio, keeping the spoken words and pauses intact. Retain enough space for the line and keep dialogue, effects and room tone intelligible underneath.
+
 ## Adopt a character voice
 
 1. With permission for the paid generation, call `generate_character_voice_sample`. It returns `task_id` with `confirmed=false` and makes no change to the character's bound reference.
 2. After explicit approval of the heard sample, call `confirm_character_voice_sample` with `character_name` and `task_id`. To use it in video, set `character_voice_binding: "reference_audio"` through `patch_project`.
+3. Build the voice roster before the first dialogue batch. Reuse each base character's adopted clip for alternate looks and subsequent episodes. Check the provider's per-request cap against actual speakers, and use the final prompt preview to verify which audio references each unit will send.
 
 Handle failures per unit using `problem.code` and `problem.action`. `narration_delivery_post_production` requires an authorized switch to TTS before generating. For `narration_tts_*`, look up valid capability and update the authorized settings before retrying.

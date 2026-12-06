@@ -249,7 +249,7 @@ def _render_voice_declarations(
         parts: list[str] = []
         if name in audio_no:
             parts.append(
-                f"Use @音频{audio_no[name]} for voice only (timbre, pace and emotion); speak the scripted words."
+                f"Use @音频{audio_no[name]} for voice only (timbre, pace, emotion). Follow scripted words."
                 if english
                 else f"台词音色参考 @音频{audio_no[name]}，只取音色、语速与情绪，台词以正文为准"
             )

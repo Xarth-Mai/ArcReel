@@ -75,11 +75,12 @@ from lib.script.reference_video.request_projection import (
     resolve_reference_assets,
 )
 from lib.script.script_models import get_generated_assets, is_pending_authoring
-from lib.script.storyboard_sequence import StoryboardImageUnavailable
+from lib.script.storyboard_sequence import StoryboardImageUnavailable, segment_storyboards_enabled
 from lib.speech.speech_composition import SpeechAdmission, SpeechAdmissionError, require_script_unit_admitted
 from lib.video_runtime.resolution import read_video_facts_pair, read_video_request_facts
 from server.services.admission.cost_estimation import quote_video_request
 from server.services.admission.reference_admission import reference_admission_problems
+from server.services.admission.reference_prompt_preview import reference_prompt_preview_facts
 from server.services.tasks.video_caps import (
     AudioSwitchConflict,
     assert_audio_switch_supported,
@@ -702,6 +703,25 @@ async def admit_reference_video_batch(
                 )
             )
             continue
+        if segment_storyboards_enabled(project) and not projection.blocking_problems:
+            preview = await asyncio.to_thread(
+                reference_prompt_preview_facts,
+                project=project,
+                unit=unit,
+                project_path=project_path,
+                projection=projection,
+            )
+            if code := preview["unavailable"]:
+                tickets.append(
+                    refused_ticket(
+                        unit_id,
+                        code=code,
+                        detail=code,
+                        action=GenerationAction.FIX_INPUT,
+                        params=preview["unavailable_params"],
+                    )
+                )
+                continue
         tickets.append(await _reference_ticket(projection))
 
     return BatchAdmission(
