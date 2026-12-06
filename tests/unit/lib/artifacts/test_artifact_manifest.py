@@ -37,7 +37,7 @@ def test_formal_input_selection_retains_identity_for_the_provider_recheck() -> N
     claims = []
 
     class _Resolver:
-        def resolve_usable_entry(self, _key, *, artifact_path):
+        def resolve_usable_entry(self, _key, *, artifact_path, require_current=False):
             return ArtifactManifestEntry(artifact_path=artifact_path, basis_digest="selected")
 
         def artifact_content_digest(self, _artifact_path):

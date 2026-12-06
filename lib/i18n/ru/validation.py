@@ -455,6 +455,7 @@ MESSAGES = {
     "draft_violation_dialogue_rewritten": "{label}: реплика {index} переписана ({before} → {after}). При написании промптов сохраняйте реплики дословно.",
     "draft_violation_shot_markers_changed": "Метки кадров в {label} изменились ({before} → {after}). Сохраните утверждённые номера, время и порядок кадров.",
     "draft_violation_shot_timeline_invalid": "Некорректное время склейки кадра {number} в {label}. Начните с 00:00.000 и укажите последующие склейки по возрастанию до конца сегмента ({duration} с).",
+    "draft_violation_storyboard_references_changed": "Промпт для {label} изменил референсы раскадровки. Сохраните все визуальные референсы утверждённого плана кадров.",
     "draft_violation_v3_sections_invalid": "Добавьте в {label} все разделы V3 в указанном порядке: {sections}.",
     "draft_violation_v3_shots_missing": "В разделе SHOT EXECUTION в {label} нет покадрового описания.",
     "draft_violation_v3_shot_fields_missing": "В кадре {number} в {label} отсутствуют: {fields}.",

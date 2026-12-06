@@ -91,4 +91,4 @@ def test_generate_script_skill_pins_the_author_prompts_contract() -> None:
     assert f"`{overwrite_code}`" in section
     with pytest.raises(ValidationError):
         GenerateEpisodeScriptRequest.model_validate({"episode_id": 1, "scope": "all"})
-    assert "scope" not in md
+    assert not re.search(r"`scope(?:`|:)", section)

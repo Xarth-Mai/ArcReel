@@ -147,22 +147,12 @@ def test_edit_step_names_the_registered_timeline_tool() -> None:
     assert "mcp__arcreel__manage_timeline" in content
 
 
-def _forbids_force(line: str) -> bool:
-    """这一行点名 force 的分句都带否定词，且至少有一处。"""
-    force_clauses = [clause for clause in re.split(r"[，,；;。！？!?]", line) if "force" in clause]
-    return bool(force_clauses) and all(
-        any(negation in clause for negation in ("不", "勿", "禁止", "别")) for clause in force_clauses
-    )
-
-
 def test_generate_video_waits_on_the_durable_batch_without_forcing_completed_targets() -> None:
     content = _reference(VIDEO_SKILL)
 
     assert "get_generation_batch" in content
     assert "poll_after_seconds" in content
-    assert any("在途" in line and _forbids_force(line) for line in content.splitlines()), (
-        "generate-video skill 未写明已有在途任务时不自动 force 重做"
-    )
+    assert re.search(r"do not set `force: true` while the target is in flight", content)
 
 
 def test_preexisting_tasks_use_bounded_plan_polling() -> None:

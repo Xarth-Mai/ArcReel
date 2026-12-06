@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[2]
 PROFILE = REPO / "agent_runtime_profile"
 REVIEWER = PROFILE / ".claude/agents/review-images.md"
 IMAGE_REVIEW_REFERENCE = PROFILE / ".claude/skills/generate-assets/references/image-review.md"
-CHECKPOINT = "审核检查点：审图"
+CHECKPOINTS = {"generate-assets": "Review assets", "generate-storyboard": "Review images"}
 
 
 def _section(text: str, heading: str) -> str:
@@ -56,23 +56,15 @@ def test_reviewer_batches_by_the_per_call_image_limit() -> None:
 @pytest.mark.parametrize("skill", ["generate-assets", "generate-storyboard"])
 def test_generation_checkpoint_dispatches_the_reviewer_and_respects_repair_authorization(skill: str) -> None:
     text = (PROFILE / ".claude/skills" / skill / "SKILL.md").read_text(encoding="utf-8")
-    checkpoint = _section(text, CHECKPOINT)
-    workflow = _section(text, "工作流程")
-
+    checkpoint = _section(text, CHECKPOINTS[skill])
     assert f"`{_reviewer_name()}`" in checkpoint
-    assert f"「{CHECKPOINT}」" in workflow
-    for part in ("授权范围内", "超出", "AskUserQuestion", "用户确认前暂停对应操作"):
-        assert part in checkpoint, part
+    assert "authoriz" in checkpoint
+    assert "AskUserQuestion" in checkpoint
 
 
-def test_workflow_image_stages_route_to_the_generation_checkpoint() -> None:
-    """编排流程里资产图与分镜图生成完，也走同一个审核检查点，而不是只把生成摘要交给用户。"""
-
+def test_workflow_preserves_native_review_for_assets_and_conventional_boards() -> None:
     text = (PROFILE / ".claude/skills/video-workflow/SKILL.md").read_text(encoding="utf-8")
-    for stage in (
-        "4. `generate_asset_sheets`：本集资产图",
-        "5. `generate_storyboards` / `generate_grid`：分镜图与多宫格",
-    ):
-        section = _section(text, stage)
-        assert f"`{_reviewer_name()}`" in section, stage
-        assert f"「{CHECKPOINT}」" in section, stage
+    stage = _section(text, "Generate assets and boards")
+    assert "../generate-assets/SKILL.md#review-assets" in stage
+    assert "Conventional boards use read-only image review" in stage
+    assert "Segment boards proceed when the full image is saved" in stage

@@ -225,7 +225,7 @@ class TestEditImageValidation:
                 comparisons.append((key, artifact_path))
                 return ArtifactComparison(status=ArtifactStatus.MISSING, artifact_path=artifact_path)
 
-            def resolve_usable_entry(self, key, *, artifact_path):
+            def resolve_usable_entry(self, key, *, artifact_path, require_current=False):
                 self.compare(key, artifact_path=artifact_path)
                 return
 

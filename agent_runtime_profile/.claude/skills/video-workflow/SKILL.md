@@ -5,7 +5,7 @@ description: Run ArcReel production end to end for drama, narration, and adverti
 
 # ArcReel production workflow
 
-Read `get_workflow_plan`, perform `next_action` or an authorized operation admitted by `status.operations`, verify the result, and refresh the plan. Advance independent units as soon as their required inputs are ready. Pause for explicit review, consent, or a decision outside the authorized scope.
+Read `mcp__arcreel__get_workflow_plan`, perform `next_action` or an authorized operation admitted by `status.operations`, verify the result, and refresh the plan. Advance independent units as soon as their required inputs are ready. Pause for explicit review, consent, or a decision outside the authorized scope.
 
 ## Host and tool contracts
 
@@ -30,7 +30,7 @@ Use the internal episode ID from `next_action.args.episode_id` or `status.target
 Ads and short-form projects follow their own route. For other projects:
 
 - During `collect_project_input`, confirm `content_mode` and `generation_mode`, which are locked after creation. Use `upload_source` or the Web UI for `role: "whole_source"`. Add `source_kind: "screenplay"` for a finished drama script. Register pre-split episodes verbatim with `role: "episode"`, outside episode splitting. Use `manage_episode` to create, reorder, delete, or start a blank script.
-- On `reset_episode_planning`, use the action arguments. Omitting `episode_id` resets all eligible plans. For consumed episodes, show affected content and obtain approval before adding `confirm_consumed: true`.
+- On `reset_episode_planning`, use `mcp__arcreel__reset_episode_planning` with the action arguments. Omitting `episode_id` resets all eligible plans. For consumed episodes, show affected content and obtain approval before adding `confirm_consumed: true`.
 - Before `plan_episodes`, verify the source language against the actual text. Apply explicit user settings first; resolve mismatches with `patch_project`. `episode_target_units` takes precedence over the estimate from `episode_target_duration`. Either may be omitted. Pass the user's instructions verbatim on every batch, since they are not persisted. The server reads whole-source files in order.
 - Show each episode title, hook, and boundary excerpts during batch review unless fully autonomous production was authorized. Reset from the earliest affected episode when adjusting boundaries, and save project-wide preferences before replanning.
 
@@ -45,14 +45,14 @@ Use supplied scripts and reference material as input and stop at the requested d
 
 ### Native planning actions
 
-- `prepare_script_plan` uses the action's `episode_id`, `script_plan_kind` and `required_artifact`. Run `generate_script_plan`, read `new_assets`, and revise through `get_script_plan_content` and `patch_script_plan`. Complete a provided `expected_stale_script_plan_revision` via `complete_script_plan_rebuild`.
+- `prepare_script_plan` uses the action's `episode_id`, `script_plan_kind` and `required_artifact`. Run `generate_script_plan`, read `new_assets`, and revise through `get_script_plan_content` and `patch_script_plan`. Complete a provided `expected_stale_script_plan_revision` via `mcp__arcreel__complete_script_plan_rebuild`.
 - Use `get_script_plan_content` and `patch_script_plan` when a revision to a saved plan is requested. Fix the shot or asset that owns the decision before drawing the board.
 - `confirm_script_plan` requires explicit confirmation of the plan and `new_assets` for all structured script types. Set asset decisions with `set_new_assets`. For `script_overwrite_required`, report the loss list before passing the approved `overwrite_revision`.
-- For `generate_script` or `author_prompts`, use [generate-script](../generate-script/SKILL.md). The default fills pending work. After confirmation, edit the formal script via `get_episode_script` and `patch_episode_script`. Edit drama `utterances` or `source_text`, narration `novel_text`, or reference-video `text` or `source_text` as appropriate.
+- For `generate_script` or `author_prompts`, use [generate-script](../generate-script/SKILL.md). The default fills pending work. After confirmation, edit the formal script via `mcp__arcreel__get_episode_script` and `mcp__arcreel__patch_episode_script`. Edit drama `utterances` or `source_text`, narration `novel_text`, or reference-video `text` or `source_text` as appropriate.
 
 ## Generate assets and boards
 
-For `generate_asset_sheets`, call `generate_assets` with the episode ID to fill missing referenced sheets, including product and derivative sheets. Empty asset categories are valid. Report per-ID outcomes and supply missing descriptions before retrying. Use the [asset review](../generate-assets/SKILL.md#review-assets) for successful renders.
+For `generate_asset_sheets`, call `mcp__arcreel__generate_assets({"episode_id": N})` to fill missing referenced sheets, including product and derivative sheets. Empty asset categories are valid. Report per-ID outcomes and supply missing descriptions before retrying. Use the [asset review](../generate-assets/SKILL.md#review-assets) for successful renders.
 
 For `generate_storyboards`, use the native queue and only name affected boards when repairing. Follow [product fidelity](references/ad-mode.md#商品保真检查分镜图--参考生视频前) in ad projects. For `generate_grid`, omit `scene_ids` to fill missing grids. Show the combined result before explicitly authorized `split_grids`. Use `list_grids`, `regenerate_grid`, or `restore_resource_version` when needed. A `grid_storyboard` toggle does not invalidate old conventional boards; name the IDs when regenerating them in a new layout. Conventional boards use read-only image review. Segment boards proceed when the full image is saved.
 
@@ -60,7 +60,7 @@ For `generate_storyboards`, use the native queue and only name affected boards w
 
 Use [production delivery](references/production-delivery.md). Approved independent units may proceed in a preflighted group. For a continuous action, review the shortest set of complete units that covers it; only direct dependencies wait for the actual prior ending. Obtain sample approval only when the user requests it.
 
-For `repair_video_units` or `patch_episode_script`, read the script or provided `base_revision` and submit one focused patch. Admit each chosen batch before submitting. For `confirm_request_duration` show `admission.confirmation.tiers[]` and reuse the approved `confirmed_request_durations`. For `blocked`, resolve the named issue and rerun that submitted target set. An authorized named redo uses `target.scope: "selected"` and `force: true`. An empty request uses `target.scope: "episode"` and fills gaps. Use explicit independent selected batches in `generate-video` without forcing approved units. Report outcomes and recover downloads using the [generation contract](references/generation-results.md).
+For `repair_video_units` or `patch_episode_script`, read the script or provided `base_revision` and submit one focused patch. Admit each chosen batch before submitting. For `confirm_request_duration` show `admission.confirmation.tiers[]` and reuse the approved `confirmed_request_durations`. For `blocked`, resolve the named issue and rerun that submitted target set. For an authorized named redo, call `mcp__arcreel__generate_videos({"script": script_filename, "target": {"scope": "selected", "ids": requested_ids}, "force": true})`, using the script filename from the plan. An empty request uses `target.scope: "episode"` and fills gaps. Use explicit independent selected batches in `generate-video` without forcing approved units. Report each unit as `succeeded`, `failed`, or `blocked` and recover downloads using the [generation contract](references/generation-results.md).
 
 At `create_edit_timeline`, fill missing TTS with `generate_narration_audio` if `plan.status.artifacts.audio.missing_ids` is nonempty. A TTS setting authorizes filling missing audio; specify `segment_ids` to redo stale audio. Create the timeline with `manage_timeline({"action": "create", "from": "script", "episode": target.episode, "name": "完整版"})`, then follow [edit-video](../edit-video/SKILL.md).
 

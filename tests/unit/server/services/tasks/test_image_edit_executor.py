@@ -670,7 +670,7 @@ class TestExecuteImageEditTask:
                 )
                 return ArtifactComparison(status=claim_status, artifact_path=artifact_path, blocker=blocker)
 
-            def resolve_usable_entry(self, key, *, artifact_path):
+            def resolve_usable_entry(self, key, *, artifact_path, require_current=False):
                 comparison = self.compare(key, artifact_path=artifact_path)
                 if comparison.status is ArtifactStatus.BLOCKED:
                     assert comparison.blocker is not None
@@ -760,7 +760,7 @@ class TestExecuteImageEditTask:
                 )
                 return ArtifactComparison(status=self.status, artifact_path=artifact_path, blocker=blocker)
 
-            def resolve_usable_entry(self, key, *, artifact_path):
+            def resolve_usable_entry(self, key, *, artifact_path, require_current=False):
                 comparison = self.compare(key, artifact_path=artifact_path)
                 if comparison.status is ArtifactStatus.BLOCKED:
                     assert comparison.blocker is not None

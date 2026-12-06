@@ -1858,6 +1858,7 @@ class ScriptGenerator:
                             f"{label} 的执行稿改变了整板参考资产，请保留正式分镜的全部画面引用",
                             code="storyboard_references_changed",
                             label=label,
+                            params={"label": label},
                         )
                     merged["storyboard_plan"] = {
                         "text": plan_text,

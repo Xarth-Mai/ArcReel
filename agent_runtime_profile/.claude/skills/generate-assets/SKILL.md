@@ -31,6 +31,6 @@ Check gaps and reuse existing valid images before submitting. For `asset_origina
 
 ## Review assets
 
-For generated sheets use the existing read-only `review-images` agent in groups of at most 20 of the same type, or `inspect_images` from an external host. Pass asset names, type, and the user's concerns. Inspect small follow-ups directly. When multiple sheets establish the same entrance, contact, or action, inspect them together. Preserve approved assets and recheck localized fixes. Ask for requested manual review or out-of-scope choices via `AskUserQuestion`.
+For generated sheets use the existing read-only `review-images` agent in groups of at most 20 of the same type, or `inspect_images` from an external host. Pass asset names, type, and the user's concerns. Inspect small follow-ups directly. When multiple sheets establish the same entrance, contact, or action, inspect them together. Preserve approved assets and recheck localized fixes. Ask for requested manual review or changes outside the current authorization via `AskUserQuestion`.
 
 Keep character face, hair, clothes, accessories, and proportions stable. Check that scene landmarks and light support the shot. Check prop material, contact and state. A product image preserves printed people on packaging without showing live hands or models. For a local correction use `edit_images`; it does not change the stored description. For a different composition or design, first update `description` with `patch_project`, then regenerate the named asset.

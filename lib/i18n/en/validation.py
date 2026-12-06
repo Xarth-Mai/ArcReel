@@ -460,6 +460,7 @@ MESSAGES = {
     "draft_violation_dialogue_rewritten": "{label}: dialogue {index} was rewritten ({before} → {after}). Prompt authoring must preserve dialogue verbatim.",
     "draft_violation_shot_markers_changed": "Shot markers changed in {label} ({before} → {after}). Keep the approved shot numbers, times, and order.",
     "draft_violation_shot_timeline_invalid": "Shot {number} in {label} has an invalid cut time. Start at 00:00.000 and place subsequent cuts in increasing order before the segment ends ({duration}s).",
+    "draft_violation_storyboard_references_changed": "The execution prompt for {label} changed the storyboard assets. Keep all visual references from the confirmed shot plan.",
     "draft_violation_v3_sections_invalid": "Include the V3 sections in order in {label}: {sections}.",
     "draft_violation_v3_shots_missing": "The SHOT EXECUTION section in {label} has no shots.",
     "draft_violation_v3_shot_fields_missing": "Shot {number} in {label} is missing: {fields}.",

@@ -343,6 +343,7 @@ MESSAGES = {
     "draft_violation_dialogue_rewritten": "{label} 的第 {index} 条台词被改写（{before} → {after}）。提示词编写须逐字保留台词",
     "draft_violation_shot_markers_changed": "{label} 的镜头标记发生变化（{before} → {after}）。请保留定稿的镜号、时点和顺序",
     "draft_violation_shot_timeline_invalid": "{label} 的第 {number} 镜切点无效。从 00:00.000 起算，后续切点递增且早于本段结束（{duration} 秒）",
+    "draft_violation_storyboard_references_changed": "{label} 的执行稿改变了整板参考资产，请保留正式分镜的全部画面引用",
     "draft_violation_v3_sections_invalid": "{label} 请按顺序写齐 V3 小节：{sections}",
     "draft_violation_v3_shots_missing": "{label} 的 SHOT EXECUTION 缺少逐镜正文",
     "draft_violation_v3_shot_fields_missing": "{label} 的第 {number} 镜缺少：{fields}",

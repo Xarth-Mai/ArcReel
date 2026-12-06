@@ -468,6 +468,7 @@ MESSAGES = {
     "draft_violation_dialogue_rewritten": "{label}: lời thoại {index} bị viết lại ({before} → {after}). Viết lời nhắc phải giữ nguyên lời thoại.",
     "draft_violation_shot_markers_changed": "Mốc cảnh quay trong {label} đã thay đổi ({before} → {after}). Hãy giữ nguyên số thứ tự, thời điểm và trình tự đã duyệt.",
     "draft_violation_shot_timeline_invalid": "Điểm cắt của cảnh quay {number} trong {label} không hợp lệ. Bắt đầu từ 00:00.000 và đặt các điểm cắt tiếp theo theo thứ tự tăng dần trước khi đoạn kết thúc ({duration} giây).",
+    "draft_violation_storyboard_references_changed": "Lời nhắc thực thi của {label} đã thay đổi tài nguyên bảng phân cảnh. Hãy giữ mọi tham chiếu hình ảnh từ kế hoạch cảnh quay đã xác nhận.",
     "draft_violation_v3_sections_invalid": "Trong {label}, hãy viết đủ các mục V3 theo thứ tự: {sections}.",
     "draft_violation_v3_shots_missing": "Phần SHOT EXECUTION trong {label} thiếu nội dung theo từng cảnh quay.",
     "draft_violation_v3_shot_fields_missing": "Cảnh quay {number} trong {label} thiếu: {fields}.",
