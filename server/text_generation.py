@@ -100,7 +100,7 @@ from lib.script.script_plan_validation import (
 )
 from lib.script.script_skeleton import resolve_kind_items
 from lib.script.storyboard_mentions import render_storyboard_mention_warnings, storyboard_mention_warnings
-from lib.script.storyboard_sequence import segment_storyboards_enabled
+from lib.script.storyboard_sequence import segment_prompt_limit, segment_storyboards_enabled
 from lib.workflow.operation_admission import (
     AdmissionReason,
     OperationAdmission,
@@ -954,6 +954,7 @@ async def fetch_reference_split_caps(
     max_refs = with_ref_facts.max_reference_images
     if has_board and max_refs is not None:
         max_refs = max(0, max_refs - 1)
+    snapshot = with_ref_facts.request_snapshot
     return ReferenceSplitCaps(
         default_duration=default if default in unit_durations else None,
         durations=unit_durations,
@@ -968,6 +969,9 @@ async def fetch_reference_split_caps(
             if isinstance(without_ref_facts, VideoRequestFacts)
             else None
         ),
+        max_prompt_chars=segment_prompt_limit(snapshot.effective.get("max_prompt_chars") if snapshot else None)
+        if has_board
+        else None,
     )
 
 
@@ -1160,6 +1164,7 @@ async def generate_reference_script_plan(
             text_supported_durations=split_caps.text_durations,
             max_duration=split_caps.max_duration,
             max_reference_images=split_caps.max_refs,
+            max_prompt_chars=split_caps.max_prompt_chars,
             reference_max_speakers=split_caps.voice.planning_speaker_limit,
             text_max_speakers=split_caps.text_voice.planning_speaker_limit
             if split_caps.text_voice is not None

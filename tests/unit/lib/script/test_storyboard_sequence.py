@@ -2,14 +2,61 @@ from pathlib import Path
 
 import pytest
 
+from lib.references.reference_catalog import build_reference_catalog
 from lib.script.storyboard_sequence import (
     build_storyboard_dependency_plan,
     get_storyboard_items,
     resolve_previous_storyboard_path,
+    same_segment_storyboard_location,
+    segment_storyboard_frame_text,
 )
 
 
 class TestStoryboardSequence:
+    def test_storyboard_still_inherits_only_the_single_missing_location(self):
+        catalog = build_reference_catalog(
+            {"scenes": {"Hall": {}}, "characters": {"Courier": {}, "Guard": {}}, "props": {"Key": {}}}
+        )
+        plan = "[Shot 1]\n本镜参考：@[Hall]、@[Courier]、@[Guard]、@[Key]\n故事板定格：Close on @[Courier]."
+
+        panels = segment_storyboard_frame_text(plan, catalog=catalog)
+
+        assert "@[Hall]" in panels
+        assert "@[Courier]" in panels
+        assert "@[Guard]" not in panels
+        assert "@[Key]" not in panels
+
+    def test_board_location_uses_the_shots_at_the_edit_boundary(self):
+        project = {"scenes": {"Hall": {}, "Cave": {}}}
+        previous = {"text": "[Shot 1]\n@[Hall]\n[Shot 2]\n@[Cave]"}
+
+        assert not same_segment_storyboard_location(previous, {"text": "[Shot 1]\n@[Hall]"}, project)
+        assert same_segment_storyboard_location(previous, {"text": "[Shot 1]\n@[Cave]"}, project)
+        assert same_segment_storyboard_location(previous, {"text": "[Shot 1]\nClose on a hand."}, project)
+
+    def test_v3_edit_without_saved_stills_projects_only_per_shot_visuals(self):
+        v3 = """summary: Later, the cup breaks.
+retention_analysis: @[offscreen voice] never appears.
+SHOT EXECUTION
+[Shot 1] At 00:00.000, [D3]
+本镜参考：@[runner]、@[cup]
+[Composite camera move] Profile with the table edge in view.
+[Action and performance] The runner lifts the cup off the table.
+[Environmental response and sound] A knock.
+[Shot 2] At 00:02.000, [D4]
+[Composite camera move] Stay on the runner's hands.
+[Action and performance] The runner holds the intact cup against their chest.
+[Spoken dialogue] Keep it safe.
+Total duration and ending: Cut on the knock.
+"""
+        assert segment_storyboard_frame_text(v3) == (
+            "[Shot 1]\n本镜参考：@[runner]、@[cup]\n"
+            "[Composite camera move] Profile with the table edge in view.\n"
+            "[Action and performance] The runner lifts the cup off the table.\n\n"
+            "[Shot 2]\n[Composite camera move] Stay on the runner's hands.\n"
+            "[Action and performance] The runner holds the intact cup against their chest."
+        )
+
     def test_resolve_previous_storyboard_path_respects_first_item_and_segment_break(self, tmp_path: Path):
         project_path = tmp_path / "demo"
         (project_path / "storyboards").mkdir(parents=True)

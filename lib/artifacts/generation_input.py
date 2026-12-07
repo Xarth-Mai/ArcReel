@@ -63,8 +63,10 @@ from lib.references.reference_catalog import ReferenceCatalog, build_reference_c
 from lib.script.storyboard_sequence import (
     find_storyboard_item,
     get_storyboard_items,
+    same_segment_storyboard_location,
     segment_storyboard_frame_text,
     segment_storyboard_grid,
+    segment_storyboard_locations,
     segment_storyboard_plan_text,
     segment_storyboard_scene_indices,
     segment_storyboard_shot_count,
@@ -371,7 +373,7 @@ def storyboard_image_input(
 
         text = segment_storyboard_plan_text(item)
         visual_text = "\n".join(strip_speech_marks(line) for line in text.splitlines())
-        panels = segment_storyboard_frame_text(visual_text)
+        panels = segment_storyboard_frame_text(visual_text, catalog=catalog)
         refs, missing = derive_references_from_text(panels, dict(project), catalog=catalog)
         for ref in refs:
             if ref.type == "product":
@@ -385,16 +387,30 @@ def storyboard_image_input(
         staging = ""
         if scene_index is not None:
             scene = script["direction"]["scenes"][scene_index]
-            if isinstance(scene.get("staging"), str) and scene["staging"].strip():
+            opening = items[scene_indices.index(scene_index)]
+            shared_set = segment_storyboard_locations(opening, project, shot_index=0)
+            panel_sets = segment_storyboard_locations(item, project)
+            if (
+                isinstance(scene.get("staging"), str)
+                and scene["staging"].strip()
+                and (not shared_set or panel_sets <= shared_set)
+            ):
                 staging = (
-                    "Shared scene staging. Use it for geography, camera axis and motivated lighting. "
-                    "Each panel sets its own visible action and prop state.\n" + scene["staging"].strip() + "\n"
+                    "Shared staging applies only to the physical set of each panel. For a cutaway or flashback, "
+                    "use the named location's geography and light. Each panel sets its visible action and prop state.\n"
+                    + scene["staging"].strip()
+                    + "\n"
                 )
-            if index > 0 and scene_indices[index - 1] == scene_index and not item.get("segment_break"):
+            if (
+                index > 0
+                and scene_indices[index - 1] == scene_index
+                and not item.get("segment_break")
+                and same_segment_storyboard_location(items[index - 1], item, project)
+            ):
                 assembly.add_previous_storyboard(items[index - 1], id_field=id_field, episode=episode)
                 if any(ref.visual.role == PREVIOUS_STORYBOARD_ROLE for ref in assembly.references):
                     staging += (
-                        "The final reference image is the preceding board. Use its last panel for the incoming "
+                        "The final reference image is the preceding board. Use its last shot panel for the incoming "
                         "light direction, exposure, palette and spatial orientation. Draw only the new panels.\n"
                     )
         shots = segment_storyboard_shot_count(panels)
@@ -405,12 +421,13 @@ def storyboard_image_input(
         )
         prompt = (
             f"Direct one 16:9 cinematic contact sheet, {columns} 列 × {rows} 行, with {shots} shot panels "
-            "in left-to-right, top-to-bottom order. Use thin white rounded borders on black and leave spare cells empty. "
+            "in left-to-right, top-to-bottom order. Use thin white rounded borders and fill every spare cell solid black. "
             "Compose for the target shot aspect ratio inside each panel.\n"
-            "Shot design — read the sequence as a scene. Make the beat legible through the focal subject, "
-            "foreground and background, eye trace and the actor's weight, hands or expression. Use the selected "
-            "instant to resolve camera intent and keep off-screen characters and props off screen. For a close-up "
-            "of a held or worn prop, keep its contact with the hand or body visible at the correct scale.\n"
+            "Draw the decisive instant of each shot. Use the specified camera and focal plane to show only "
+            "the visible cast, their eye trace, expression and weight. For a transfer, keep the object's identifiable "
+            "source, the acting hand and its receiver spatially distinct when they carry the beat. Before a reveal, "
+            "draw the visible carrier or cover. Show the revealed object in its specified panel, with the new pose or "
+            "custody. Include enough of the sleeve or body to identify the owner of a worn prop.\n"
             "Visual development — cast references set identity and wardrobe, location references set geography "
             "and surfaces, and prop references set shape and scale. Keep a shared set layout, practical light "
             "direction, color temperature, exposure and shadow softness across the angles. Change them only "

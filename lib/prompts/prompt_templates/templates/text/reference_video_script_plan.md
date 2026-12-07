@@ -31,6 +31,7 @@ slots:
   speech_unit: 阅读单位量词（字 / 词）
   max_duration: 单次生成的时长上限（秒）
   max_reference_images: 单个视频单元的参考图上限；不限时传 null
+  max_prompt_chars: 整板视频送模正文字符上限；其他路线传 null
   max_speakers: 两桶相同时的单个视频单元说话人数上限；不约束或两桶不同时传 null
   reference_max_speakers: 两桶不同时带可用参考图的视频单元的说话人数上限；不约束或两桶相同时传 null
   text_max_speakers: 两桶不同时无可用参考图的视频单元的说话人数上限；不约束或两桶相同时传 null
@@ -51,6 +52,7 @@ protected: false
 - 输出使用 {{ target_language }}，JSON 键名保持英文。每个镜头填原始编号 `number`（例如 D7 填 7）、段内起点 `start_ms`、定格 `frame`、入画资产名列表 `references`。首镜从 0 开始，后续切点按可演时长递增，最后一镜也留足时长。发声顺序、原字和说话人由导演正文传入。
 - `duration_seconds` 是供应商一次生成的素材时长，选能放下完整表演和必要剪辑余量的最短可行档位（{{ durations }}）。单个镜头可短于最低生成档。给关键对白自然语速、换气和听者反应，参考 {{ speech_rate }} {{ speech_unit }}/秒。短镜与同步表演留在同一事件内，优先保护动作结果和声音收尾；只有必要表演确实放不下才升档或在自然交接点拆组。档位产生的多余时间留在可裁切的起尾，表演及时起止。
 - 定每个切点前，把必须依次发生的动作、结果反应和读字时间相加，可并行的动作与声音共享时间。若一个镜头要从失去支撑演到落地，再等角色完成一次新尝试，逐步留够时间；需要让观众读完的文字也给停留时间。发现已确认镜头需要改变因果或镜序时，交回导演规划修正。
+{% if max_prompt_chars %}The final execution prompt has a {{ max_prompt_chars }} character ceiling including attachment, sound and style bindings. Estimate the authored English shot blocks and exact dialogue against an approximate {{ max_prompt_chars * 65 // 100 }} character writing budget per unit. Pack simple adjoining shots together. If a group of dense shots cannot fit without losing a cause, contact, reaction or line, split at a readable handoff. Preserve the director's shot order and screen time.{% endif %}
 {% if episode_target_duration %}本集目标约 {{ episode_target_duration }} 秒，口径为剪辑实际使用的时长。核对已确认导演稿的有效镜长与执行档位余量，镜序和对白仍以已确认正文为准。{% endif %}
 - 现场对白和后期独白走不同音轨，同一生成单元只能有一种发声。按各镜所列的自然发声秒数给前后句留够间隔，补足动作与换气，再决定单元边界。最长档只是允许值，余量不会自动补回前面镜头里被截短的对白。
 {% if duration_tiers %}

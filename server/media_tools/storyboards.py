@@ -26,7 +26,6 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.project.resource_paths import resource_relative_path
 from lib.script.script_models import resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton
-from lib.script.storyboard_sequence import segment_storyboards_enabled
 from server.media_tools.context import (
     GenerationToolValue,
     RequestedIds,
@@ -140,9 +139,7 @@ async def generate_storyboards(
 
         project_dir, project_data, script, episode = await run_sync_transaction(load_inputs)
         image_limit = await reference_image_limit(scope.project_name, project_data, project_dir)
-        previous_ids = planned_previous_storyboard_ids(
-            script, segment_ids, segment_board=segment_storyboards_enabled(project_data)
-        )
+        previous_ids = planned_previous_storyboard_ids(script, segment_ids, project=project_data)
         active_ids = await active_storyboard_ids(
             services.queue,
             project_name=scope.project_name,

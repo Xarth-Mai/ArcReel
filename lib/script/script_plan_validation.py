@@ -124,6 +124,7 @@ class ReferenceSplitCaps(NamedTuple):
     max_refs: int | None
     voice: VoiceRenderSettings
     text_voice: VoiceRenderSettings | None
+    max_prompt_chars: int | None = None
 
     def tiers_for(self, *, has_references: bool) -> list[int]:
         """该引用状态下的生效档位。"""

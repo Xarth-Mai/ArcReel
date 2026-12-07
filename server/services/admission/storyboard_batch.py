@@ -75,6 +75,7 @@ from lib.script.storyboard_sequence import (
     StoryboardImageUnavailable,
     build_storyboard_dependency_plan,
     get_storyboard_items,
+    same_segment_storyboard_location,
     segment_storyboard_scene_indices,
     segment_storyboards_enabled,
 )
@@ -319,7 +320,8 @@ def plan_storyboard_image_batch(
                 "segment_break": bool(item.get("segment_break"))
                 or index == 0
                 or scene_indices[index] is None
-                or scene_indices[index] != scene_indices[index - 1],
+                or scene_indices[index] != scene_indices[index - 1]
+                or not same_segment_storyboard_location(items[index - 1], item, project),
             }
             for index, item in enumerate(items)
         ]

@@ -10,6 +10,7 @@ import base64
 import json
 from collections.abc import Generator
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -20,6 +21,7 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from arcreel_market_core.endpoint_definition import AssetData
 from lib.billing.ledger import Ledger
 from lib.config.resolver import ConfigResolver
 from lib.config.service import ConfigService
@@ -32,7 +34,7 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import custom_endpoints
-from server.routers.endpoint_tests import get_config_resolver, get_trial_run_manager
+from server.routers.endpoint_tests import _write_asset, get_config_resolver, get_trial_run_manager
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition, image_bytes
 from tests.fakes import MP4_BYTES, PNG_BYTES, bind_session_factory, bounded_poll_clock
@@ -41,6 +43,13 @@ from tests.http_capture import capture_http, only_request, request_json
 PARAMETERS = {"model": "video-x", "prompt": "纸船顺流而下", "duration_seconds": 5}
 INLINE_CREDENTIALS = {"base_url": "https://relay.test", "api_key": "sk-secret-key-1234"}
 COMFYUI_CREDENTIALS = {"base_url": "https://comfy.test", "api_key": ""}
+
+
+def test_wav_trial_upload_keeps_a_relay_supported_suffix(tmp_path: Path) -> None:
+    path = _write_asset(tmp_path, "reference_audio_files_0", AssetData("audio/wav", b"wave"))
+
+    assert path.suffix == ".wav"
+    assert path.read_bytes() == b"wave"
 
 
 @pytest.fixture

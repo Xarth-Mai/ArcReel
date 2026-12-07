@@ -68,12 +68,15 @@ def test_director_grouping_uses_real_performance_time_and_state_references():
     prompt = _split_prompt(
         director_plan="D1 先失重然后落地。D2 被抱起，腕上的饰物仍未摘下。",
         supported_durations=[4, 8, 12],
+        max_prompt_chars=6400,
     )
 
     assert "D1 先失重然后落地。D2 被抱起，腕上的饰物仍未摘下。" in prompt
     assert "必须依次发生的动作、结果反应和读字时间相加" in prompt
     assert "单独的道具图只提供物件外形" in prompt
     assert "保留人物身份依据" in prompt
+    assert "6400 character ceiling" in prompt
+    assert "4160 character writing budget per unit" in prompt
 
 
 def _prompt_authoring_prompt(**overrides) -> str:

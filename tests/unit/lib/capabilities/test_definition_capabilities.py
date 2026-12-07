@@ -49,6 +49,16 @@ def test_decode_definition_handles_null_max_reference_images():
     assert "reference_images" not in endpoint.slots
 
 
+def test_custom_h3_direct_audio_keeps_endpoint_duration_limit():
+    definition = json.loads(Path("lib/custom_provider/builtin_endpoints/minimax-h3.json").read_text(encoding="utf-8"))
+    endpoint = decode_definition(definition)
+    view = resolve(endpoint, overrides={"reference_audio_mode": "direct", "max_reference_audio_count": 5})
+
+    assert view.effective["reference_audio_mode"] == "direct"
+    assert view.effective["max_reference_audio_count"] == 5
+    assert view.effective["max_reference_audio_total_seconds"] == 15
+
+
 def test_market_image_and_binding_owned_fixed_duration_use_the_same_kernel():
     for definition in (image_endpoint_definition(), comfyui_endpoint_definition(media_type="image")):
         assert validate_definition(definition).valid

@@ -15,6 +15,7 @@ from lib.infra.content_digest import canonical_json_digest
 from lib.infra.path_safety import safe_join, try_safe_join
 from lib.material.work_files import material_file_present
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_relative_path
+from lib.references.reference_catalog import ReferenceCatalog
 from lib.script.script_editor import resolve_items
 from lib.script.script_models import get_generated_assets
 from lib.script.script_skeleton import SKELETONS
@@ -110,16 +111,48 @@ def segment_storyboard_grid(shots: int) -> tuple[int, int]:
     return columns, ceil(shots / columns)
 
 
+def segment_storyboard_locations(
+    item: Mapping[str, Any], project: Mapping[str, Any], *, shot_index: int | None = None
+) -> set[str]:
+    from lib.script.reference_video.text_parser import derive_references_from_text
+
+    text = segment_storyboard_plan_text(item)
+    shots = _SEGMENT_SHOT_LINE.split(text)[2::2]
+    if shots:
+        text = shots[shot_index] if shot_index is not None else "\n".join(shots)
+    refs, _ = derive_references_from_text(text, dict(project))
+    return {ref.name for ref in refs if ref.type == "scene"}
+
+
+def same_segment_storyboard_location(
+    previous: Mapping[str, Any], current: Mapping[str, Any], project: Mapping[str, Any]
+) -> bool:
+    """A narrative scene can cut away to a different physical set."""
+    outgoing = segment_storyboard_locations(previous, project, shot_index=-1)
+    incoming = segment_storyboard_locations(current, project, shot_index=0)
+    return not outgoing or not incoming or bool(outgoing & incoming)
+
+
 STORYBOARD_FRAME_LINE = re.compile(r"(?m)^[ \t]*故事板定格[:：][ \t]*(\S[^\r\n]*(?:\n[ \t]{2,}\S[^\r\n]*)*)")
 STORYBOARD_CAMERA_LINE = re.compile(r"(?m)^[ \t]*(?:摄影[:：]|\[Composite camera move\])[ \t]*(\S[^\r\n]*)")
+_V3_BOARD_VISUAL_LINE = re.compile(
+    r"(?m)^[ \t]*(?:本镜参考[:：]|\[Composite camera move\]|\[Action and performance\])[^\r\n]+"
+)
 
 
-def segment_storyboard_frame_text(text: str) -> str:
+def segment_storyboard_frame_text(text: str, *, catalog: ReferenceCatalog | None = None) -> str:
     """Project planned panels without feeding competing motion prose back to the image model."""
     from lib.script.reference_video.text_parser import extract_mentions, render_mentions
 
     blocks = _SEGMENT_SHOT_LINE.split(text)
     if not any(STORYBOARD_FRAME_LINE.search(body) for body in blocks[2::2]):
+        if re.search(r"(?m)^SHOT EXECUTION\s*$", blocks[0]):
+            panels = [
+                "\n".join((shot.split("]", 1)[0].strip() + "]", *map(str.strip, _V3_BOARD_VISUAL_LINE.findall(body))))
+                for shot, body in zip(blocks[1::2], blocks[2::2], strict=True)
+            ]
+            if panels and all("\n" in panel for panel in panels):
+                return "\n\n".join(panels)
         return text
     frames = []
     for shot, body in zip(blocks[1::2], blocks[2::2], strict=True):
@@ -129,8 +162,22 @@ def segment_storyboard_frame_text(text: str) -> str:
             lines = [heading, frame[0].strip()]
             if (camera := STORYBOARD_CAMERA_LINE.search(body)) and "\n" not in frame[1]:
                 lines.append("Camera intent at the selected instant — " + render_mentions(camera[1], str))
-            if references and not extract_mentions(frame[1]):
-                lines.append(references[0].strip())
+            visible = extract_mentions(frame[1])
+            if references:
+                if not visible:
+                    lines.append(references[0].strip())
+                elif catalog:
+
+                    def locations(names: Iterable[str]) -> set[str]:
+                        return {
+                            entry.name
+                            for name in names
+                            if (entry := catalog.resolve(name)) and entry.asset_type == "scene"
+                        }
+
+                    planned = locations(extract_mentions(references[0]))
+                    if len(planned) == 1 and not locations(visible):
+                        lines.append(f"Set reference: @[{next(iter(planned))}]")
             frames.append("\n".join(lines))
         else:
             frames.append(shot.strip() + "\n" + body.strip())

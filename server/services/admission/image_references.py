@@ -25,6 +25,7 @@ from lib.prompts.reference_image_numbering import PREVIOUS_STORYBOARD_ROLE, requ
 from lib.script.storyboard_sequence import (
     find_storyboard_item,
     get_storyboard_items,
+    same_segment_storyboard_location,
     segment_storyboard_scene_indices,
     segment_storyboards_enabled,
 )
@@ -156,8 +157,9 @@ def planned_previous_storyboard_id(items: Sequence[Any], id_field: str, index: i
 
 
 def planned_previous_storyboard_ids(
-    script: dict, requested_ids: Sequence[str] | None, *, segment_board: bool = False
+    script: dict, requested_ids: Sequence[str] | None, *, project: Mapping[str, Any]
 ) -> list[str]:
+    segment_board = segment_storyboards_enabled(project)
     items, id_field, *_ = get_storyboard_items(script, include_reference=segment_board)
     scenes = segment_storyboard_scene_indices(script, items) if segment_board else None
     requested = set(requested_ids) if requested_ids is not None else None
@@ -166,7 +168,14 @@ def planned_previous_storyboard_ids(
         for index, item in enumerate(items)
         if (requested is None or str(item.get(id_field)) in requested)
         and (previous_id := planned_previous_storyboard_id(items, id_field, index)) is not None
-        and (scenes is None or (scenes[index] is not None and scenes[index] == scenes[index - 1]))
+        and (
+            scenes is None
+            or (
+                scenes[index] is not None
+                and scenes[index] == scenes[index - 1]
+                and same_segment_storyboard_location(items[index - 1], item, project)
+            )
+        )
     ]
 
 
@@ -214,7 +223,11 @@ def check_storyboard_image_limit(
         if previous_id is not None and resolved is not None and segment_board:
             scenes = segment_storyboard_scene_indices(script, items)
             index = resolved[1]
-            if scenes[index] is None or scenes[index] != scenes[index - 1]:
+            if (
+                scenes[index] is None
+                or scenes[index] != scenes[index - 1]
+                or not same_segment_storyboard_location(items[index - 1], resolved[0], project)
+            ):
                 previous_id = None
         if previous_id is not None and previous_id in planned_ids:
             expected_rel = resource_relative_path("storyboards", previous_id)

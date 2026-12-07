@@ -838,7 +838,10 @@ class SceneDirection(BaseModel):
 
     title: str = Field(min_length=1)
     staging: str = Field(min_length=1, description="场景目标、空间与走位、视角和出入场的视听衔接")
-    shots: list[str] = Field(min_length=1, description="按最终剪辑次序排列的一镜一条，发声用标准引用语法")
+    shots: list[str] = Field(
+        min_length=1,
+        description="One actual camera shot per entry, in edit order. Use the standard speech markers and one speech route per entry",
+    )
 
 
 class NarrativeBeat(BaseModel):

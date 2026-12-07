@@ -49,6 +49,7 @@ protected: false
   台词配不上你想要的画面时，请按台词写画面——**不要**改台词。
 - 保留定稿的事件、人物关系、揭示顺序和动作结果。沿用明确指定的摄影、声音和参考素材约束，补写与定稿相容的可拍细节。
 {% if segment_storyboards %}
+- Give worn props one owner, attachment point and invariant silhouette. Describe a plot-required physical change in its own shot. Keep diffuse red print, a reflected highlight, flushed skin and emitted light distinct. Attribute light to its actual source and confine any required effect to its scheduled subject and moment.
 - Preserve the approved visual bindings in the shots that show those assets. A Segment attachment is available across its shots and does not put that subject in every frame. For a reverse angle, describe only the visible foreground, subject and background in the camera and action blocks. Express a behind-camera participant through the on-screen subject's off-screen eyeline or through their actual off-screen speech, without adding a visible reaction for them. Resolve a conflicting shot binding or board in the source plan before authoring.
 {% else %}
 - 正文里新出现的 `@[名称]` 必须是候选表中的登记名（script_plan 没引用过的资产也可以引用，但必须已登记）。
@@ -98,6 +99,7 @@ protected: false
 5. `detailed_description:` 先交代本段起幅，再以 `SHOT EXECUTION` 开始逐镜时间轴。写 `[Shot N]`、从零起算的段内起止时间、镜头目的和景别机位。沿用已标出的切点，单镜单元只写一镜。直接在所属区块写完整执行指令；扩写时用可拍细节替换原来的概述，不在概述后同义重述。同段通用约束写一次，各镜只写局部差异和接续所需的状态。各镜用以下标签组织：
    - `[Composite camera move]` 写定稿的景别、机位、构图、焦点和运镜。多人同框时先把 `@[角色]` 与画内位置、身体朝向及可见部分对应起来，例如「从坐着的 @[听者] 右肩外侧拍，焦点在对面站着的 @[说者] 面部」。区分机身移动、变焦和移焦。换机位沿用世界空间中的地标和光源，过轴有可见依据。
    - `[Action and performance]` 按初态、触发、接触或受力、结果和反应写连续的画面内容。多人交互中，开口、转头、伸手、受力等关键动作使用与对白同一套 `@[角色]` 引用，写明作用对象及接触点。佩戴物随身体运动，用肢体作动作主语，例如「右前臂搭膝，手镯仍戴在右腕」；只有分镜明确安排摘下、松开或交接时才改变物件状态。短促动作给明确的完成时刻，以即时反应、下一句对白或切镜接住结果。按照自然语速和走位安排同时发生的表演，换镜续接已发生的相位。切入本镜时写清当前声源和听者反应，必要时在发声前自然移开手，除非定稿要求遮挡。
+     Preserve the director's object state across opening, shot action and ending: count, holder, source and visibility. Describe one directional path from the established source to the settled result. Use the current hand after an earlier pickup. Keep an extraordinary trigger, its effect, residual cues and nearby ordinary actions distinct by time and place. Let a new cue interrupt the previous gesture and change gaze, hands and expression at that instant.
      For an impulsive impact, let the reach or wind-up flow directly into contact. If contact is split across angles, cut on motion and carry the impact sound or response into the next beat.
      Once the action lands, show the weight settle at the planned point of support. Keep hands and props in their final positions. Use breathing, an eyeline or the listener's reaction to sustain the beat.
    - `[Spoken dialogue]` 该镜开始发声时才写。先写发声窗口和实际声源，再用 `@[角色]{原话}` 或 `{原画外音}` 逐字保留定稿发声。同一句跨镜时，后一镜只描述声源延续、可见人物口型与听者反应。

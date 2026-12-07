@@ -674,7 +674,7 @@ def _persist_assets(assets: EndpointTestAssets, staging: Path) -> dict[str, Path
 
 
 def _write_asset(staging: Path, name: str, asset: AssetData) -> Path:
-    suffix = mimetypes.guess_extension(asset.mime_type) or ".bin"
+    suffix = ".wav" if asset.mime_type == "audio/wav" else mimetypes.guess_extension(asset.mime_type) or ".bin"
     path = staging / f"{uuid.uuid4().hex}_{name}{suffix}"
     path.write_bytes(asset.content)
     return path

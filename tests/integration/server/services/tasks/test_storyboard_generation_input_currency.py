@@ -82,6 +82,14 @@ def test_segment_boards_inherit_scene_staging_and_only_the_same_scene_board(tmp_
     assert "灯从右前方" in second.semantics.image_prompt
     assert not third.references
 
+    project["scenes"] = {"Street": {}, "Study": {}}
+    boards[0]["text"] += "\n本镜参考：@[Study]"
+    boards[1]["text"] += "\n本镜参考：@[Street]"
+    cutaway = storyboard_image_input(project, script, episode=1, resource_id="E1U2", observation=observation)
+    assert "West window" not in cutaway.semantics.image_prompt
+    assert "preceding board" not in cutaway.semantics.image_prompt
+    assert "@[Street]" in cutaway.semantics.image_prompt
+
 
 def _project_with_derivative_product_and_previous(project_path):
     (project_path / "products" / "保温杯.png").write_bytes(b"product-sheet")
