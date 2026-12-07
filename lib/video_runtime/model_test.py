@@ -48,8 +48,15 @@ from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import ApiError, BadGatewayError, NotFoundError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
+from lib.infra.chatgpt_subscription import SubscriptionError
 from lib.video_runtime.audio import BuiltinAudioSpec, CustomAudioSpec, assemble_audio, resolve_audio_spec_for_model
-from lib.video_runtime.text import BuiltinTextSpec, CustomTextSpec, assemble_text, resolve_text_spec_for_model
+from lib.video_runtime.text import (
+    CHATGPT_SUBSCRIPTION_PROVIDER,
+    BuiltinTextSpec,
+    CustomTextSpec,
+    assemble_text,
+    resolve_text_spec_for_model,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -196,7 +203,7 @@ async def _probe_text_model(
             error_code="unsupported",
             message=_t("model_test_unsupported_no_backend"),
         )
-    except ValueError as exc:
+    except (SubscriptionError, ValueError) as exc:
         if "disabled" in str(exc).lower():
             return ModelTestResult(
                 success=False,
@@ -223,15 +230,14 @@ async def _probe_text_model(
                 error_code="invalid_config",
                 message=_t("missing_credentials"),
             )
-    else:
-        if not (spec.connection.base_url or "").strip():
-            return ModelTestResult(
-                success=False,
-                media_type="text",
-                latency_ms=None,
-                error_code="invalid_config",
-                message=_t("endpoint_test_provider_base_url_required"),
-            )
+    elif isinstance(spec, CustomTextSpec) and not (spec.connection.base_url or "").strip():
+        return ModelTestResult(
+            success=False,
+            media_type="text",
+            latency_ms=None,
+            error_code="invalid_config",
+            message=_t("endpoint_test_provider_base_url_required"),
+        )
 
     started = time.perf_counter()
     try:
@@ -457,7 +463,9 @@ async def run_saved_model_test(
     """
     effective_ledger = ledger or Ledger(session_factory=getattr(resolver, "_session_factory", None))
 
-    if is_custom_provider(provider_id):
+    if provider_id == CHATGPT_SUBSCRIPTION_PROVIDER:
+        media_type: MediaType = "text"
+    elif is_custom_provider(provider_id):
         try:
             db_id = parse_provider_id(provider_id)
         except ValueError as exc:

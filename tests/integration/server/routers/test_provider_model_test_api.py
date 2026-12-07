@@ -28,6 +28,7 @@ from lib.db.models.api_call import ApiCall
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.infra.chatgpt_subscription import SubscriptionSession
 from server.error_handlers import register_error_handlers
 from server.routers import custom_endpoints, provider_models
 from server.routers.endpoint_tests import get_config_resolver, get_trial_run_manager
@@ -227,6 +228,29 @@ async def _seed_builtin_credential(
 
 
 class TestTextModelConnectionTest:
+    async def test_subscription_model_uses_shared_text_probe(
+        self, model_test_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(SubscriptionSession, "list_models", AsyncMock(return_value=({"slug": "gpt-6-luna"},)))
+        monkeypatch.setattr(SubscriptionSession, "access_token", AsyncMock(return_value="test-oauth-token"))
+        monkeypatch.setattr(SubscriptionSession, "http_client", lambda _: httpx.AsyncClient(trust_env=False))
+        with capture_http() as router:
+            route = router.post("https://api.openai.com/v1/responses").mock(
+                return_value=httpx.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    text=_openai_responses_sse(text="OK"),
+                )
+            )
+            resp = model_test_client.post(
+                "/api/v1/providers/chatgpt-subscription/models/test", json={"model_id": "gpt-6-luna"}
+            )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["response_preview"] == "OK"
+        req = only_request(route)
+        assert req.headers["authorization"] == "Bearer test-oauth-token"
+        assert "max_output_tokens" not in request_json(req)
+
     async def test_builtin_openai_responses_text_probe_uses_min_budget_and_records_ledger(
         self, model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession]
     ) -> None:
