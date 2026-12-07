@@ -38,7 +38,10 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "image_endpoint_mismatch_no_i2i",
         "image_endpoint_mismatch_no_t2i",
         "image_kling_api_key_required",
+        "image_reference_image_aspect_ratio_out_of_range",
+        "image_reference_image_format_unsupported",
         "image_reference_images_exceeded",
+        "image_reference_images_total_size_exceeded",
         "image_reference_images_unreadable",
         "image_resolution_not_supported",
         "image_seedream_edits_unavailable",
@@ -70,6 +73,9 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "video_aspect_ratio_not_supported",
         "video_audio_switch_not_supported",
         "video_resolution_not_supported",
+        "video_start_image_dimensions_exceeded",
+        "video_start_image_format_unsupported",
+        "video_start_image_too_large",
         "video_start_image_unreadable",
     }
 )
@@ -128,6 +134,7 @@ PROVIDER_ASSET_FAILURE_CODES: frozenset[str] = frozenset(
 )
 
 FAILURE_CODE_KEYS: dict[str, str] = {
+    "submit_ambiguous": "submit_ambiguous",
     "submit_gateway_ambiguous": "submit_gateway_ambiguous",
     "reasoning_effort_unsupported_with_allowed": "reasoning_effort_unsupported_with_allowed",
     "reasoning_effort_unsupported_none": "reasoning_effort_unsupported_none",
@@ -156,6 +163,9 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     "object_storage_relocating": "object_storage_relocating",
     "model_not_selected": "model_not_selected",
     "model_discontinued": "model_discontinued",
+    "file_not_found": "file_not_found",
+    "vertex_json_invalid": "vertex_json_invalid",
+    "vertex_json_missing_project_id": "vertex_json_missing_project_id",
     "provider_rejected": "task_fail_provider_rejected",
     "dispatch_provider_requeue_failed": "task_fail_dispatch_provider_requeue_failed",
     "project_deleted_during_task": "task_fail_project_deleted_during_task",
@@ -184,6 +194,7 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     "comfyui_output_missing": "task_fail_comfyui_output_missing",
     "image_output_missing": "task_fail_image_output_missing",
     "image_output_format_unsupported": "task_fail_image_output_format_unsupported",
+    "image_task_expired": "task_fail_image_task_expired",
     "comfyui_output_type_mismatch": "task_fail_comfyui_output_type_mismatch",
     "comfyui_output_container_mismatch": "task_fail_comfyui_output_container_mismatch",
     "artifact_download_failed": "task_fail_artifact_download_failed",

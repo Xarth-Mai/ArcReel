@@ -382,13 +382,13 @@ class TestArkRetryBehavior:
         assert ark_backend._client.content_generation.tasks.get.call_count == 2
 
     async def test_create_retries_on_transient_error(self, ark_backend, tmp_path):
-        """任务创建阶段的瞬态错误应由 @with_retry_async 重试。"""
+        """任务创建阶段确定未送达的建连错误应由共享提交重试机制重试。"""
         output = tmp_path / "out.mp4"
 
         create_result = MagicMock()
         create_result.id = "cgt-create-retry"
         ark_backend._client.content_generation.tasks.create = MagicMock(
-            side_effect=[ConnectionError("connection reset"), create_result]
+            side_effect=[httpx.ConnectError("connection refused"), create_result]
         )
 
         get_result = MagicMock()
@@ -652,7 +652,11 @@ class TestArkVideoBackendBaseUrl:
                 api_key="k", model=_SEEDANCE_1_5_PRO, base_url="https://ark.cn-beijing.volces.com/api/plan/v3"
             )
         assert created == [
-            {"api_key": "k", "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3", "transport_layer": None}
+            {
+                "api_key": "k",
+                "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
+                "transport_layer": None,
+            }
         ]
 
     def test_default_base_url_is_none(self):
@@ -1027,3 +1031,133 @@ class TestArkProviderAssets:
         backend._client.content_generation.tasks.create = MagicMock(side_effect=self._rejection("InvalidParameter"))
         with pytest.raises(ArkBadRequestError):
             await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+
+
+class TestArkSubmitRetryBoundary:
+    """Ark SDK 视频创建提交边界：真实 Ark Client + respx 验证实际出站 POST 次数。"""
+
+    @pytest.mark.parametrize("status", [502, 504])
+    async def test_gateway_status_retries_single_layer_budget_without_sdk_stacking(self, tmp_path, status: int):
+        from volcenginesdkarkruntime._exceptions import ArkInternalServerError
+
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
+                return_value=httpx.Response(status, text="bad gateway")
+            )
+
+            with pytest.raises(ArkInternalServerError):
+                await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
+                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
+                )
+
+        assert create.call_count == 3
+
+    @pytest.mark.parametrize(
+        "transport_exc",
+        [httpx.ReadTimeout("read timed out"), httpx.RemoteProtocolError("server disconnected")],
+        ids=["read-timeout", "remote-disconnect"],
+    )
+    async def test_transport_error_retries_single_layer_budget(self, tmp_path, transport_exc: Exception):
+        from volcenginesdkarkruntime._exceptions import ArkAPIConnectionError, ArkAPITimeoutError
+
+        from lib.billing.call_failure import CallErrorCode, classify_call_failure
+
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(side_effect=transport_exc)
+
+            with pytest.raises((ArkAPITimeoutError, ArkAPIConnectionError)) as ei:
+                await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
+                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
+                )
+
+        assert create.call_count == 3
+        if isinstance(transport_exc, httpx.ReadTimeout):
+            assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
+
+    @pytest.mark.parametrize(
+        "first_failure",
+        [
+            httpx.ConnectError("refused"),
+            httpx.ConnectTimeout("connect timed out"),
+            httpx.ReadTimeout("read timed out"),
+            httpx.Response(408, text="timeout"),
+            httpx.Response(409, text="conflict"),
+            httpx.Response(429, text="rate limited"),
+            httpx.Response(500, text="internal"),
+            httpx.Response(502, text="bad gateway"),
+            httpx.Response(503, text="unavailable"),
+            httpx.Response(504, text="gateway timeout"),
+        ],
+        ids=["connect-error", "connect-timeout", "read-timeout", "408", "409", "429", "500", "502", "503", "504"],
+    )
+    async def test_retryable_submit_errors_retry_and_succeed(self, tmp_path, first_failure):
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
+                side_effect=[first_failure, httpx.Response(200, json={"id": "cgt-ok"})]
+            )
+            router.get(f"{_RELAY_A}/contents/generations/tasks/cgt-ok").mock(
+                return_value=httpx.Response(200, json=_ark_task_json("cgt-ok"))
+            )
+            router.get(_ARK_VIDEO_URL).mock(return_value=httpx.Response(200, content=b"mp4"))
+
+            result = await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
+                VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
+            )
+
+        assert create.call_count == 2
+        assert result.task_id == "cgt-ok"
+        assert (tmp_path / "o.mp4").read_bytes() == b"mp4"
+
+    async def test_retryable_submit_exhausts_single_layer_budget_without_sdk_stacking(self, tmp_path):
+        from volcenginesdkarkruntime._exceptions import ArkInternalServerError
+
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
+                return_value=httpx.Response(503, text="unavailable")
+            )
+
+            with pytest.raises(ArkInternalServerError):
+                await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
+                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
+                )
+
+        assert create.call_count == 3
+
+    @pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+    async def test_deterministic_4xx_sends_single_post(self, tmp_path, status: int):
+        from volcenginesdkarkruntime._exceptions import ArkAPIStatusError
+
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
+                return_value=httpx.Response(status, json={"error": {"code": "Invalid", "message": "rejected"}})
+            )
+
+            with pytest.raises(ArkAPIStatusError) as ei:
+                await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
+                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
+                )
+
+        assert create.call_count == 1
+        assert ei.value.status_code == status
+
+    async def test_poll_still_retries_gateway_and_read_timeout_without_recreating(self, tmp_path):
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
+                return_value=httpx.Response(200, json={"id": "cgt-poll"})
+            )
+            poll = router.get(f"{_RELAY_A}/contents/generations/tasks/cgt-poll").mock(
+                side_effect=[
+                    httpx.Response(502, text="bad gateway"),
+                    httpx.ReadTimeout("poll timeout"),
+                    httpx.Response(200, json=_ark_task_json("cgt-poll")),
+                ]
+            )
+            router.get(_ARK_VIDEO_URL).mock(return_value=httpx.Response(200, content=b"mp4"))
+
+            result = await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
+                VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
+            )
+
+        assert create.call_count == 1
+        assert poll.call_count == 3
+        assert result.task_id == "cgt-poll"

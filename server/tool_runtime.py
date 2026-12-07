@@ -284,18 +284,29 @@ type BatchWaiter = Callable[..., Awaitable[tuple[list[BatchTaskResult], list[Bat
 class CallerContext:
     """调用方身份与宿主。
 
-    ``source`` 决定长任务阻塞还是即返：``embedded`` 由 ``batch_waiter`` 入队并等到批次终态，
-    ``mcp`` 与 Web 的 ``webui`` 提交后立即返回批次句柄、不需要等待器。
+    所有生产入口（会话级回环 ``session_mcp``、外部 ``mcp`` 与 Web ``webui``）均非阻塞提交并立即返回
+    持久化批次句柄（其中 ``session_mcp`` 附带会话归属用于服务端完成唤醒）。调用方是否阻塞等待、
+    是否归属 ArcReel Agent 统一经本类谓词判断，不在工具层散落 ``caller.source`` 字面量比较。
     """
 
     user_id: str
-    source: Literal["embedded", "mcp", "webui"]
+    source: Literal["session_mcp", "mcp", "webui"]
     batch_waiter: BatchWaiter | None = None
-    background: bool = False
+    session_id: str | None = None
+    tool_call_id: str | None = None
+    role: Literal["main", "general", "review"] = "main"
+    parent_session_id: str | None = None
+    parent_tool_call_id: str | None = None
 
     @property
-    def waits_for_generation(self) -> bool:
-        return self.source == "embedded" and not self.background
+    def blocks_for_completion(self) -> bool:
+        """是否同步等待批次终态；生产入口均不注入等待器，一律即返批次句柄。"""
+        return self.batch_waiter is not None
+
+    @property
+    def is_arcreel_agent(self) -> bool:
+        """是否来自 ArcReel 内嵌多引擎会话的回环 MCP 调用。"""
+        return self.source == "session_mcp"
 
     def waiting_with(self, **options: Any) -> CallerContext:
         """给等待器绑定额外选项（如 ``on_enqueued`` / ``stop_on_failure``）；没有等待器时原样返回。"""
@@ -349,13 +360,6 @@ class ToolOutcome[ResultT]:
     problem: ToolProblem | None = None
 
 
-class BackgroundGenerationRequest(BaseModel):
-    background: bool = Field(
-        default=False,
-        description="Enqueue and return a durable batch immediately so independent work can proceed.",
-    )
-
-
 class GenerationBatchToolRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -394,7 +398,7 @@ async def submit_media_generation(
         admission=admission,
         dependencies=dependencies,
     )
-    if not caller.waits_for_generation:
+    if not caller.blocks_for_completion:
         batch, _enqueued, _enqueue_failures = await submit_generation_batch(
             project_name=scope.project_name,
             operation=operation,
@@ -403,6 +407,8 @@ async def submit_media_generation(
             specs=specs,
             source=caller.source,
             user_id=caller.user_id,
+            origin_session_id=caller.session_id,
+            origin_tool_call_id=caller.tool_call_id,
             queue=services.queue,
         )
         return MediaGenerationSubmission(batch=batch)
@@ -413,6 +419,8 @@ async def submit_media_generation(
         blocked=blocked,
         source=caller.source,
         user_id=caller.user_id,
+        origin_session_id=caller.session_id,
+        origin_tool_call_id=caller.tool_call_id,
     )
     try:
         waiter = caller.batch_waiter
@@ -434,6 +442,11 @@ async def submit_media_generation(
             batch_id=batch_id,
             requested=requested,
             failures=failures,
+            user_id=caller.user_id,
+        )
+        await services.queue.mark_generation_batch_submitted(
+            project_name=scope.project_name,
+            batch_id=batch_id,
             user_id=caller.user_id,
         )
         settled = await services.queue.get_generation_batch(
@@ -878,7 +891,9 @@ async def get_project_cost(
                     script_file = ep.get("script_file", "")
                     if script_file:
                         try:
-                            scripts[script_file] = services.projects.load_script(scope.project_name, script_file)
+                            scripts[script_file] = services.projects.load_script_readonly(
+                                scope.project_name, script_file
+                            )
                         except FileNotFoundError:
                             continue
                 return project_data, scripts, services.projects.get_project_path(scope.project_name)
@@ -1253,6 +1268,8 @@ async def _submit_text_task(
         blocked=[],
         source=caller.source,
         user_id=caller.user_id,
+        origin_session_id=caller.session_id,
+        origin_tool_call_id=caller.tool_call_id,
     )
     try:
         enqueue = await enqueue_task_only(
@@ -1267,14 +1284,19 @@ async def _submit_text_task(
             batch_unit_id=unit_id,
             queue=services.queue,
         )
-        registered_services = caller.waits_for_generation and not enqueue.get("deduped")
+        await services.queue.mark_generation_batch_submitted(
+            project_name=scope.project_name,
+            batch_id=batch_id,
+            user_id=caller.user_id,
+        )
+        registered_services = caller.blocks_for_completion and not enqueue.get("deduped")
         if registered_services:
             _TEXT_TASK_SERVICES[enqueue["task_id"]] = (scope, services)
         try:
             batch = await services.queue.get_generation_batch(
                 project_name=scope.project_name, batch_id=batch_id, user_id=caller.user_id
             )
-            if not caller.waits_for_generation:
+            if not caller.blocks_for_completion:
                 return ToolOutcome(value=batch)
             task = await wait_for_task(enqueue["task_id"], queue=services.queue)
         finally:
@@ -1345,7 +1367,7 @@ _TextInstructions = Annotated[
 _DRY_RUN_DESCRIPTION = "仅返回 prompt，不调用模型"
 
 
-class GenerateEpisodeScriptRequest(BackgroundGenerationRequest):
+class GenerateEpisodeScriptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     episode_id: PositiveEpisode = Field(description=EPISODE_ID_DESCRIPTION)
@@ -1399,7 +1421,7 @@ class GenerateEpisodeScriptRequest(BackgroundGenerationRequest):
         )
 
 
-class GenerateScriptPlanRequest(BackgroundGenerationRequest):
+class GenerateScriptPlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     episode_id: PositiveEpisode = Field(description=EPISODE_ID_DESCRIPTION)
@@ -1456,7 +1478,7 @@ async def generate_episode_script(
         unit_id=episode_resource_id(text_request.episode),
         payload=text_request.to_payload(),
         scope=scope,
-        caller=replace(_caller, background=request.value.background),
+        caller=_caller,
         services=services,
     )
 
@@ -1501,7 +1523,7 @@ async def generate_script_plan(
         unit_id=episode_resource_id(text_request.episode),
         payload=text_request.to_payload(),
         scope=scope,
-        caller=replace(_caller, background=request.value.background),
+        caller=_caller,
         services=services,
     )
 
@@ -2727,7 +2749,7 @@ async def _resolve_grid_capabilities(
             limit = await reference_image_limit(project_name, project, path)
 
             def _assemble() -> list[dict[str, Any]]:
-                script = services.projects.load_script(project_name, script_file)
+                script = services.projects.load_script_readonly(project_name, script_file)
                 script_episode = resolve_artifact_episode(project=project, script=script, script_filename=script_file)
                 if script_episode != episode:
                     raise ValueError(f"剧本 {script_file} 属于集 {script_episode}，与请求的集 {episode} 不一致")

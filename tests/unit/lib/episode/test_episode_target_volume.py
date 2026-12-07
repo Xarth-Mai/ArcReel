@@ -54,12 +54,12 @@ class TestResolveEpisodeTargetVolume:
         volume = resolve_episode_target_volume({EPISODE_TARGET_DURATION_FIELD: 90}, language="zh")
 
         assert volume is not None
-        assert (volume.units, volume.source, volume.seconds) == (450, "duration", 90)
-        assert volume.units_per_second == 5.0
+        assert (volume.units, volume.source, volume.seconds) == (630, "duration", 90)
+        assert volume.units_per_second == 7.0
         assert volume.unit_noun == "字"
 
     def test_derivation_follows_the_language_reading_unit(self) -> None:
-        """en 的阅读单位是词，语速与量词必须一起切换，否则折算出的是「450 个词」。"""
+        """en 的阅读单位是词，语速与量词必须一起切换，否则折算出的是「630 个词」。"""
         volume = resolve_episode_target_volume({EPISODE_TARGET_DURATION_FIELD: 90}, language="en")
 
         assert volume is not None
@@ -91,7 +91,7 @@ class TestResolveEpisodeTargetVolume:
         )
 
         assert volume is not None
-        assert (volume.units, volume.source) == (450, "duration")
+        assert (volume.units, volume.source) == (630, "duration")
 
     def test_out_of_range_target_duration_reads_as_unset(self) -> None:
         assert resolve_episode_target_volume({EPISODE_TARGET_DURATION_FIELD: 5}, language="zh") is None

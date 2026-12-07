@@ -71,12 +71,12 @@ async def _enqueue_without_wait(**kwargs):
     return [], failures
 
 
-@pytest.mark.parametrize(("source", "background"), [("mcp", False), ("embedded", False), ("embedded", True)])
+@pytest.mark.parametrize(("source", "with_waiter"), [("mcp", False), ("session_mcp", False), ("webui", True)])
 async def test_repeated_host_submission_reuses_the_paid_task(
     session_factory,
     tmp_path: Path,
-    source: Literal["mcp", "embedded"],
-    background: bool,
+    source: Literal["mcp", "session_mcp", "webui"],
+    with_waiter: bool,
 ) -> None:
     queue = GenerationQueue(session_factory=session_factory)
     assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
@@ -96,8 +96,7 @@ async def test_repeated_host_submission_reuses_the_paid_task(
         "caller": CallerContext(
             user_id="default",
             source=source,
-            batch_waiter=None if background else _enqueue_without_wait,
-            background=background,
+            batch_waiter=_enqueue_without_wait if with_waiter else None,
         ),
         "services": services,
         "operation": "generate_storyboards",
@@ -113,7 +112,7 @@ async def test_repeated_host_submission_reuses_the_paid_task(
     assert first.batch.batch_id != second.batch.batch_id
     assert first.batch.members[0].task_id == second.batch.members[0].task_id
     assert second.batch.members[0].deduped is True
-    if background:
+    if not with_waiter:
         assert first.successes is None
         assert not first.batch.done
 
@@ -132,13 +131,13 @@ async def test_embedded_submission_keeps_non_default_user_on_batch_and_task(sess
         media_type="image",
         resource_id="E1S01",
         script_file="episode_01.json",
-        source="embedded",
+        source="session_mcp",
         unit_id="E1S01",
     )
 
     submission = await submit_media_generation(
         scope=ProjectScope(project_name="demo", data_root=tmp_path),
-        caller=CallerContext(user_id="embedded-user", source="embedded", batch_waiter=_enqueue_without_wait),
+        caller=CallerContext(user_id="embedded-user", source="session_mcp", batch_waiter=_enqueue_without_wait),
         services=services,
         operation="generate_storyboards",
         preflight=GenerationResultBuilder("generate_storyboards", GenerationSelectionMode.EXPLICIT).build(),
@@ -155,12 +154,12 @@ async def test_embedded_submission_keeps_non_default_user_on_batch_and_task(sess
         await queue.get_generation_batch(project_name="demo", batch_id=submission.batch.batch_id)
 
 
-@pytest.mark.parametrize("source", ["mcp", "embedded"])
+@pytest.mark.parametrize("source", ["mcp", "session_mcp"])
 @pytest.mark.parametrize("cancel_state", ["fresh", "task", "membership"])
 async def test_media_submission_cancellation_only_cleans_a_fresh_batch(
     session_factory,
     tmp_path: Path,
-    source: Literal["mcp", "embedded"],
+    source: Literal["mcp", "session_mcp"],
     cancel_state: str,
 ) -> None:
     reached_cancel_seam = asyncio.Event()
@@ -218,7 +217,7 @@ async def test_media_submission_cancellation_only_cleans_a_fresh_batch(
             caller=CallerContext(
                 user_id="default",
                 source=source,
-                batch_waiter=_enqueue_without_wait if source == "embedded" else None,
+                batch_waiter=_enqueue_without_wait if source == "session_mcp" else None,
             ),
             services=services,
             operation="generate_storyboards",
@@ -272,7 +271,7 @@ async def _storyboard_batch(queue: GenerationQueue, unit_ids: list[str]) -> str:
             requested=[GenerationBatchRequestedItem(unit_id=unit_id) for unit_id in unit_ids],
         ),
         blocked=[],
-        source="embedded",
+        source="session_mcp",
     )
 
 
@@ -292,7 +291,7 @@ async def test_batch_query_and_cancellation_read_the_durable_queue(db_factory, t
     batch_id = await _storyboard_batch(queue, ["E1S01"])
     enqueued = await _enqueue_storyboard(queue, batch_id, "E1S01")
     services, scope = _batch_services(tmp_path, queue)
-    caller = CallerContext(user_id="default", source="embedded")
+    caller = CallerContext(user_id="default", source="session_mcp")
     request = ToolRequest(GenerationBatchToolRequest(batch_id=batch_id))
 
     read = await get_generation_batch(request, scope, caller, services)
@@ -328,7 +327,7 @@ async def test_batch_cancellation_leaves_a_running_member_to_finish(db_factory, 
     assert claimed["task_id"] == running["task_id"]
     queued = await _enqueue_storyboard(queue, batch_id, "E1S02")
     services, scope = _batch_services(tmp_path, queue)
-    caller = CallerContext(user_id="default", source="embedded")
+    caller = CallerContext(user_id="default", source="session_mcp")
     request = ToolRequest(GenerationBatchToolRequest(batch_id=batch_id))
 
     cancelled = await cancel_generation_batch(request, scope, caller, services)

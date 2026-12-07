@@ -89,7 +89,7 @@ deploy/projects/               数据根
 ├── arcreel.db                 默认 SQLite 数据库（连同 -wal / -shm）
 ├── logs/                      应用日志
 ├── vertex_keys/               Vertex AI 凭据文件
-├── trial_runs/                端点「测试连接」的产物
+├── trial_runs/                端点「试生成」的产物
 └── runtime/                   迁移完成标记、生成准入锁、图片缩略图缓存等运行时状态
 ```
 
@@ -615,6 +615,8 @@ server {
 证书配置取决于你的基础设施，可以使用 ACME/Let's Encrypt 或云平台托管证书。
 
 ## 8. 容器权限与 Agent 沙箱 {#container-permissions-and-sandbox}
+
+内嵌 Claude Code Agent 需要单独提供与容器架构匹配的 Claude Code CLI。用 Podman 运行时，可将 CLI 二进制只读挂载到 `/usr/local/bin/claude` 并设置 `ARCREEL_CLAUDE_CLI_PATH=/usr/local/bin/claude`，继续使用独立的 Agent 状态卷。启动后在 Agent 连接设置中检查 CLI 和登录状态
 
 ArcReel 在 Linux 和 macOS 启动时会严格检查 Agent 沙箱，所需工具缺失或不可用时会拒绝启动。Windows 原生环境没有 `bwrap`，会自动降级为受限的 Bash 命令白名单；该模式只保证项目创建与基础流程，生产部署建议使用 WSL2 或 Docker Desktop。
 

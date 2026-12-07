@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -45,7 +44,6 @@ from server.services.admission.storyboard_batch import (
     plan_storyboard_image_batch,
 )
 from server.tool_runtime import (
-    BackgroundGenerationRequest,
     CallerContext,
     ProjectScope,
     Services,
@@ -92,7 +90,7 @@ class _FailureRecorder:
             self.output_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-class GenerateStoryboardsRequest(BackgroundGenerationRequest):
+class GenerateStoryboardsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     script: ScriptFilename = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
@@ -109,7 +107,6 @@ async def generate_storyboards(
     services: Services,
 ) -> ToolOutcome[GenerationToolValue]:
     try:
-        caller = replace(caller, background=request.value.background)
         script_filename = request.value.script
         segment_ids = normalize_requested_ids(request.value.segment_ids, field="segment_ids")
 

@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from typing import Any, Literal, Self, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -43,7 +42,6 @@ from server.services.admission.asset_sheet_batch import (
     load_asset_sheet_batch_plan,
 )
 from server.tool_runtime import (
-    BackgroundGenerationRequest,
     CallerContext,
     ProjectScope,
     Services,
@@ -179,7 +177,7 @@ def asset_sheet_status_summary(result: AssetSheetStatusResult) -> str:
     )
 
 
-class GenerateAssetsRequest(BackgroundGenerationRequest):
+class GenerateAssetsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     type: AssetType | SkipJsonSchema[None] = Field(default=None, description="资产类型；省略则覆盖全部类型")
@@ -214,7 +212,6 @@ async def generate_assets(
     services: Services,
 ) -> ToolOutcome[GenerationToolValue]:
     try:
-        caller = replace(caller, background=request.value.background)
         value = request.value
         names = normalize_requested_ids(value.names, field="names")
         project, plan = await load_asset_sheet_batch_plan(

@@ -1152,6 +1152,7 @@ export function ReferenceVideoCanvas({
               episode={episode}
               scope={selectedUnitId ? "current" : "pending"}
               currentEntryId={selectedUnitId}
+              unitMode
             />
           )}
           <BatchFillButton

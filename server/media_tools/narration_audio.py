@@ -9,10 +9,9 @@ missing-only 选择只服务于用户显式要求生成旁白配音的这个入�
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from typing import Any
 
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from lib.artifacts.artifact_activation import (
@@ -54,7 +53,6 @@ from server.media_tools.context import (
     tool_problem,
 )
 from server.tool_runtime import (
-    BackgroundGenerationRequest,
     CallerContext,
     ProjectScope,
     Services,
@@ -140,7 +138,7 @@ def _candidates(
     return candidates, problems
 
 
-class GenerateNarrationAudioRequest(BackgroundGenerationRequest):
+class GenerateNarrationAudioRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     script: ScriptFilename = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
@@ -157,7 +155,6 @@ async def generate_narration_audio(
     services: Services,
 ) -> ToolOutcome[GenerationToolValue]:
     try:
-        caller = replace(caller, background=request.value.background)
         script_filename = request.value.script
         segment_ids = normalize_requested_ids(request.value.segment_ids, field="segment_ids")
 

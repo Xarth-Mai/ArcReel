@@ -33,7 +33,7 @@ For a compatible endpoint not covered by the presets, choose "Custom" and fill i
 - "Default Model": a model name the endpoint actually serves. "Advanced Model Routing" can route capability tiers and subagents to different models. Each tier resolves in order: the value set on the credential for that tier, then the matching legacy system setting (for example `anthropic_default_haiku_model` for the Haiku tier), then — if it is still empty — a provider-type default, where non-official providers use the default model name and the Anthropic preset leaves the choice to Claude Code.
 - With the URL and key filled in, "Discover Models" reads the endpoint's `/v1/models` to fill candidate model names — for reference only: if the endpoint does not implement this interface, or the list does not match the models actually available, enter the model name manually per its documentation.
 
-Verify with "Test Connection" before saving: it sends a minimal request to the Messages URL the Agent will call (up to 30 seconds) and checks that the response is in Anthropic format. A successful response in a different format reports "This endpoint speaks OpenAI-compat protocol", meaning the URL points at an endpoint using another protocol; model-related hints mean you should check the model name first; for rate limits and timeouts, retry later as hinted — a timeout means the endpoint is reachable, so you can save and retry; otherwise, check the key and URL against the status code and raw error.
+Verify with "Send Test Message" before saving: it sends a minimal, potentially billable request to the Messages URL the Agent will call (up to 30 seconds; cancelling only stops local tracking and the remote request may still finish) and checks that the response is in Anthropic format. A successful response in a different format reports "This endpoint speaks OpenAI-compat protocol", meaning the URL points at an endpoint using another protocol; model-related hints mean you should check the model name first; for rate limits and timeouts, retry later as hinted — a timeout means the endpoint is reachable, so you can save and retry; otherwise, check the key and URL against the status code and raw error.
 
 #### Connecting an External Protocol Gateway {#agent-external-gateway}
 
@@ -49,9 +49,9 @@ Using LiteLLM as an example:
 3. Set "API Base URL" to `http://localhost:4000` (it must be reachable from the ArcReel service: in a container deployment, `localhost` refers to the container itself, so use the gateway host's address as reachable from ArcReel);
 4. Set "Key" to the master key from step 1; to use a virtual key instead, the proxy also needs a PostgreSQL database (`DATABASE_URL` or `general_settings.database_url`), and keys are created via `/key/generate`;
 5. Set "Default Model" to a `model_name` exposed by `model_list` in `config.yaml`;
-6. Save after "Test Connection" passes, then set the provider as active.
+6. Save after "Send Test Message" passes, then set the provider as active.
 
-An external protocol gateway is an optional workaround, not a built-in ArcReel feature: compatibility depends on the model, the provider, and the gateway version (including details such as streaming responses and tool calls). ArcReel has not verified these combinations end to end and does not treat them as an officially supported way to connect. For the gateway's setup, upgrades, and supported models, follow each project's official documentation; after connecting, confirm it works via "Test Connection" and a few real conversations before using it in projects.
+An external protocol gateway is an optional workaround, not a built-in ArcReel feature: compatibility depends on the model, the provider, and the gateway version (including details such as streaming responses and tool calls). ArcReel has not verified these combinations end to end and does not treat them as an officially supported way to connect. For the gateway's setup, upgrades, and supported models, follow each project's official documentation; after connecting, confirm it works via "Send Test Message" and a few real conversations before using it in projects.
 
 ### 1.2 Media and Text Providers {#media-and-text-providers}
 
@@ -86,6 +86,8 @@ When setting models by purpose, the dropdown only allows models that can be used
 - The old Agnes models that were hidden in earlier versions appear as disabled after upgrading, and can be re-enabled if needed.
 
 The price summary shows the unit price range for each billing item; for models priced by tiers such as resolution or duration, it shows the lowest to the highest tier. Actual costs are further multiplied by the provider's multiplier, which is set higher up on the same page.
+
+**Model probes and trial runs**: Click **Test** on a model row to test one model, or select several and click **Test selected (N)**. All models start unchecked, and the selection is independent of **Fetch models**. In the model settings drawer, use **Send test message** for text or **Trial run** for image, video, and audio. If you have unsaved edits, the button specifies that the test uses the saved configuration. Before every test, ArcReel shows the total number of models and the count for each media type. The dialog explains that requests may incur charges or use compute, and that stopping local tracking may leave remote requests running. Click **Start test** to send the requests using the saved configuration and record them in Usage Records. Text probes use a minimal protocol-adapted output budget (reasoning models that hit the token limit with no visible text still report reachable with an explanation), audio tests send a minimal phrase, and image/video tests run with bounded concurrency (up to 3) as trial runs using minimal default test parameters (reporting busy if the same target is already running or the concurrency limit is reached). Discontinued models or models without a testable backend report **Unsupported**. During a batch run, click **Stop** at any time to prevent unsent queued items from starting and cancel active cancellable local tracking (remote jobs already submitted may continue running).
 
 ### 3.2 Model Settings {#model-settings}
 
@@ -146,14 +148,17 @@ After adding, the new model's settings open right away so you can adjust its cal
 
 Do not change the call endpoint of a built-in provider's video model while video tasks submitted before an upgrade are still running. Older tasks did not record an endpoint identifier, so changing the endpoint can cause resumption to fail, and ArcReel will not resubmit the generation.
 
-"Fetch models" calls the provider's model-listing interface and lists only the models not yet added; already-added models are shown as a count. The results are split into two groups:
+"Fetch models" calls the provider's model-listing interface and lists only the models not yet added; already-added models are shown as a count. Results are organized into three groups:
 
-- "Recognized": models that map to a known model in the model catalog, checked by default;
-- "Unrecognized": unchecked by default. A model whose name maps to an entry in the model catalog shows the matching model name on its row and is priced as that entry once added; a model that maps to no entry, or to an entry without a price, is flagged on its row as recorded as "Unpriced". For each row you can click "Match model" to pick one from the model catalog, and the model is then priced as the selected one.
+- "Official provider models": built-in provider models whose ID exactly matches an officially listed API model name, checked by default;
+- "Matched by catalog name": models matched by name to an official catalog entry for capability and pricing info (checked by default for custom providers, unchecked by default for built-in providers);
+- "Unlisted": unchecked by default. Models with no matching catalog entry or no price are flagged on their row as recorded as "Unpriced". For each row you can click "Match model" to pick a catalog entry so the model is priced accordingly.
+
+The dialog supports searching by API model ID or display name and filtering by effective modality (text, image, video, or audio; binding a catalog entry updates its modality immediately). Changing the search query or modality filter keeps your checked items, catalog bindings, and endpoint selections intact; if any checked models are hidden by the active filters, the dialog displays the hidden count and still includes all checked items when adding.
 
 For custom providers each row also has a call endpoint dropdown. Its default is inferred from the model name, or from the media type of the matching model once you pick one. When fetching fails, the reason is shown, and you can check the base URL and key and try again.
 
-Among built-in providers, AI Studio, Vertex AI, OpenAI, Grok, DashScope, MiniMax, and Agnes support fetching models, which requires adding a key first. A model ID returned by the provider counts as "Recognized" only when it exactly matches the API model name of an officially listed model. A provider listing a model does not mean your account or region can call it; likewise, officially listed models that are not returned stay in the list as usual.
+Among built-in providers, AI Studio, Vertex AI, OpenAI, Grok, DashScope, MiniMax, and Agnes support fetching models, which requires adding a key first. Vertex AI queries both `global` and `us-central1` under a single total timeout; if one region fails or times out while the other succeeds, the dialog shows the models from the successful region together with a partial-failure notice. A model appearing in a region's listing does not guarantee your account or runtime default region can call it directly; likewise, officially listed models that are not returned stay in the list as usual.
 
 ## 4. Choose a Model and Validate a Sample {#six-selection-dimensions}
 
@@ -220,7 +225,7 @@ Do not assume that every video model supports the same parameters. ArcReel provi
 
 ## 7. Text Provider Configuration {#text-providers}
 
-In global default model settings, choose a reasoning effort separately for simple and complex tasks. A project can inherit each global level or select **Default (unset)** to leave the choice to the provider. Available levels depend on model capabilities, including provider model overrides, and the levels the endpoint can express. When model capabilities are unknown, you can try any level the endpoint can express. Confirm **Test connection** to send a short, potentially billable request with the selected model and effort. The test leaves saved settings intact, and an unsupported level fails without an automatic downgrade.
+In global default model settings, choose a reasoning effort separately for simple and complex tasks. A project can inherit each global level or leave the choice to the provider (default). Available levels depend on model capabilities, including provider model overrides, and the levels the endpoint can express. When model capabilities are unknown, you can try any level the endpoint can express. Select **Send Test Message** and confirm in the dialog to send a short, potentially billable request with the selected model and effort (you can click **Cancel** in the dialog before sending; once sent, the request cannot be stopped mid-flight). The test leaves saved settings intact, and an unsupported level fails without an automatic downgrade.
 
 Text capabilities are used for:
 
@@ -276,7 +281,7 @@ Before generating in batches, audition a segment of text that contains represent
 
 Under Settings → Providers, add a custom provider and enter its base URL, credential, and model discovery protocol. Fetch models or add them by hand, then check the media type, model ID, and call endpoint in [Model Settings](#model-settings). The discovery protocol lists models and checks connectivity. Each model's call endpoint handles generation.
 
-Choose a call endpoint that the provider supports. If a private gateway implements only part of the protocol, use [Request Preview and Connection Test](#custom-endpoint-tests) to check the inputs you need, such as reference images, start or end frames, and reference audio. Connection Test generates real output and may incur a charge.
+Choose a call endpoint that the provider supports. If a private gateway implements only part of the protocol, use [Request Preview and Trial Run](#custom-endpoint-tests) to check the inputs you need, such as reference images, start or end frames, and reference audio. Trial Run generates real output and may incur a charge or consume compute.
 
 **Choose or adapt an endpoint**
 
@@ -284,6 +289,7 @@ Choose a call endpoint that the provider supports. If a private gateway implemen
 - **Ark**. Choose Seedream (1K) or Seedream (2K) by generation. For Seedance, choose the endpoint for 1.x, 2.0, or 2.5. Confirm the endpoint if the model ID omits the generation, for example with an Ark inference endpoint ID.
 - **Gemini Video**. Gemini Omni uses the Interactions API and has a separate endpoint from Veo. For compatible Interactions API services, select Gemini Video (Omni) and override the submission and polling paths as needed. Vertex AI endpoints are reserved for built-in providers.
 - **Kling Image and Video**. Choose the endpoint for the model's API version. The new API uses Kling Image (new API) and Kling Video (new API, always with audio); both require an API key.
+- **Alibaba Model Studio PixVerse and Vidu**. Choose Alibaba Model Studio (PixVerse Video) for PixVerse V6 Max text-to-video and first-frame image-to-video, and Alibaba Model Studio (Vidu Async Image) for asynchronous Vidu image generation. Configuring only a regular DashScope API key routes requests to the general domain; for built-in Alibaba Model Studio, set **Workspace base URL (Wan 3.0 / PixVerse / Vidu)** (`wan3_base_url`) under Settings → Providers → Alibaba Model Studio → Advanced configuration to your Beijing workspace URL (for example, `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com`). First-frame and reference-image inputs on these endpoints require HTTP/HTTPS URLs, so configure object storage or an instance public URL under Settings → Media storage before sending image inputs (text-only generation does not require it).
 - **ComfyUI**. Import an API-format workflow and select its endpoint for the provider model. See [Connect a ComfyUI Workflow](./comfyui.md). Node bindings determine which inputs are supported.
 - **Other APIs**. Look in the [Market](./market.md) for an endpoint first. If the provider uses JSON requests and responses, you can start from an example template to create a declarative image or video definition under Call Endpoints.
 
@@ -293,7 +299,7 @@ Check the effective capabilities under Parameters this provider supports. To des
 
 If a gateway uses the official protocol with different paths, edit those requests under Model settings → Request URL. The edited path is appended directly to the base URL. Use only placeholders already available in that request, such as `{{ model }}` or `{{ task_id }}`. A query string replaces the original query parameters, so include any required parameters you need to keep.
 
-Connection Test and generation use the edited paths. Fetch Models and Connectivity Check keep using the provider's base URL. Switching endpoints resets path changes. If a video request's path changes after submission, resuming after a restart can fail. ArcReel does not submit it a second time.
+Trial Run and generation use the edited paths. Fetch Models and Test Connection (free read-only probe) keep using the provider's base URL. Switching endpoints resets path changes. If a video request's path changes after submission, resuming after a restart can fail. ArcReel does not submit it a second time.
 
 ### 9.1 Three Endpoint Test Modes {#custom-endpoint-tests}
 
@@ -301,9 +307,9 @@ The call endpoint detail page in Settings offers three test modes, ordered from 
 
 - **Check a response**: paste a provider response from the submit, progress, or fetch stage to inspect every extraction path, status mapping, and error field. This does not contact the provider or incur a charge. When the base64 path of an image definition matches, only the number of image bytes is shown, not the full string.
 - **Preview the request**: render the URL, method, headers, and body from sample parameters so you can compare them with the provider documentation. This also does not contact the provider or incur a charge.
-- **Test connection**: submit one real generation and track it to a terminal state. A billing badge identifies that this mode incurs one API call. Endpoints with required assets need the corresponding first frame, last frame, reference images, or reference audio before the test can start.
+- **Trial Run**: submit one real generation and track it to a terminal state. The UI indicates that this mode may incur a charge or consume compute. Endpoints with required assets need the corresponding first frame, last frame, reference images, or reference audio before the test can start.
 
-You can cancel a connection test while it is running. Cancellation stops ArcReel from tracking that test and removes its local result, but the provider's remote job may continue and charges already incurred remain in usage records. A successful video artifact plays directly in the result card, and a successful image artifact is displayed there. The call number links to usage records. The server retains terminal results and artifacts for 24 hours; they are unavailable after that period.
+You can cancel a trial run while it is running. Cancellation stops ArcReel from tracking that test and removes its local result, but the provider's remote job may continue; cancelled calls are recorded with 0 cost in usage records, and the provider bill is the source of truth for actual charges. A successful video artifact plays directly in the result card, and a successful image artifact is displayed there. The call number links to usage records. The server retains terminal results and artifacts for 24 hours; they are unavailable after that period.
 
 ### 9.2 Adapt a Custom Call Endpoint with an Agent {#custom-endpoint-agent}
 
@@ -319,13 +325,13 @@ Select both `setup-arcreel-skills` and `adapt-custom-endpoint` from the installa
 
 First use the `setup-arcreel-skills` skill to connect ArcReel MCP. It persists the same connection in the current workspace so the local `adapt-custom-endpoint` script can reuse it across sessions.
 
-Then ask the Agent to read the provider documentation and use this skill. It follows the sequence “write a definition → run the shared validator → check responses offline → preview requests → run a connection test → save.” The definition reference and thin HTTP script are downloaded with the skill; the adaptation flow adds no MCP or SDK tool. Response checks and request previews do not contact the provider. A connection test performs a real generation and may incur charges, so the Agent must obtain your explicit approval first. When a definition with the same author and name exists, the Agent may save a copy directly; overwriting the existing endpoint always requires your explicit approval.
+Then ask the Agent to read the provider documentation and use this skill. It follows the sequence “write a definition → run the shared validator → check responses offline → preview requests → run a trial run → save.” The definition reference and thin HTTP script are downloaded with the skill; the adaptation flow adds no MCP or SDK tool. Response checks and request previews do not contact the provider. A trial run performs a real generation and may incur charges or consume compute, so the Agent must obtain your explicit approval first. When a definition with the same author and name exists, the Agent may save a copy directly; overwriting the existing endpoint always requires your explicit approval.
 
 Pass required assets with `--start-image`, `--end-image`, repeatable `--reference-images`, and repeatable `--reference-audio-files`. These CLI options use the same multipart fields as the Settings page.
 
 ## 10. Multiple API Keys {#multiple-api-keys}
 
-You can configure multiple API Keys for the same provider and select the currently active Key.
+You can configure multiple API Keys for the same provider and select the currently active Key. Adding an API Key or uploading a Vertex AI service-account JSON saves immediately and triggers a non-blocking read-only connectivity check on that newly saved credential (showing the read-only operation, latency, and structured error details); a check failure does not block saving and provides an inline Retry action. Newly created custom providers also run an automatic check on the saved configuration after creation while keeping manual draft testing before save.
 
 When using multiple Keys, comply with the provider's terms. This is suitable for:
 

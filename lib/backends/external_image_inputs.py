@@ -11,20 +11,14 @@ import asyncio
 import copy
 import logging
 import uuid
-from collections.abc import AsyncGenerator, Generator, Sequence
+from collections.abc import AsyncGenerator, Callable, Generator, Sequence, Set
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal, Protocol, Self
 
-import httpx
-
-from lib.backends.http_status_errors import (
-    AmbiguousGatewaySubmitError,
-    AmbiguousSubmitError,
-    ProviderRejectedError,
-)
+from lib.backends.http_status_errors import ProviderRejectedError, provider_http_status_code
 from lib.db.engine import AsyncSessionFactory
 from lib.infra.async_thread import run_noninterruptible_async
 
@@ -48,6 +42,28 @@ _DEFINITE_GRPC_REJECTION_CODES: frozenset[str] = frozenset(
         "ALREADY_EXISTS",
     }
 )
+
+
+def slot_uses_image_url(
+    slot: str, *, prefer_image_url: bool, url_slots: Set[str], required_url_slots: Set[str]
+) -> bool:
+    return slot in required_url_slots or (prefer_image_url and slot in url_slots)
+
+
+_image_metadata_lookup: Callable[[Path], tuple[str, int | None] | None] | None = None
+
+
+def install_external_image_metadata_lookup(lookup: Callable[[Path], tuple[str, int | None] | None]) -> None:
+    global _image_metadata_lookup
+    _image_metadata_lookup = lookup
+
+
+def external_image_extension_and_size(path: Path) -> tuple[str, int | None]:
+    metadata = _image_metadata_lookup(path) if _image_metadata_lookup else None
+    if metadata is None:
+        return path.suffix.lower(), None
+    extension, size = metadata
+    return (extension or path.suffix).lower(), size
 
 
 class ExternalImageSupplyAdapter(Protocol):
@@ -196,15 +212,12 @@ def is_definite_external_submit_rejection(exc: BaseException) -> bool:
 
     兼容 httpx、OpenAI 兼容 SDK（``status_code`` 属性）与 gRPC（如 ``xai_sdk`` 错误码），不引入第三方 SDK 依赖。
     """
-    if isinstance(exc, (AmbiguousSubmitError, AmbiguousGatewaySubmitError, asyncio.CancelledError)):
+    if isinstance(exc, asyncio.CancelledError):
         return False
     if isinstance(exc, ProviderRejectedError):
         return True
-    if isinstance(exc, httpx.HTTPStatusError):
-        status = exc.response.status_code
-        return 400 <= status < 500 and status != 408
-    status_code = getattr(exc, "status_code", None)
-    if isinstance(status_code, int) and not isinstance(status_code, bool):
+    status_code = provider_http_status_code(exc)
+    if status_code is not None:
         return 400 <= status_code < 500 and status_code != 408
     code_fn = getattr(exc, "code", None)
     if callable(code_fn):
@@ -226,11 +239,13 @@ class UrlImageInputMixin:
 
     各通道按类属性 ``URL_IMAGE_SLOTS`` 显式声明真实支持外部 URL 的图片槽位集合
     （``{"start_image", "end_image", "reference_images"}`` 的子集）；协议不支持外部 URL
-    的通道显式声明为空集 ``frozenset()``。未开启模型级 ``prefer_image_url`` 偏好时保持
-    端点原有行为，绝不静默切换 Base64 为 URL。
+    的通道显式声明为空集 ``frozenset()``。协议强制仅接受外部 URL（不接受内联 data URI）
+    的槽位另以 ``REQUIRED_URL_IMAGE_SLOTS`` 声明，默认即走统一外部图片 URL 供给。
+    其余槽位在未开启模型级 ``prefer_image_url`` 偏好时保持端点原有行为，绝不静默切换 Base64 为 URL。
     """
 
     URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
+    REQUIRED_URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset()
     _prefer_image_url: bool = False
 
     @property
@@ -245,7 +260,12 @@ class UrlImageInputMixin:
 
     def image_input_uses_url(self, slot: str) -> bool:
         """当前实例在指定图片槽位上是否走外部图片 URL（供编排层按槽位跳过内联压缩与准入判断）。"""
-        return self.prefer_image_url and slot in self.URL_IMAGE_SLOTS
+        return slot_uses_image_url(
+            slot,
+            prefer_image_url=self.prefer_image_url,
+            url_slots=self.URL_IMAGE_SLOTS,
+            required_url_slots=self.REQUIRED_URL_IMAGE_SLOTS,
+        )
 
     def image_input_skips_inline_compression(self, slot: str) -> bool:
         """指定槽位是否全部走外部 URL 从而可安全跳过 8 MiB 内联压缩（内置通道每槽位仅单一编码）。"""
@@ -254,7 +274,7 @@ class UrlImageInputMixin:
     @classmethod
     def supports_image_url_input(cls) -> bool:
         """该通道协议是否至少支持一个图片槽位的外部 URL 传图。"""
-        return bool(cls.URL_IMAGE_SLOTS)
+        return bool(cls.URL_IMAGE_SLOTS or cls.REQUIRED_URL_IMAGE_SLOTS)
 
 
 class ExternalImageUrlSession:
@@ -340,11 +360,9 @@ class ExternalImageUrlSession:
         if not self._lease_ids:
             return
         outcome: ExternalImageLeaseOutcome
-        if exc is None:
-            outcome = "settled"
-        elif self._ambiguous or isinstance(exc, (AmbiguousSubmitError, AmbiguousGatewaySubmitError)):
+        if self._ambiguous:
             outcome = "ambiguous"
-        elif self._settled:
+        elif exc is None or self._settled:
             outcome = "settled"
         elif self._submitted:
             outcome = "ambiguous"
@@ -357,6 +375,28 @@ class ExternalImageUrlSession:
             session_factory=self._resolved_factory,
             outcome=outcome,
         )
+
+
+_ambiguity_callbacks: ContextVar[tuple[Callable[[], None], ...]] = ContextVar(
+    "submit_attempt_ambiguity_callbacks", default=()
+)
+
+
+@contextmanager
+def on_submit_attempt_ambiguous(callback: Callable[[], None]) -> Generator[None]:
+    token = _ambiguity_callbacks.set((*_ambiguity_callbacks.get(), callback))
+    try:
+        yield
+    finally:
+        _ambiguity_callbacks.reset(token)
+
+
+def note_external_submit_attempt_failure(exc: BaseException, callback: Callable[[], None] | None = None) -> None:
+    if not is_definite_external_submit_rejection(exc):
+        for registered in _ambiguity_callbacks.get():
+            registered()
+        if callback is not None:
+            callback()
 
 
 @asynccontextmanager
@@ -372,9 +412,15 @@ async def external_image_url_session(
         session_factory=session_factory,
         data_root=data_root,
     )
+
+    def mark_if_submitting() -> None:
+        if session._submitting and not session._submitted:
+            session.mark_ambiguous()
+
     caught: BaseException | None = None
     try:
-        yield session
+        with on_submit_attempt_ambiguous(mark_if_submitting):
+            yield session
     except BaseException as exc:
         caught = exc
         raise

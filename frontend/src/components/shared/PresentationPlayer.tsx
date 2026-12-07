@@ -29,6 +29,13 @@ interface PresentationPlayerProps {
 }
 
 const START_END_MARGIN_SECONDS = 0.05;
+const REPLAY_END_TOLERANCE_SECONDS = 0.001;
+
+function getEffectiveEndSeconds(presentationEnd: number, mediaDuration: number): number {
+  return Number.isFinite(mediaDuration) && mediaDuration > 0
+    ? Math.min(presentationEnd, mediaDuration)
+    : presentationEnd;
+}
 
 interface PresentationLoadState {
   resourceKey: string;
@@ -68,6 +75,8 @@ export function PresentationPlayer({
   const [downloading, setDownloading] = useState(false);
   const [positionMicroseconds, setPositionMicroseconds] = useState(0);
   const [nativeCaptionsShowing, setNativeCaptionsShowing] = useState(false);
+  const fullscreenAutoTrackRef = useRef<TextTrack | null>(null);
+  const togglingAutoTrackRef = useRef(false);
   const canonicalPath =
     resourceType === "videos"
       ? `videos/scene_${resourceId}.mp4`
@@ -222,14 +231,26 @@ export function PresentationPlayer({
     [presentation, synchronizeNarrationControls],
   );
 
+  const presentationBounds = useMemo(() => {
+    if (!presentation) return null;
+    const start = presentation.video.start_microseconds / 1_000_000;
+    return {
+      start,
+      end: start + presentation.video.duration_microseconds / 1_000_000,
+      durationMicroseconds: presentation.video.duration_microseconds,
+    };
+  }, [presentation]);
+
   const appliedStartRef = useRef<string | null>(null);
   useEffect(() => {
     const video = videoRef.current;
-    if (!startAt || !presentation || !video || appliedStartRef.current === startAt.requestId) return;
-    const first = presentation.video.start_microseconds / 1_000_000;
-    const end = first + presentation.video.duration_microseconds / 1_000_000;
-    const target = Math.min(Math.max(startAt.seconds, first), Math.max(first, end - START_END_MARGIN_SECONDS));
+    if (!startAt || !presentationBounds || !video || appliedStartRef.current === startAt.requestId) return;
     const apply = () => {
+      const end = getEffectiveEndSeconds(presentationBounds.end, video.duration);
+      const target = Math.max(
+        presentationBounds.start,
+        Math.min(startAt.seconds, end - START_END_MARGIN_SECONDS),
+      );
       appliedStartRef.current = startAt.requestId;
       video.currentTime = target;
       video.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
@@ -242,22 +263,34 @@ export function PresentationPlayer({
     }
     video.addEventListener("loadedmetadata", apply, { once: true });
     return () => video.removeEventListener("loadedmetadata", apply);
-  }, [startAt, presentation, onStartApplied]);
+  }, [startAt, presentationBounds, onStartApplied]);
 
   const stopAtPresentationBoundary = useCallback(
     (video: HTMLVideoElement) => {
-      if (!presentation) return false;
-      const boundaryMicroseconds =
-        presentation.video.start_microseconds + presentation.video.duration_microseconds;
-      const boundarySeconds = boundaryMicroseconds / 1_000_000;
-      if (video.currentTime < boundarySeconds) return false;
-      if (video.currentTime !== boundarySeconds) video.currentTime = boundarySeconds;
+      if (!presentationBounds) return false;
+      const endSeconds = getEffectiveEndSeconds(presentationBounds.end, video.duration);
+      if (video.currentTime < endSeconds) return false;
+      if (video.currentTime !== endSeconds) video.currentTime = endSeconds;
       video.pause();
       audioRef.current?.pause();
-      setPositionMicroseconds(presentation.video.duration_microseconds);
+      setPositionMicroseconds(presentationBounds.durationMicroseconds);
       return true;
     },
-    [presentation],
+    [presentationBounds],
+  );
+
+  const seekToStartForPlayback = useCallback(
+    (video: HTMLVideoElement) => {
+      if (!presentationBounds) return false;
+      const endSeconds = getEffectiveEndSeconds(presentationBounds.end, video.duration);
+      const beforeStart = video.currentTime < presentationBounds.start;
+      const atReplayBoundary =
+        video.currentTime > presentationBounds.start && video.currentTime >= endSeconds - REPLAY_END_TOLERANCE_SECONDS;
+      if (!beforeStart && !atReplayBoundary) return false;
+      video.currentTime = presentationBounds.start;
+      return true;
+    },
+    [presentationBounds],
   );
 
   const refreshNativeCaptionMode = useCallback(() => {
@@ -271,6 +304,9 @@ export function PresentationPlayer({
         }
       }
     }
+    if (!togglingAutoTrackRef.current && fullscreenAutoTrackRef.current && !showing) {
+      fullscreenAutoTrackRef.current = null;
+    }
     setNativeCaptionsShowing(showing);
   }, []);
 
@@ -279,6 +315,51 @@ export function PresentationPlayer({
     refreshNativeCaptionMode();
     tracks?.addEventListener?.("change", refreshNativeCaptionMode);
     return () => tracks?.removeEventListener?.("change", refreshNativeCaptionMode);
+  }, [presentation, refreshNativeCaptionMode]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !presentation?.subtitles_webvtt) return;
+    const syncFullscreenCaptions = () => {
+      const inVideoFullscreen =
+        document.fullscreenElement === video ||
+        (video as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen === true;
+      const tracks = video.textTracks;
+      if (!tracks) return;
+      if (inVideoFullscreen) {
+        let anyShowing = false;
+        let firstCaptions: TextTrack | null = null;
+        for (let index = 0; index < tracks.length; index += 1) {
+          const track = tracks[index];
+          if (!track) continue;
+          if (track.mode === "showing") anyShowing = true;
+          if (!firstCaptions && track.kind === "captions") firstCaptions = track;
+        }
+        if (!anyShowing && firstCaptions) {
+          togglingAutoTrackRef.current = true;
+          firstCaptions.mode = "showing";
+          fullscreenAutoTrackRef.current = firstCaptions;
+          togglingAutoTrackRef.current = false;
+          refreshNativeCaptionMode();
+        }
+      } else if (fullscreenAutoTrackRef.current) {
+        const autoTrack = fullscreenAutoTrackRef.current;
+        fullscreenAutoTrackRef.current = null;
+        togglingAutoTrackRef.current = true;
+        if (autoTrack.mode === "showing") autoTrack.mode = "disabled";
+        togglingAutoTrackRef.current = false;
+        refreshNativeCaptionMode();
+      }
+    };
+    document.addEventListener("fullscreenchange", syncFullscreenCaptions);
+    video.addEventListener("webkitbeginfullscreen", syncFullscreenCaptions);
+    video.addEventListener("webkitendfullscreen", syncFullscreenCaptions);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreenCaptions);
+      video.removeEventListener("webkitbeginfullscreen", syncFullscreenCaptions);
+      video.removeEventListener("webkitendfullscreen", syncFullscreenCaptions);
+      fullscreenAutoTrackRef.current = null;
+    };
   }, [presentation, refreshNativeCaptionMode]);
 
   const videoUrl = presentation
@@ -306,6 +387,12 @@ export function PresentationPlayer({
       cue.start_microseconds <= positionMicroseconds &&
       positionMicroseconds < cue.start_microseconds + cue.duration_microseconds,
   );
+
+  function syncPlaybackPosition(video: HTMLVideoElement) {
+    if (stopAtPresentationBoundary(video)) return;
+    setPositionMicroseconds(Math.round(video.currentTime * 1_000_000));
+    synchronizeNarration(!video.paused);
+  }
 
   const chooseVariant = (next: PresentationVariant) => {
     if (next === variant) return;
@@ -366,7 +453,7 @@ export function PresentationPlayer({
   }
 
   return (
-    <div className={`dark relative h-full w-full bg-black ${className}`}>
+    <div className={`dark @container/player relative h-full w-full bg-black ${className}`}>
       <video
         ref={bindVideo}
         src={videoUrl}
@@ -382,6 +469,7 @@ export function PresentationPlayer({
         }}
         onRateChange={(event) => synchronizeNarrationControls(event.currentTarget)}
         onPlay={(event) => {
+          if (seekToStartForPlayback(event.currentTarget)) return;
           if (!stopAtPresentationBoundary(event.currentTarget)) synchronizeNarration(true);
         }}
         onPlaying={(event) => {
@@ -390,17 +478,8 @@ export function PresentationPlayer({
         onPause={() => audioRef.current?.pause()}
         onWaiting={() => audioRef.current?.pause()}
         onStalled={() => audioRef.current?.pause()}
-        onSeeked={(event) => {
-          if (!stopAtPresentationBoundary(event.currentTarget)) {
-            synchronizeNarration(!event.currentTarget.paused);
-          }
-        }}
-        onTimeUpdate={(event) => {
-          if (!stopAtPresentationBoundary(event.currentTarget)) {
-            setPositionMicroseconds(Math.round(event.currentTarget.currentTime * 1_000_000));
-            synchronizeNarration(!event.currentTarget.paused);
-          }
-        }}
+        onSeeked={(event) => syncPlaybackPosition(event.currentTarget)}
+        onTimeUpdate={(event) => syncPlaybackPosition(event.currentTarget)}
         onEnded={() => audioRef.current?.pause()}
         className="h-full w-full object-contain"
       >
@@ -419,14 +498,17 @@ export function PresentationPlayer({
       )}
 
       {activeCue && !nativeCaptionsShowing && (
-        <div className="pointer-events-none absolute inset-x-3 bottom-12 flex justify-center">
-          <span className="max-w-[92%] rounded-md bg-black/75 px-2.5 py-1 text-center text-xs leading-relaxed text-white shadow-lg">
+        <div
+          data-testid="presentation-subtitle-overlay"
+          className="pointer-events-none absolute inset-x-2 top-9 bottom-18 flex items-end justify-center @min-[480px]/player:inset-x-4 @min-[480px]/player:top-10 @min-[480px]/player:bottom-20"
+        >
+          <span className="max-h-full max-w-[92%] overflow-hidden rounded-md bg-black/75 px-2.5 py-0.5 text-center text-xs leading-snug whitespace-pre-line text-white shadow-lg wrap-break-word @min-[480px]/player:py-1 @min-[480px]/player:text-sm">
             {activeCue.text}
           </span>
         </div>
       )}
 
-      <div className="absolute inset-x-2 top-2 flex flex-wrap items-center gap-1.5">
+      <div className="absolute inset-x-2 top-1 flex items-center gap-1 overflow-x-auto whitespace-nowrap *:shrink-0 @max-[480px]/player:scroll-fade-x @min-[480px]/player:top-2 @min-[480px]/player:flex-wrap @min-[480px]/player:gap-1.5 @min-[480px]/player:overflow-visible">
         <span className="rounded-sm bg-black/70 px-1.5 py-0.5 text-xs font-medium text-white/85">
           {t(`presentation_selection_${presentation.selection}`)}
         </span>

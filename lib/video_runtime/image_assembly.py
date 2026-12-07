@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
+from lib.backends.external_image_inputs import slot_uses_image_url
 from lib.backends.image_backends.base import ImageBackend
 from lib.capabilities.kernel import CapabilitySnapshot
 from lib.custom_provider.backends import CustomImageBackend
@@ -71,15 +72,22 @@ def image_spec_uses_image_url(spec: ImageAssemblySpec, slot: str) -> bool:
     """不构造完整客户端，直接按装配规格判定指定图片槽位是否走外部图片 URL。"""
     if isinstance(spec, CustomImageSpec) and spec.definition is not None:
         return definition_image_slot_uses_url(spec.definition, slot, prefer_image_url=spec.prefer_image_url)
-    if not spec.prefer_image_url:
-        return False
     if isinstance(spec, BuiltinImageSpec):
         import importlib
 
         importlib.import_module("lib.backends.image_backends")
-        from lib.backends.image_backends.registry import channel_url_image_slots
+        from lib.backends.image_backends.registry import (
+            channel_required_url_image_slots,
+            channel_url_image_slots,
+        )
 
-        return slot in channel_url_image_slots(spec.registry_backend)
-    ep = ENDPOINT_REGISTRY.get(spec.endpoint)
-    slots = getattr(ep.metering_backend, "URL_IMAGE_SLOTS", frozenset()) if ep and ep.metering_backend else frozenset()
-    return slot in slots
+        required_slots = channel_required_url_image_slots(spec.registry_backend)
+        slots = channel_url_image_slots(spec.registry_backend)
+    else:
+        ep = ENDPOINT_REGISTRY.get(spec.endpoint)
+        backend = ep.metering_backend if ep else None
+        required_slots = getattr(backend, "REQUIRED_URL_IMAGE_SLOTS", frozenset())
+        slots = getattr(backend, "URL_IMAGE_SLOTS", frozenset())
+    return slot_uses_image_url(
+        slot, prefer_image_url=spec.prefer_image_url, url_slots=slots, required_url_slots=required_slots
+    )

@@ -89,7 +89,7 @@ deploy/projects/               data root
 ├── arcreel.db                 default SQLite database (with -wal / -shm)
 ├── logs/                      application logs
 ├── vertex_keys/               Vertex AI credential files
-├── trial_runs/                output of endpoint "Test connection" runs
+├── trial_runs/                output of endpoint "Trial Run" executions
 └── runtime/                   migration markers, generation admission locks, image thumbnail cache, and other runtime state
 ```
 
@@ -615,6 +615,8 @@ server {
 Certificate configuration depends on your infrastructure. You can use ACME/Let's Encrypt or certificates managed by your cloud platform.
 
 ## 8. Container Permissions and the Agent Sandbox {#container-permissions-and-sandbox}
+
+The built-in Claude Code agent requires a Claude Code CLI binary for the container architecture. With Podman, mount the binary read-only at `/usr/local/bin/claude`, set `ARCREEL_CLAUDE_CLI_PATH=/usr/local/bin/claude`, and keep using a separate agent state volume. After startup, check CLI detection and login status in the agent connection settings
 
 ArcReel strictly checks the Agent sandbox at startup on Linux and macOS and refuses to start if the required tools are missing or unavailable. Native Windows does not provide `bwrap`, so ArcReel automatically falls back to a restricted Bash command allowlist. This mode supports only project creation and basic workflows; use WSL2 or Docker Desktop for production deployments.
 

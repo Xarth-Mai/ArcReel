@@ -12,3 +12,7 @@ Use the script path, unit IDs, selected versions, and the user's concerns. To ch
 Check the actual selected versions, file parameters, and decode. When available, run `python3 .claude/skills/edit-video/scripts/audit_media.py "$(command -v ffprobe)" "$(command -v ffmpeg)" < qc-input.json` from the project root. Supply a JSON array with `unit`, `version`, `path` and `expected_seconds`; add `width`, `height`, `fps`, `audio` or `duration_tolerance` only when specified. Report unreadable or missing media.
 
 Play the selected timeline or actual export from start to finish. Use targeted frames or replay for suspected problems. Check that the audience can follow the story, key actions, character and prop states, the full-frame picture, and the sound across edit points. Verify source dialogue, speaker, missed words, and lip sync; use focused transcription and listening if unclear. Record the actual versions, defect timestamps and impact, and the repair outcome. Mark checks without evidence as unverified.
+
+## Report
+
+For each unit, give the take version, usability, useful intervals in source seconds, observed defects and their timestamps, and ranked alternatives where reviewed. Include the proposed trim or retake and one editor-facing reason. Follow `pagination.next_offset` while `pagination.has_more` is true. Treat BLACK, FREEZE and CUT as inspection hints. Confirm them against the frames before using them as trim points.

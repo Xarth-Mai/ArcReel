@@ -89,6 +89,7 @@ import type {
   MediaType,
   ProviderConfigDetail,
   ConnectivityCheckResult,
+  ProviderModelTestResult,
   ProviderCredential,
   UsageAgentSessionDetail,
   UsageAgentSessionPage,
@@ -224,14 +225,20 @@ import type {
   StoryboardBatchSubmitted,
 } from "@/types/storyboard-batch";
 import type {
-  AgentCredential,
-  AgentCredentialTier,
-  CreateAgentCredentialRequest,
+  AccountLimitsResponse,
+  AgentConnection,
+  AgentConnectionTier,
+  ConnectionLimitsEntry,
+  CreateAgentConnectionRequest,
+  EngineAuthProbe,
+  OAuthLoginStart,
   PresetProvidersResponse,
+  ProtocolsResponse,
   TestConnectionRequest,
   TestConnectionResponse,
-  UpdateAgentCredentialRequest,
-} from "@/types/agent-credential";
+  UpdateAgentConnectionRequest,
+} from "@/types/agent-connection";
+import type { ApprovalDecision, EngineCapabilities } from "@/types/assistant";
 import i18n from "@/i18n";
 import { openSseStream, type SseStreamHandle } from "@/utils/sse-stream";
 import {
@@ -2772,9 +2779,10 @@ class API {
       client_key: clientKey || undefined,
     };
     if (!sessionId && sessionConfig) {
-      if (sessionConfig.credential_id !== undefined) body.credential_id = sessionConfig.credential_id;
+      if (sessionConfig.connection_id !== undefined) body.connection_id = sessionConfig.connection_id;
       if (sessionConfig.model !== undefined) body.model = sessionConfig.model;
       if (sessionConfig.reasoning_effort !== undefined) body.reasoning_effort = sessionConfig.reasoning_effort;
+      if (sessionConfig.permission_mode !== undefined) body.permission_mode = sessionConfig.permission_mode;
     }
     return this.request(`${this.assistantBase(projectName)}/sessions/send`, {
       method: "POST",
@@ -2879,6 +2887,22 @@ class API {
     );
   }
 
+  static async respondAssistantApproval(
+    projectName: string,
+    sessionId: string,
+    approvalId: string,
+    decision: ApprovalDecision,
+    feedback?: string | null
+  ): Promise<SuccessResponse & { status?: "accepted" | "rule_saved" }> {
+    return this.request(
+      `${this.assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}/respond`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision, feedback: feedback ?? null }),
+      }
+    );
+  }
+
   static getAssistantEntriesStreamUrl(
     projectName: string,
     sessionId: string,
@@ -2892,6 +2916,7 @@ class API {
     return openSseStream({
       url: this.getAssistantEntriesStreamUrl(options.projectName, options.sessionId, options.after ?? -1),
       headers: sseHeaders,
+      onOpen: options.onOpen,
       onMessage(message) {
         const payload = parseSseJson(message.data, "session");
         if (payload) options.onEvent(message.event, payload);
@@ -3103,6 +3128,18 @@ class API {
     });
   }
 
+  static async testProviderModel(
+    id: string,
+    modelId: string,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<ProviderModelTestResult> {
+    return this.request(`/providers/${encodeURIComponent(id)}/models/test`, {
+      method: "POST",
+      body: JSON.stringify({ model_id: modelId }),
+      signal: options.signal,
+    });
+  }
+
   static async addProviderModel(id: string, body: AddProviderModelRequest): Promise<AddProviderModelResponse> {
     return this.request(`/providers/${encodeURIComponent(id)}/models`, {
       method: "POST",
@@ -3155,10 +3192,15 @@ class API {
     return this.request(`/providers/${encodeURIComponent(id)}/model-references?${params}`, { signal: options.signal });
   }
 
-  static async checkProviderConnectivity(id: string, credentialId?: number): Promise<ConnectivityCheckResult> {
+  static async checkProviderConnectivity(
+    id: string,
+    credentialId?: number,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ConnectivityCheckResult> {
     const params = credentialId != null ? `?credential_id=${credentialId}` : "";
     return this.request(`/providers/${encodeURIComponent(id)}/test${params}`, {
       method: "POST",
+      signal: options.signal,
     });
   }
 
@@ -3401,8 +3443,16 @@ class API {
     return this.request("/agent/preset-providers", { signal: options.signal });
   }
 
-  static async listAgentCredentials(options: { signal?: AbortSignal } = {}): Promise<{ credentials: AgentCredential[] }> {
-    return this.request("/agent/credentials", { signal: options.signal });
+  static async listAgentProtocols(options: { signal?: AbortSignal } = {}): Promise<ProtocolsResponse> {
+    return this.request("/agent/protocols", { signal: options.signal });
+  }
+
+  static async listAgentEngines(options: { signal?: AbortSignal } = {}): Promise<{ engines: EngineCapabilities[] }> {
+    return this.request("/agent/engines", { signal: options.signal });
+  }
+
+  static async listAgentConnections(options: { signal?: AbortSignal } = {}): Promise<{ connections: AgentConnection[] }> {
+    return this.request("/agent/connections", { signal: options.signal });
   }
 
   static async getAgentSessionDefaults(
@@ -3421,12 +3471,12 @@ class API {
   }
 
   static async getAgentModelCapabilities(
-    params: { credential_id?: number | null; model?: string | null },
+    params: { connection_id?: number | null; model?: string | null },
     options: { signal?: AbortSignal } = {}
   ): Promise<AgentModelCapabilitiesResponse> {
     const query = new URLSearchParams();
-    if (params.credential_id !== undefined && params.credential_id !== null) {
-      query.set("credential_id", String(params.credential_id));
+    if (params.connection_id !== undefined && params.connection_id !== null) {
+      query.set("connection_id", String(params.connection_id));
     }
     if (params.model !== undefined && params.model !== null && params.model.trim()) {
       query.set("model", params.model.trim());
@@ -3435,50 +3485,50 @@ class API {
     return this.request(`/agent/model-capabilities${qs ? `?${qs}` : ""}`, { signal: options.signal });
   }
 
-  static async createAgentCredential(
-    data: CreateAgentCredentialRequest,
-  ): Promise<AgentCredential> {
-    return this.request("/agent/credentials", {
+  static async createAgentConnection(
+    data: CreateAgentConnectionRequest,
+  ): Promise<AgentConnection> {
+    return this.request("/agent/connections", {
       method: "POST",
       body: JSON.stringify(data),
     });
   }
 
-  static async updateAgentCredential(
+  static async updateAgentConnection(
     id: number,
-    data: UpdateAgentCredentialRequest,
-  ): Promise<AgentCredential> {
-    return this.request(`/agent/credentials/${id}`, {
+    data: UpdateAgentConnectionRequest,
+  ): Promise<AgentConnection> {
+    return this.request(`/agent/connections/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     });
   }
 
-  static async bindAgentCredentialTier(
+  static async bindAgentConnectionTier(
     id: number,
-    tier: AgentCredentialTier,
+    tier: AgentConnectionTier,
     entryBinding: string,
-  ): Promise<AgentCredential> {
-    return this.request(`/agent/credentials/${id}/tiers/${tier}/binding`, {
+  ): Promise<AgentConnection> {
+    return this.request(`/agent/connections/${id}/tiers/${tier}/binding`, {
       method: "PUT",
       body: JSON.stringify({ entry_binding: entryBinding }),
     });
   }
 
-  static async unbindAgentCredentialTier(id: number, tier: AgentCredentialTier): Promise<AgentCredential> {
-    return this.request(`/agent/credentials/${id}/tiers/${tier}/binding`, { method: "DELETE" });
+  static async unbindAgentConnectionTier(id: number, tier: AgentConnectionTier): Promise<AgentConnection> {
+    return this.request(`/agent/connections/${id}/tiers/${tier}/binding`, { method: "DELETE" });
   }
 
-  static async deleteAgentCredential(id: number): Promise<void> {
-    return this.request(`/agent/credentials/${id}`, { method: "DELETE" });
+  static async deleteAgentConnection(id: number): Promise<void> {
+    return this.request(`/agent/connections/${id}`, { method: "DELETE" });
   }
 
-  static async activateAgentCredential(id: number): Promise<{ active_id: number }> {
-    return this.request(`/agent/credentials/${id}/activate`, { method: "POST" });
+  static async activateAgentConnection(id: number): Promise<{ active_id: number }> {
+    return this.request(`/agent/connections/${id}/activate`, { method: "POST" });
   }
 
-  static async testAgentCredential(id: number): Promise<TestConnectionResponse> {
-    return this.request(`/agent/credentials/${id}/test`, { method: "POST" });
+  static async testAgentConnection(id: number): Promise<TestConnectionResponse> {
+    return this.request(`/agent/connections/${id}/test`, { method: "POST" });
   }
 
   static async testAgentConnectionDraft(
@@ -3488,6 +3538,55 @@ class API {
       method: "POST",
       body: JSON.stringify(data),
     });
+  }
+
+  static async probeAgentOAuth(
+    params: { engine_kind?: string; cli_path?: string; state_dir?: string } = {},
+    options: { signal?: AbortSignal } = {},
+  ): Promise<EngineAuthProbe> {
+    const query = new URLSearchParams();
+    if (params.engine_kind) query.set("engine_kind", params.engine_kind);
+    if (params.cli_path) query.set("cli_path", params.cli_path);
+    if (params.state_dir) query.set("state_dir", params.state_dir);
+    const qs = query.toString();
+    return this.request(`/agent/oauth/probe${qs ? `?${qs}` : ""}`, { signal: options.signal });
+  }
+
+  static async startAgentOAuthLogin(data: {
+    engine_kind?: string;
+    mode?: "browser" | "remote_callback";
+    cli_path?: string | null;
+    state_dir?: string | null;
+  }): Promise<OAuthLoginStart> {
+    return this.request("/agent/oauth/login", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  static async pollAgentOAuthLogin(loginId: string, engineKind = "claude_code", options: { signal?: AbortSignal } = {}): Promise<OAuthLoginStart> {
+    return this.request(`/agent/oauth/login/${encodeURIComponent(loginId)}?engine_kind=${encodeURIComponent(engineKind)}`, { signal: options.signal });
+  }
+
+  static async completeAgentOAuthCallback(
+    loginId: string,
+    data: { engine_kind?: string; callback_url?: string | null; code?: string | null },
+  ): Promise<OAuthLoginStart> {
+    return this.request(`/agent/oauth/login/${encodeURIComponent(loginId)}/callback`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  static async getAgentLimits(options: { signal?: AbortSignal } = {}): Promise<AccountLimitsResponse> {
+    return this.request("/agent/limits", { signal: options.signal });
+  }
+
+  static async getAgentConnectionLimits(
+    id: number,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ConnectionLimitsEntry> {
+    return this.request(`/agent/connections/${id}/limits`, { signal: options.signal });
   }
 
 
@@ -3532,12 +3631,25 @@ class API {
     });
   }
 
-  static async checkCustomConnectivity(data: { discovery_format: string; base_url: string; api_key: string }): Promise<{ success: boolean; message: string }> {
-    return this.request("/custom-providers/test", { method: "POST", body: JSON.stringify(data) });
+  static async checkCustomConnectivity(
+    data: { discovery_format: string; base_url: string; api_key: string },
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ConnectivityCheckResult> {
+    return this.request("/custom-providers/test", {
+      method: "POST",
+      body: JSON.stringify(data),
+      signal: options.signal,
+    });
   }
 
-  static async checkCustomConnectivityById(id: number): Promise<{ success: boolean; message: string }> {
-    return this.request(`/custom-providers/${id}/test`, { method: "POST" });
+  static async checkCustomConnectivityById(
+    id: number,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ConnectivityCheckResult> {
+    return this.request(`/custom-providers/${id}/test`, {
+      method: "POST",
+      signal: options.signal,
+    });
   }
 
   static async discoverAnthropicModels(
@@ -3751,13 +3863,17 @@ class API {
     });
   }
 
-  static async createTrialRun(body: {
-    definition?: unknown;
-    model_ref?: TrialRunModelRef;
-    parameters: EndpointTestParameters;
-    credentials?: EndpointTestCredentials;
-  }, assets: EndpointTestAssets = {}): Promise<TrialRunInfo> {
-    return this.request("/custom-endpoints/trial-runs", endpointTestRequest(body, assets));
+  static async createTrialRun(
+    body: {
+      definition?: unknown;
+      model_ref?: TrialRunModelRef;
+      parameters?: EndpointTestParameters;
+      credentials?: EndpointTestCredentials;
+    },
+    assets: EndpointTestAssets = {},
+    options: { signal?: AbortSignal } = {},
+  ): Promise<TrialRunInfo> {
+    return this.request("/custom-endpoints/trial-runs", endpointTestRequest(body, assets, options.signal));
   }
 
   static async getTrialRun(

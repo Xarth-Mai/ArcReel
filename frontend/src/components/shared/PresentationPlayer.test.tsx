@@ -109,7 +109,7 @@ describe("PresentationPlayer", () => {
     expect(video).toHaveProperty("volume", 0.5);
     expect(video.querySelector("track")).toHaveAttribute("kind", "captions");
     expect(screen.getByText("当前版本")).toBeInTheDocument();
-    expect(screen.getByText("比当前内容旧")).toBeInTheDocument();
+    expect(screen.getByText("对应旧版内容")).toBeInTheDocument();
     expect(screen.getByText("机械字幕")).toBeInTheDocument();
     expect(API.getPresentation).toHaveBeenCalledWith(
       "demo",
@@ -350,8 +350,7 @@ describe("PresentationPlayer", () => {
     expect(pause).toHaveBeenCalledTimes(2);
   });
 
-  it("stops browser playback at the modeled video-stream boundary", async () => {
-    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  async function renderNarratedPlayer() {
     render(
       <PresentationPlayer
         projectName="demo"
@@ -360,15 +359,80 @@ describe("PresentationPlayer", () => {
         initialVariant="use_tts"
       />,
     );
-    const video = await screen.findByLabelText("分镜 2 成片预览");
-    await screen.findByLabelText("分镜 2 TTS 音轨");
-    Object.defineProperty(video, "currentTime", { configurable: true, writable: true, value: 6.2 });
-    pause.mockClear();
+    const video = await screen.findByLabelText<HTMLVideoElement>("分镜 2 成片预览");
+    const audio = await screen.findByLabelText<HTMLAudioElement>("分镜 2 TTS 音轨");
+    const pauseVideo = vi.spyOn(video, "pause").mockImplementation(() => undefined);
+    const pauseAudio = vi.spyOn(audio, "pause").mockImplementation(() => undefined);
+    const playNarration = vi.spyOn(audio, "play").mockResolvedValue();
+    return { video, audio, pauseVideo, pauseAudio, playNarration };
+  }
+
+  it("stops browser playback at the modeled video-stream boundary", async () => {
+    const { video, pauseVideo, pauseAudio } = await renderNarratedPlayer();
+    video.currentTime = 6.2;
 
     fireEvent.timeUpdate(video);
 
-    expect(video).toHaveProperty("currentTime", 6);
-    expect(pause).toHaveBeenCalledTimes(2);
+    expect(video.currentTime).toBe(6);
+    expect(pauseVideo).toHaveBeenCalled();
+    expect(pauseAudio).toHaveBeenCalled();
+  });
+
+  it("stops at the decoded media end and replays when the presentation is longer", async () => {
+    const { video, pauseVideo, pauseAudio } = await renderNarratedPlayer();
+    Object.defineProperty(video, "duration", { configurable: true, value: 5.98 });
+    video.currentTime = 5.98;
+
+    fireEvent.timeUpdate(video);
+
+    expect(video.currentTime).toBe(5.98);
+    expect(pauseVideo).toHaveBeenCalledOnce();
+    expect(pauseAudio).toHaveBeenCalledOnce();
+
+    fireEvent.play(video);
+
+    expect(video.currentTime).toBe(0);
+    expect(pauseVideo).toHaveBeenCalledOnce();
+    expect(pauseAudio).toHaveBeenCalledOnce();
+  });
+
+  it("replays video and narration from the start when play is pressed at the boundary", async () => {
+    const { video, audio, playNarration, pauseVideo } = await renderNarratedPlayer();
+    video.currentTime = 6;
+    audio.currentTime = 4.5;
+
+    fireEvent.play(video);
+    fireEvent.playing(video);
+
+    expect(video.currentTime).toBe(0);
+    expect(audio.currentTime).toBe(0);
+    expect(playNarration).toHaveBeenCalled();
+    expect(pauseVideo).not.toHaveBeenCalled();
+  });
+
+  it("replays from the nonzero presentation start after the browser resets ended media", async () => {
+    vi.mocked(API.getPresentation).mockResolvedValue({
+      ...tts,
+      video: { ...tts.video, start_microseconds: 2_000_000 },
+    });
+    const { video } = await renderNarratedPlayer();
+    Object.defineProperty(video, "duration", { configurable: true, value: 6 });
+    video.currentTime = video.duration;
+    fireEvent.ended(video);
+
+    video.currentTime = 0;
+    fireEvent.play(video);
+
+    expect(video.currentTime).toBe(2);
+  });
+
+  it("keeps resuming after buffering near the boundary instead of replaying", async () => {
+    const { video } = await renderNarratedPlayer();
+    video.currentTime = 5.9995;
+
+    fireEvent.playing(video);
+
+    expect(video.currentTime).toBe(5.9995);
   });
 
   it("suppresses the custom cue while native captions are showing", async () => {
@@ -408,6 +472,66 @@ describe("PresentationPlayer", () => {
       await waitFor(() => expect(screen.queryByText("机械字幕")).not.toBeInTheDocument());
     } finally {
       createElementSpy.mockRestore();
+    }
+  });
+
+  it("keeps custom subtitle clear of native controls, updates on paused seek, and hands off captions in video fullscreen", async () => {
+    const multiCue: PresentationReadModel = {
+      ...post,
+      subtitles: [
+        { start_microseconds: 0, duration_microseconds: 2_000_000, text: "第一行字幕\n第二行字幕", owner: "narrator", speaker: null },
+        { start_microseconds: 2_000_000, duration_microseconds: 4_000_000, text: "拖动后的字幕", owner: "narrator", speaker: null },
+      ],
+    };
+    vi.mocked(API.getPresentation).mockResolvedValue(multiCue);
+
+    const nativeTrack = { kind: "captions", mode: "disabled" };
+    const textTracks = new EventTarget() as EventTarget & { length: number; 0: typeof nativeTrack };
+    Object.defineProperties(textTracks, {
+      length: { configurable: true, value: 1 },
+      0: { configurable: true, value: nativeTrack },
+    });
+    const createElement = document.createElement.bind(document);
+    const createElementSpy = vi
+      .spyOn(document, "createElement")
+      .mockImplementation((tagName: string, options?: ElementCreationOptions) => {
+        const element = createElement(tagName, options);
+        if (element instanceof HTMLVideoElement) {
+          Object.defineProperty(element, "textTracks", { configurable: true, get: () => textTracks });
+        }
+        return element;
+      });
+    const originalFullscreen = Object.getOwnPropertyDescriptor(document, "fullscreenElement");
+    let fullscreenEl: Element | null = null;
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => fullscreenEl });
+
+    try {
+      render(<PresentationPlayer projectName="demo" resourceType="videos" resourceId="E1S01" />);
+      const video = await screen.findByLabelText<HTMLVideoElement>("分镜 2 成片预览");
+      const overlay = screen.getByTestId("presentation-subtitle-overlay");
+      expect(overlay).toHaveTextContent("第一行字幕");
+      expect(overlay).toHaveTextContent("第二行字幕");
+
+      video.currentTime = 3;
+      fireEvent.seeked(video);
+      expect(screen.getByTestId("presentation-subtitle-overlay")).toHaveTextContent("拖动后的字幕");
+
+      fullscreenEl = video;
+      act(() => document.dispatchEvent(new Event("fullscreenchange")));
+      expect(nativeTrack.mode).toBe("showing");
+      await waitFor(() => expect(screen.queryByTestId("presentation-subtitle-overlay")).not.toBeInTheDocument());
+
+      fullscreenEl = null;
+      act(() => document.dispatchEvent(new Event("fullscreenchange")));
+      expect(nativeTrack.mode).toBe("disabled");
+      await waitFor(() => expect(screen.getByTestId("presentation-subtitle-overlay")).toHaveTextContent("拖动后的字幕"));
+    } finally {
+      createElementSpy.mockRestore();
+      if (originalFullscreen) {
+        Object.defineProperty(document, "fullscreenElement", originalFullscreen);
+      } else {
+        delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+      }
     }
   });
 
@@ -454,6 +578,18 @@ describe("PresentationPlayer", () => {
       fireEvent.loadedMetadata(video);
 
       expect(video).toHaveProperty("currentTime", 5.95);
+    });
+
+    it("leaves room to play before the decoded media end", async () => {
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+      renderAt({ seconds: 6, requestId: "r1" });
+      const video = await findVideoReady();
+      Object.defineProperty(video, "duration", { configurable: true, value: 5.8 });
+
+      fireEvent.loadedMetadata(video);
+      fireEvent.play(video);
+
+      expect(video).toHaveProperty("currentTime", 5.75);
     });
 
     it("浏览器拦截自动播放时停在起始位置，不抛错", async () => {

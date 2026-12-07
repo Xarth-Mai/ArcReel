@@ -4,10 +4,15 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 
+import { CopyButton } from "@/components/shared/CopyButton";
 import { EpisodeItemRefView } from "@/components/shared/episode-item/EpisodeItemRef";
+import {
+  buildProjectThumbnailPreview,
+  ThumbnailPreviewButton,
+  ThumbnailPreviewGroup,
+} from "@/components/shared/ThumbnailPreview";
 import { cn } from "cn";
 
-import { API } from "@/api";
 import { providerSettingsPath } from "@/app-routes";
 import { Button } from "@/components/ui/button";
 import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-tip";
@@ -15,7 +20,8 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import type { UsageRecordDetail } from "@/types";
 import { formatCurrencyAmount } from "@/utils/cost-format";
 import { formatShortDateTime } from "@/utils/date-format";
-import { itemIdsInEpisodeText } from "@/utils/episode-display";
+import { isPositionedItemId } from "@/utils/episode-item";
+import { itemIdWithinEpisode, itemIdsInEpisodeText } from "@/utils/episode-display";
 import {
   COMFYUI_EXPECTED_SUFFIXES,
   MEDIA_META,
@@ -108,6 +114,14 @@ function Thumbnail({
 }) {
   const { t } = useTranslation("dashboard");
   const [broken, setBroken] = useState(false);
+  const displayCaption = itemIdsInEpisodeText(caption ?? path);
+  const previewItem = buildProjectThumbnailPreview({
+    projectName,
+    path,
+    fingerprint: null,
+    title: displayCaption,
+    thumbWidth: 320,
+  });
   return (
     <figure className="flex w-24 flex-col gap-1">
       {broken ? (
@@ -115,12 +129,17 @@ function Thumbnail({
           {t("usage_image_missing")}
         </div>
       ) : (
-        <img
-          src={API.getFileUrl(projectName, path, null, { width: 320 })}
-          alt={itemIdsInEpisodeText(caption ?? path)}
-          onError={() => setBroken(true)}
-          className="size-24 rounded-md border border-border object-cover"
-        />
+        <ThumbnailPreviewButton
+          item={previewItem}
+          className="block size-24 overflow-hidden rounded-md border border-border hover:border-input hover:ring-2 hover:ring-ring"
+        >
+          <img
+            src={previewItem.thumbSrc}
+            alt={displayCaption}
+            onError={() => setBroken(true)}
+            className="size-full object-cover"
+          />
+        </ThumbnailPreviewButton>
       )}
       {caption && <figcaption className="truncate text-xs text-muted-foreground">{itemIdsInEpisodeText(caption)}</figcaption>}
     </figure>
@@ -301,6 +320,12 @@ export function UsageRecordDetailModal({
   const retryAfter = detail?.error_params?.retry_after_seconds;
   const failureStatus = detail?.error_params?.status;
   const purpose = purposeKey(detail?.purpose ?? null);
+  const segmentId = detail?.segment_id;
+  const unresolved = segmentId && (
+    detail.segment_ref
+      ? detail.segment_ref.item_position === null && isPositionedItemId(segmentId)
+      : itemIdWithinEpisode(segmentId) !== segmentId
+  );
   const target = detail ? targetParts(detail.segment_id, detail.segment_ref ?? null, detail.purpose, t) : null;
 
   return (
@@ -353,7 +378,14 @@ export function UsageRecordDetailModal({
         </DialogHeader>
 
         <DialogBody>
-          <div className="flex flex-col gap-4">
+          <ThumbnailPreviewGroup side="top">
+            <div className="flex flex-col gap-4">
+            {unresolved && (
+              <div className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
+                <span className="min-w-0 break-all">{t("dashboard:usage_target_unresolved", { id: segmentId })}</span>
+                <CopyButton text={segmentId} label={t("dashboard:usage_target_copy_id")} />
+              </div>
+            )}
             {loading && <p className="text-sm text-muted-foreground">{t("common:loading")}</p>}
             {failed && <p className="text-sm text-destructive">{t("dashboard:usage_load_failed")}</p>}
 
@@ -486,7 +518,8 @@ export function UsageRecordDetailModal({
                 </section>
               </>
             )}
-          </div>
+            </div>
+          </ThumbnailPreviewGroup>
         </DialogBody>
       </DialogContent>
     </Dialog>

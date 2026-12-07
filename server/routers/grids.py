@@ -41,7 +41,7 @@ from lib.script.grid.models import GridGeneration, build_grid_task_payload
 from lib.script.grid.prompt_builder import pending_grid_prompt_ids
 from lib.script.storyboard_sequence import get_storyboard_items, group_scenes_by_segment_break
 from server.auth import CurrentUser
-from server.i18n import Translator
+from server.i18n import DisplayNamesCatalog, Translator
 from server.services.admission.image_references import (
     check_grid_image_limit,
     reference_image_limit,
@@ -55,6 +55,7 @@ from server.services.currency.upload_finalize import (
     stage_uploaded_bytes,
     validate_upload,
 )
+from server.services.grid.grid_error import present_grid_for_rest
 from server.services.grid.grid_split import GridImageNotReadyError, apply_grid_split
 from server.services.grid.grid_submission import (
     BlockedScene,
@@ -288,13 +289,11 @@ async def get_grid_capability(
 
 
 @router.get("/grids")
-async def list_grids(project_name: str, request: Request, _t: Translator):
+async def list_grids(project_name: str, request: Request, _t: Translator, names: DisplayNamesCatalog):
     """列出项目下所有宫格图记录。"""
 
-    def _list() -> list[dict]:
-        return [g.to_dict() for g in GridManager(_grid_project_path(project_name)).list_all()]
-
-    return await present_request_diagnostics(await asyncio.to_thread(_list), request, _t)
+    records = await asyncio.to_thread(lambda: GridManager(_grid_project_path(project_name)).list_all())
+    return await present_request_diagnostics([present_grid_for_rest(g, _t, names) for g in records], request, _t)
 
 
 def _grid_project_path(project_name: str) -> Path:
@@ -316,10 +315,10 @@ def _load_grid_or_404(project_path: Path, grid_id: str) -> GridGeneration:
 
 
 @router.get("/grids/{grid_id}")
-async def get_grid(project_name: str, grid_id: str, request: Request, _t: Translator):
+async def get_grid(project_name: str, grid_id: str, request: Request, _t: Translator, names: DisplayNamesCatalog):
     """获取单个宫格图记录。"""
     grid = await asyncio.to_thread(lambda: _load_grid_or_404(_grid_project_path(project_name), grid_id))
-    return await present_request_diagnostics(grid.to_dict(), request, _t)
+    return await present_request_diagnostics(present_grid_for_rest(grid, _t, names), request, _t)
 
 
 def _require_grid_prompts_written(items: list[dict], id_field: str) -> None:

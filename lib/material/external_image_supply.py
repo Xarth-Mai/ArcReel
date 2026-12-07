@@ -45,7 +45,7 @@ from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import FormalObject, FormalObjectRef, ObjectStorageConnection, RelayObject
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.infra.api_errors import ConflictError, UnprocessableError
-from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
+from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction, settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.material.formal_objects import (
     EXTERNAL_FETCH_HOLDER_PREFIXES,
@@ -62,7 +62,7 @@ from lib.material.formal_objects import (
     same_connection,
 )
 from lib.material.storage import ObjectLocator
-from lib.object_storage.client import IMAGE_CONTENT_TYPES, ObjectStorageClient
+from lib.object_storage.client import IMAGE_CONTENT_TYPES, ObjectStorageClient, run_storage_io
 from lib.object_storage.connection import config_from_connection
 from lib.object_storage.relay import (
     RELAY_URL_TTL,
@@ -447,6 +447,10 @@ def _unlink_frozen_relay_file(relay_dir: Path, filename: str) -> bool:
     return True
 
 
+async def _remove_frozen_relay_file(relay_dir: Path, filename: str) -> None:
+    await settle_transaction(run_storage_io(_unlink_frozen_relay_file, relay_dir, filename))
+
+
 async def _load_verified_bytes(source: FrozenImageSource, expected_digest: str) -> bytes:
     if source.inline_bytes is not None:
         data = source.inline_bytes
@@ -762,7 +766,7 @@ async def _issue_public_relay(
         try:
             await run_sync_transaction(_write_frozen_relay_file, relay_dir, filename, data)
         except BaseException:
-            await run_sync_transaction(_unlink_frozen_relay_file, relay_dir, filename)
+            await _remove_frozen_relay_file(relay_dir, filename)
             async with session_factory() as session:
                 failed_lease = await session.get(ExternalImageLease, lease_pk)
                 if failed_lease is not None:
@@ -774,7 +778,7 @@ async def _issue_public_relay(
 
         async with connection_change_lock(), session_factory() as session:
             if await ObjectStorageConnectionRepository(session).get() is not None:
-                await run_sync_transaction(_unlink_frozen_relay_file, relay_dir, filename)
+                await _remove_frozen_relay_file(relay_dir, filename)
                 failed_lease = await session.get(ExternalImageLease, lease_pk)
                 if failed_lease is not None:
                     failed_lease.state = "cleaned"
@@ -784,7 +788,7 @@ async def _issue_public_relay(
                 raise ExternalImageConnectionChangedError()
             current_public_base_url = await get_public_base_url(session)
             if current_public_base_url is None:
-                await run_sync_transaction(_unlink_frozen_relay_file, relay_dir, filename)
+                await _remove_frozen_relay_file(relay_dir, filename)
                 failed_lease = await session.get(ExternalImageLease, lease_pk)
                 if failed_lease is not None:
                     failed_lease.state = "cleaned"
@@ -794,7 +798,7 @@ async def _issue_public_relay(
                 raise ExternalImageSupplyUnavailableError()
             stored_lease = await session.get(ExternalImageLease, lease_pk)
             if stored_lease is None or stored_lease.state != "preparing":
-                await run_sync_transaction(_unlink_frozen_relay_file, relay_dir, filename)
+                await _remove_frozen_relay_file(relay_dir, filename)
                 raise ExternalImageSupplyUnavailableError()
             signed_at = now or utc_now()
             expires_at = signed_at + ttl
@@ -1075,7 +1079,7 @@ async def _sweep_public_relay_leases(
             if relpath and other_active == 0:
                 lease.cleanup_attempts += 1
                 try:
-                    await run_sync_transaction(_unlink_frozen_relay_file, relay_dir, relpath)
+                    await _remove_frozen_relay_file(relay_dir, relpath)
                 except OSError as exc:
                     lease.last_error = f"os_error:{type(exc).__name__}"[:128]
                     lease.next_attempt_at = now + _retry_delay(lease.cleanup_attempts)
@@ -1313,8 +1317,19 @@ def _resolve_frozen_source_sync(
     session_factory: AsyncSessionFactory,
 ) -> FrozenImageSource:
     from lib.backends.input_limits import reference_image_source_path
+    from lib.material.frozen_images import load_frozen_image_bytes, lookup_frozen_image_descriptor
     from lib.material.storage import normalize_media_extension
     from lib.material.work_files import find_remote_work_file
+
+    descriptor = lookup_frozen_image_descriptor(path)
+    if descriptor is not None:
+        return FrozenImageSource(
+            content_digest=descriptor.content_digest,
+            file_ext=descriptor.extension,
+            content_version_id=descriptor.content_version_id,
+            formal_locator=descriptor.formal_locator,
+            load_bytes=lambda d=descriptor: load_frozen_image_bytes(d, session_factory=session_factory),
+        )
 
     direct = find_remote_work_file(path)
     if direct is not None:

@@ -53,6 +53,30 @@ describe("UsageRecordsSection detail", () => {
     expect(detail).toHaveBeenCalledWith(42, { signal: expect.any(AbortSignal) });
   });
 
+  it("shows and copies the raw ID when the shot was deleted from an existing episode", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "getUsageRecord").mockResolvedValue(makeUsageRecordDetail({
+      id: 42,
+      segment_id: "E1S03",
+      segment_ref: {
+        episode_title: "",
+        episode_position: 1,
+        item_id: "S03",
+        item_position: null,
+        item_excerpt: "",
+        item_thumbnail: null,
+      },
+    }));
+
+    renderUsageRecordsSection("section=usage&record=42");
+    const dialog = await screen.findByRole("dialog");
+    const body = within(dialog.querySelector<HTMLElement>('[data-slot="dialog-body"]')!);
+    expect(await body.findByText("目标已删除或无法定位（E1S03）")).toBeVisible();
+    expect(dialog).not.toHaveAccessibleDescription(/E1S03/);
+    await user.click(body.getByRole("button", { name: "复制原始标识" }));
+    expect(await navigator.clipboard.readText()).toBe("E1S03");
+  });
+
   it("renders every group of a finished text call", async () => {
     vi.spyOn(API, "getUsageRecord").mockResolvedValue(
       makeUsageRecordDetail({
@@ -498,5 +522,49 @@ describe("UsageRecordsSection detail", () => {
     expect(
       dialog.getByText("本地已停止等待，但供应商仍可能继续完成请求并计费。确认结果后再重试"),
     ).toBeInTheDocument();
+  });
+
+  it("opens the fullscreen original image viewer when clicking a reference thumbnail", async () => {
+    const user = userEvent.setup();
+    const detailPayload = makeUsageRecordDetail({
+      id: 42,
+      project_name: "demo",
+      media_type: "image",
+      inputs: {
+        reference_images: [{ path: "characters/hero.png", label: "主角" }],
+        reference_audio: [],
+        start_image: null,
+        end_image: null,
+        voice: null,
+        parameters: {},
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith("/api/v1/usage/records/42")) {
+          return new Response(JSON.stringify(detailPayload), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }),
+    );
+
+    try {
+      renderUsageRecordsSection("section=usage&record=42");
+      const detailDialog = await screen.findByRole("dialog");
+
+      await user.click(await within(detailDialog).findByRole("button", { name: "查看「主角」的大图" }));
+      const viewer = await screen.findByRole("dialog", { name: "主角" });
+      expect(within(viewer).getByRole("img", { name: "主角" })).toHaveAttribute(
+        "src",
+        "/api/v1/files/demo/characters/hero.png",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

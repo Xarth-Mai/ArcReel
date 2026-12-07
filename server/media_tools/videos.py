@@ -85,7 +85,6 @@ from server.services.admission.video_batch_admission import (
 )
 from server.services.admission.video_quote import quote_sheet, quote_storyboard_video_units
 from server.tool_runtime import (
-    BackgroundGenerationRequest,
     CallerContext,
     ProjectScope,
     Services,
@@ -160,7 +159,7 @@ VideoTarget = Annotated[
 ]
 
 
-class GenerateVideosRequest(BackgroundGenerationRequest):
+class GenerateVideosRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     script: ScriptFilename = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
@@ -714,7 +713,7 @@ async def _run_reference_batch(
         return _preview_outcome(result.admission, builder, log)
     if isinstance(result, BatchAdmissionRefused):
         return _batch_admission_response(result, log, builder, states)
-    if not call.caller.waits_for_generation and result.batch is not None:
+    if not call.caller.blocks_for_completion and result.batch is not None:
         return generation_batch_submission_outcome(result.batch)
     batch = builder.build()
     return generation_result_outcome(
@@ -1349,7 +1348,6 @@ async def generate_videos(
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[GenerationToolValue]:
-    caller = replace(caller, background=request.value.background)
     args = request.value
     call = _VideoCall(scope=scope, caller=caller, services=services, preview=args.preview, ready_only=args.ready_only)
     target = args.target

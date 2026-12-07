@@ -281,14 +281,20 @@ class TestProjectsRouter:
             )
             assert resp.status_code == 400
 
-    def test_create_requires_binary_generation_mode(self, tmp_path, monkeypatch):
+    def test_create_defaults_generation_mode_and_rejects_legacy_grid(self, tmp_path, monkeypatch):
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
         with client:
             missing = client.post(
                 "/api/v1/projects",
                 json={"name": "no-mode", "title": "X", "content_mode": "narration"},
             )
-            assert missing.status_code == 422
+            assert missing.status_code == 200, missing.text
+            assert missing.json()["project"]["generation_mode"] == "storyboard"
+
+            drama = client.post("/api/v1/projects", json={"name": "default-drama", "title": "Drama"})
+            assert drama.status_code == 200, drama.text
+            assert drama.json()["project"]["content_mode"] == "drama"
+            assert drama.json()["project"]["generation_mode"] == "reference_video"
 
             legacy_grid = client.post(
                 "/api/v1/projects",

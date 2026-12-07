@@ -30,7 +30,6 @@ from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
-from server.agent_runtime.agent_access_policy import AgentAccessPolicy
 from server.agent_toolset.declaration import invoke_declaration
 from server.agent_toolset.edit_timelines import MANAGE_TIMELINE
 from server.agent_toolset.episode_planning import MANAGE_EPISODE
@@ -584,10 +583,14 @@ async def test_end_frame_grid_and_timeline_delete_contracts(
         REGENERATE_GRID,
         {"grid_id": grid.id},
         scope,
-        CallerContext(source="embedded", user_id=DEFAULT_USER_ID, batch_waiter=None),
+        CallerContext(source="session_mcp", user_id=DEFAULT_USER_ID, batch_waiter=None),
         services,
     )
-    assert failed_regen.problem is not None
+    assert failed_regen.problem is not None or (
+        failed_regen.value is not None
+        and failed_regen.value.generation_result is not None
+        and not failed_regen.value.generation_result.ok
+    )
     restored_grid = gm.get(grid.id)
     assert restored_grid is not None
     assert restored_grid.status == "completed"
@@ -655,16 +658,11 @@ async def test_end_frame_grid_and_timeline_delete_contracts(
 
 
 def test_read_only_subagent_whitelist_stays_isolated() -> None:
-    from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
+    from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS, READ_ONLY_TOOL_IDS, REVIEW_ROLE_TOOL_IDS
 
     review_tools = {"inspect_images", "inspect_video_units"}
     registered = set(ARCREEL_MCP_TOOL_IDS)
-    assert review_tools <= registered
-    for allowed in AgentAccessPolicy.READ_ONLY_SUBAGENT_TOOLS.values():
-        names = {tool.removeprefix("mcp__arcreel__") for tool in allowed} - {"Read", "Glob", "Grep"}
-        assert names
-        assert names <= registered
-        assert names.isdisjoint(registered - review_tools)
+    assert review_tools <= REVIEW_ROLE_TOOL_IDS <= READ_ONLY_TOOL_IDS <= registered
 
 
 @pytest.mark.parametrize("filters", [{"episode": 2}, {"script": "episode_2.json"}])
@@ -695,7 +693,7 @@ async def test_failed_grid_regeneration_reports_grid_identity(media_grid, task_i
         REGENERATE_GRID,
         {"grid_id": grid.id},
         _scope(services.projects, "media-p"),
-        CallerContext(user_id=DEFAULT_USER_ID, source="embedded", batch_waiter=waiter),
+        CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=waiter),
         services,
     )
     waiter.assert_awaited_once()
@@ -711,3 +709,132 @@ async def test_failed_grid_regeneration_reports_grid_identity(media_grid, task_i
     assert problem.detail in result.value["summary"]
     assert raw_error not in result.value["summary"]
     assert problem.code not in result.value["summary"]
+
+
+async def test_list_grids_strips_persisted_traceback_host_paths_and_credentials(
+    media_grid: tuple[Services, GridManager, GridGeneration],
+) -> None:
+    import traceback
+
+    services, gm, grid = media_grid
+    host_path = "/Users/alice/secret-host/grid_runner.py"
+    api_key = "sk-test-secret-key-987654321"
+    bearer_token = "tok-secret-abc123"
+    url_password = "pass-secret-456"
+    query_secret = "query-secret-xyz"
+
+    def _failing_helper() -> None:
+        raise RuntimeError(
+            f"upstream grid generation failed at {host_path} with api_key={api_key} "
+            f"Authorization: Bearer {bearer_token} "
+            f"https://user:{url_password}@api.example.com/v1?api_key={query_secret}"
+        )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        _failing_helper()
+    raw_traceback = "".join(traceback.format_exception(exc_info.value))
+
+    assert "Traceback (most recent call last):" in raw_traceback
+    assert __file__ in raw_traceback
+
+    grid.status = "failed"
+    grid.error_message = raw_traceback
+    gm.save(grid)
+
+    listed = await invoke_declaration(
+        LIST_GRIDS,
+        {"grid_id": grid.id},
+        _scope(services.projects, "media-p"),
+        _caller(),
+        services,
+    )
+    assert listed.problem is None
+    assert listed.value is not None
+    assert listed.value.total == 1
+    error_message = listed.value.grids[0]["error_message"]
+    assert isinstance(error_message, str)
+    assert error_message
+    assert "Traceback" not in error_message
+    assert 'File "' not in error_message
+    assert "_failing_helper" not in error_message
+    assert __file__ not in error_message
+    assert host_path not in error_message
+    for secret in (api_key, bearer_token, url_password, query_secret):
+        assert secret not in error_message
+    assert "upstream grid generation failed" in error_message
+    assert "••••" in error_message
+
+
+async def test_list_grids_preserves_structured_failure_code_and_redacts_params(
+    media_grid: tuple[Services, GridManager, GridGeneration],
+) -> None:
+    from lib.generation.task_failure import encode_failure
+
+    services, gm, grid = media_grid
+    secret = "sk-structured-secret-987654"
+    grid.status = "failed"
+    grid.error_message = encode_failure(
+        "provider_rejected",
+        status=401,
+        provider_reason=f"invalid api_key={secret} from /opt/arcreel/secret.py",
+    )
+    gm.save(grid)
+
+    listed = await invoke_declaration(
+        LIST_GRIDS,
+        {"grid_id": grid.id},
+        _scope(services.projects, "media-p"),
+        _caller(),
+        services,
+    )
+    assert listed.problem is None
+    assert listed.value is not None
+    error_message = listed.value.grids[0]["error_message"]
+    assert isinstance(error_message, str)
+    assert error_message.startswith("[provider_rejected]")
+    assert secret not in error_message
+    assert "/opt/arcreel/secret.py" not in error_message
+    assert "••••" in error_message
+
+
+async def test_failed_regeneration_sanitizes_worker_error_and_summary(media_grid):
+    from unittest.mock import AsyncMock
+
+    from lib.generation.generation_queue_client import BatchTaskResult
+
+    services, _, grid = media_grid
+    failure = BatchTaskResult(
+        grid.id, "queued-task", "failed", error="upstream failed api_key=sk-worker-secret-12345 at /srv/private/grid.py"
+    )
+    result = await invoke_declaration(
+        REGENERATE_GRID,
+        {"grid_id": grid.id},
+        _scope(services.projects, "media-p"),
+        CallerContext(
+            user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=AsyncMock(return_value=([], [failure]))
+        ),
+        services,
+    )
+    assert isinstance(result.value, dict)
+    [item] = result.value["generation_result"].items
+    assert item.problem.detail == "upstream failed api_key=•••• at <path>"
+    summary = result.value["summary"]
+    assert item.problem.detail in summary
+    assert "sk-worker-secret-12345" not in summary
+    assert "/srv/private/grid.py" not in summary
+
+
+async def test_list_grids_returns_generation_problem_detail(media_grid):
+    from lib.generation.generation_result import GenerationAction, GenerationProblem, encode_generation_problem
+
+    services, gm, grid = media_grid
+    grid.status = "failed"
+    grid.error_message = encode_generation_problem(
+        GenerationProblem(code="provider_error", detail="failed at /srv/private/grid.py", action=GenerationAction.RETRY)
+    )
+    gm.save(grid)
+    listed = await invoke_declaration(
+        LIST_GRIDS, {"grid_id": grid.id}, _scope(services.projects, "media-p"), _caller(), services
+    )
+    assert listed.value is not None
+    assert listed.value.grids[0]["error_message"] == "failed at <path>"

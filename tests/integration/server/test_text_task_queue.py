@@ -400,7 +400,7 @@ async def test_text_mcp_migration_rejection_cleans_only_the_fresh_batch(
     assert batch_count == 1
 
 
-async def test_embedded_background_plans_can_enqueue_two_episodes(tmp_path: Path, concurrent_session_factory) -> None:
+async def test_session_mcp_plans_can_enqueue_two_episodes(tmp_path: Path, concurrent_session_factory) -> None:
     projects = ProjectManager(tmp_path / "projects")
     projects.create_project("drama", content_mode="drama")
     projects.create_project_metadata("drama", "Drama", "", "drama")
@@ -414,11 +414,11 @@ async def test_embedded_background_plans_can_enqueue_two_episodes(tmp_path: Path
     assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
     services = Services(projects, object(), ConfigResolver(async_session_factory), queue)
     scope = ProjectScope(project_name="drama", data_root=projects.data_root)
-    caller = CallerContext(user_id=DEFAULT_USER_ID, source="embedded")
+    caller = CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp")
 
     for episode in (1, 2):
         result = await generate_script_plan(
-            ToolRequest(GenerateScriptPlanRequest(episode_id=episode, background=True)), scope, caller, services
+            ToolRequest(GenerateScriptPlanRequest(episode_id=episode)), scope, caller, services
         )
         assert result.problem is None
 
@@ -427,12 +427,12 @@ async def test_embedded_background_plans_can_enqueue_two_episodes(tmp_path: Path
     assert {task["status"] for task in tasks} == {"queued"}
 
 
-@pytest.mark.parametrize("source", ["mcp", "embedded"])
+@pytest.mark.parametrize("source", ["mcp", "session_mcp"])
 @pytest.mark.parametrize("cancel_state", ["fresh", "task", "membership"])
 async def test_text_submission_cancellation_only_cleans_a_fresh_batch(
     tmp_path: Path,
     concurrent_session_factory,
-    source: Literal["mcp", "embedded"],
+    source: Literal["mcp", "session_mcp"],
     cancel_state: str,
 ) -> None:
     reached_cancel_seam = asyncio.Event()
@@ -1131,7 +1131,7 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     from lib.billing.ledger import Ledger
     from lib.db.models.api_call import ApiCall
     from lib.project.project_change_hints import register_project_change_listener
-    from server.agent_toolset.embedded import embedded_result
+    from server.agent_toolset.envelope import encode_outcome
     from server.agent_toolset.generation_batches import GET_GENERATION_BATCH
     from server.agent_toolset.remote import remote_tool
     from server.agent_toolset.script_authoring import GENERATE_EPISODE_SCRIPT
@@ -1231,10 +1231,12 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     try:
         worker = await _start_text_worker(queue, execute)
         try:
+            from lib.generation.generation_queue_client import batch_enqueue_and_wait
+
             outcome = await generate_episode_script(
                 ToolRequest(request),
                 scope,
-                CallerContext(user_id=DEFAULT_USER_ID, source="embedded"),
+                CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=batch_enqueue_and_wait),
                 services,
             )
         finally:
@@ -1251,8 +1253,8 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     (listed,) = (await queue.list_tasks(project_name="demo"))["items"]
     task = await queue.get_task(listed["task_id"])
     assert task["status"] == "succeeded"
-    embedded = embedded_result(GENERATE_EPISODE_SCRIPT, outcome)
-    receipt = json.loads(embedded.content[-1].text)["text_generation"]
+    envelope = encode_outcome(GENERATE_EPISODE_SCRIPT, outcome)
+    receipt = envelope.structured["text_generation"]
     remote = await remote_tool(
         GET_GENERATION_BATCH,
         projects=projects,
