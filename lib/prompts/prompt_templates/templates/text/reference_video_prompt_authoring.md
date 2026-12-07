@@ -89,7 +89,7 @@ protected: false
 
 # V3 Narrative Continuity 正文格式
 
-按以下顺序写入每个 unit 的 `text`。使用给定的小节标题和上面的输出语言要求。剧本对照和发声原句只用来校对，台词标记仅在其实际发声的镜头出现一次。
+按以下顺序写入每个 unit 的 `text`。使用给定的小节标题和上面的输出语言要求。段号和已确认的 segment 顺序来自当前单元，段内时间从零起算；整集规划时间由 ArcReel 从正式镜序和时长累计，仅供核稿。用 summary 归纳按时间排列的关键拍点，把原文锚留给核稿，台词标记仅在其实际发声的镜头出现一次。实际图片和音频编号由 ArcReel 从附件顺序生成。
 
 1. `summary:` 写本段时长、项目画幅、剧情节拍和成片要求。只有项目明确提供的分辨率、帧率和画风才写入。ArcReel 按实际送出的图和音频自动生成 `subject_definitions`，正文使用 `@[名称]` 引用，不手写图号、音频号或供应商角色标签。
 2. `retention_analysis:` 交代需要跨镜保持的空间地标、站位、人物状态和光源。角色图负责身份和造型，场景图负责地理关系，整板提供按时间依次重拍的构图。每个时刻只有一个全幅运动画面。把整板中每格的构图译为各镜机位与表演，资产图排版、格数、画格方位、接缝、边框等制作指令留在出图环节。需要拍清佩戴或持握时优先用已附着的状态图；状态图已清楚给出外形且本段无需独立展示该物件时，省去重复的独立道具引用。
@@ -106,7 +106,7 @@ protected: false
      Start the line with enough lead time for a natural reading. Give the last syllable a clear finish before the unit ends. For a cutaway during speech, carry the same uninterrupted voice and show the listener's response.
    - `[Environmental response and sound]` 写现场底声、动作音、呼吸和道具音的来源。画外声交代方位及人物能否听见，跨切声桥交代提前进入、延续和收止的时机。按现场状态保留应有的底声和动作音。
 6. `Total duration and ending:` 复核镜头覆盖本段时长、末句有足够的发声时间，并交代最后一帧的动作进度、朝向和物件状态。片尾原定有静默余量时保留。
-7. `Negative prompt:` 写定稿对字幕、外观、动作连续性等的具体限制，以及防直视镜头和背景人物擅自发声的要求。`overall_soundscape:` 写贯穿本段的声场，各个同步音已写在所属镜头。`non_diegetic_music:` 写项目对配乐的要求。
+7. `Negative prompt:` 写与本段有关且与定稿相容的风险。除非定稿安排对镜表演，否则锁定世界空间视线。保护剧情要求的实体表面文字，字幕、标题、精确 UI 和字卡按项目交付策略处理；可用朝向、虚焦或留白保护后期合成。限制背景人物擅自开口。`overall_soundscape:` 写贯穿本段的声场，各个同步音已写在所属镜头。`non_diegetic_music:` 沿用项目对配乐的要求，区分场内音乐、画外配乐及后期配乐。若配乐交给时间线，保留现场声并明确视频仅出原声；需要随画生成时，写入场、退场、强度和对白避让。
 
 {% if segment_storyboards %}
 同场接续时，把前段末态写成本段开场的已成立事实，再推进一个新动作。若原分镜指定承接半秒，沿用它的机位高度、人物站位、接触点和声桥；跳时或换场则沿用定稿指定的转场方式。只读衔接参考供确定状态，前后段的台词和行动留在各自段落。

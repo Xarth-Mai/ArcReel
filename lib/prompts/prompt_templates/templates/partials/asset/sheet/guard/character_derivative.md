@@ -1,1 +1,1 @@
-保持原图的三视图版式（正面 / 正侧 / 背面水平排列）、构图、比例、取景与纯白背景不变；除上述变化外，角色的面部与头部特征、毛发或发型、体型及原图和设定中已有的其余外观特征一律保持一致，不凭空增补未设定的细节。
+Keep the reference sheet’s existing view layout, background, framing and scale. Apply the named change consistently to every relevant view. Inherit the same face, hair, body proportions and all unaffected details from the base sheet.

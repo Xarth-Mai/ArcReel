@@ -10,6 +10,8 @@ Use `generate_script_plan` and `patch_script_plan` for planning, `confirm_script
 
 ## Direct a shot sequence from existing material
 
+- For complex geography, motivated camera moves or revealing information through coverage, use [Camera, space and visual priority](references/camera-and-space.md). For physical exchanges, natural performance, group blocking, sound bridges or genre effects, use [Performance, action, sound and effects](references/performance-sound-and-effects.md).
+
 - Scope the requested sequence, scene, shot, revision, or prompt. Finish the requested scope in one pass when the material is sufficient; ask together for any missing information that changes the result. Preserve the source events, relationships, reveal order, and outcomes. Examples in references are creative material.
 - For a complete sequence, deliver the scene-level audiovisual plan, shot overview, shot-by-shot direction, and continuity notes. List shot number, scene, estimated screen duration, purpose, framing, camera position and movement, action, and transition. For each shot include opening and ending states, performance, exact dialogue, sound source, and cut point. Deliver only the narrower format when the user requests one.
 - Identify missing evidence, creative additions, and unfinished scenes. Revise affected adjacent shots when a local change alters continuity. Keep estimated timing distinct from generated results and review evidence.

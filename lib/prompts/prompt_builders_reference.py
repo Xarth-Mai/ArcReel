@@ -35,6 +35,10 @@ def build_episode_direction_prompt(
     aspect_ratio: str,
     target_language: str,
     instructions: str | None,
+    scenes: dict | None = None,
+    props: dict | None = None,
+    source_kind: str = "novel",
+    next_episode_outline: dict | None = None,
     episode_target_duration: int | None = None,
     source_language: str | None = None,
     speech_rate_override: float | None = None,
@@ -45,6 +49,9 @@ def build_episode_direction_prompt(
         project_overview=overview_slot(project_overview),
         episode_outline=outline_slot(episode_outline),
         character_names=asset_reference_names("character", characters),
+        assets=project_asset_appearances(characters, scenes, props),
+        is_screenplay=source_kind == "screenplay",
+        next_episode_outline=outline_slot(next_episode_outline),
         style=style,
         aspect_ratio=aspect_ratio,
         target_language=target_language,
@@ -215,18 +222,23 @@ def render_reference_units_for_prompt_authoring(units: list[dict], *, episode_un
     """按正式单元 ID 渲染本轮待编写的正文。"""
     blocks: list[str] = []
     targets = {unit["unit_id"] for unit in units}
-    positions = {unit["unit_id"]: index for index, unit in enumerate(episode_units or [])}
+    positions: dict[str, tuple[int, int]] = {}
+    elapsed = 0
+    for index, unit in enumerate(episode_units or []):
+        positions[unit["unit_id"]] = index, elapsed
+        elapsed += int(unit.get("duration_seconds") or 0)
     for unit in units:
         duration = int(unit.get("duration_seconds") or 0)
         body = str(unit.get("text") or "")
         uid = unit["unit_id"]
         block = f"#### unit {uid}（时长 {duration}s）\n{body}"
         if episode_units is not None:
+            index, start = positions[uid]
+            block += f"\n\n整集规划时间：{start}s–{start + duration}s（供核稿，送模镜头仍从 0 起算）"
             if source_text := unit.get("source_text"):
                 block += f"\n\n原文校对片段（只读，不输出）：\n{source_text}"
             board = "已绑定" if get_generated_assets(unit).get("storyboard_image") else "待绑定"
             block += f"\n\n整张故事板：{board}，画格按本段镜号对应"
-            index = positions[uid]
             for adjacent, side in ((index - 1, "前段末态"), (index + 1, "后段开场")):
                 if not 0 <= adjacent < len(episode_units):
                     continue

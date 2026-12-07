@@ -106,7 +106,9 @@ def segment_storyboard_scene_indices(script: Mapping[str, Any], items: Sequence[
     return result
 
 
-def segment_storyboard_grid(shots: int) -> tuple[int, int]:
+def segment_storyboard_grid(shots: int, *, shot_aspect_ratio: str) -> tuple[int, int]:
+    if shots == 3 and shot_aspect_ratio == "9:16":
+        return 3, 1
     columns = isqrt(shots - 1) + 1
     return columns, ceil(shots / columns)
 

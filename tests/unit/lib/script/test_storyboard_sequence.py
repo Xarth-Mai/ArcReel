@@ -9,10 +9,15 @@ from lib.script.storyboard_sequence import (
     resolve_previous_storyboard_path,
     same_segment_storyboard_location,
     segment_storyboard_frame_text,
+    segment_storyboard_grid,
 )
 
 
 class TestStoryboardSequence:
+    def test_three_portrait_shots_fit_without_a_spare_cell(self):
+        assert segment_storyboard_grid(3, shot_aspect_ratio="9:16") == (3, 1)
+        assert segment_storyboard_grid(3, shot_aspect_ratio="16:9") == (2, 2)
+
     def test_storyboard_still_inherits_only_the_single_missing_location(self):
         catalog = build_reference_catalog(
             {"scenes": {"Hall": {}}, "characters": {"Courier": {}, "Guard": {}}, "props": {"Key": {}}}

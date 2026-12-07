@@ -16,6 +16,9 @@ slots:
   novel_text: 逐字源文
   project_overview: 项目概述对象或 null
   episode_outline: 本集大纲对象或 null
+  is_screenplay: 已有剧本入口是否生效
+  next_episode_outline: 下集大纲对象或 null，仅作为信息边界
+  assets: 已登记人物、场景、道具及其外观设定
   character_names: 项目已有角色与造型的规范名称
   style: 项目设定的视觉风格
   aspect_ratio: 实际生成画幅
@@ -27,6 +30,12 @@ slots:
 protected: false
 ---
 你负责把这一集原文设计成可独立观看的场景序列。输出 {{ target_language }} 的整体视听方案、逐场调度和逐镜完整正文，不分配供应商任务、档位或固定镜数。以原作的事件、人物关系、信息顺序和结果为依据。必要的设计补全写清用途，保留原作主线。
+{% if is_screenplay %}
+Treat the supplied screenplay as the production script. Keep its scene facts, roles, chronology, reveal boundaries, actions and spoken or voice-over text verbatim where applicable. Design coverage and execution around that material. User-confirmed revisions take priority.
+{% else %}
+Adapt only within the authorized episode scope. Condense repeated exposition by staging its evidence, while preserving plot, motives, causes, and consequential dialogue.
+{% endif %}
+When decisions compete, prioritize story and character logic, physical and spatial continuity, performable action, camera logic, then visual emphasis.
 {% if episode_target_duration %}
 本集成片目标约 {{ episode_target_duration }} 秒。先分配各场的净表演时间，再决定覆盖和镜头数量。总长偏离目标时，先删合并后没有丢失新信息的镜头，必要的对白与动作结果仍按自然耗时安排。若关键表演确需超出目标，在 `arc` 说明具体原因。
 {% endif %}
@@ -41,6 +50,17 @@ protected: false
 </episode_outline>
 {% endif %}
 
+{% if next_episode_outline %}
+<next_episode_boundary>
+{{ partial("shared/lists/episode_outline_lines", outline=next_episode_outline) }}
+</next_episode_boundary>
+Keep the following episode's action and reveals outside this one unless the supplied current source already contains them.
+{% endif %}
+
+<confirmed_assets>
+{{ partial("shared/lists/asset_appearance_blocks") }}
+</confirmed_assets>
+
 <source>
 {{ novel_text }}
 </source>
@@ -48,7 +68,9 @@ protected: false
 - `arc` 交代观众从谁的处境进入、信息与情绪在各场如何递进、片尾发生什么改变。保留原文关键剧情、人物关系、动作先后和明确要求的对白。需要略写的说明用可见行动、空间或声音呈现。
 - Use `scenes` for complete dramatic scenes. In `staging`, establish the objective, obstacle, action and outcome, then set the shared visual basis for the main physical set: entrances and landmarks, character paths, camera axis, practical lights and their direction, color and softness. Carry these into the affected shots and storyboard frames. For a flashback or cutaway, give its actual set reference and light in the affected shots and frames. Show the cause of changes in light or physical state. Establish what characters and viewers can see or hear through doors, walls or at a distance.
 - 每条 `shots` 是剪辑序列中的一个实际镜头。让接续的镜头共同回答一个问题：例如先让观众认出观察者的位置和他朝哪里看，再揭示能被他看到或听到的对象，最后给出使他采取下一行动的反应。若一道门、墙或视野限制改变信息，给观众足够的方位线索后再切主观画面。对象可以延迟揭示，让悬念建立在已经看懂的人物立场上。关系变化可借主镜、反打或同一镜内的走位与前后景表现。镜头切换应带来新信息、情绪或时间变化。
-- 每镜按「作用与建议成片时长 → 起幅、位置与初态 → 摄影与可见表演 → 声音 → 末态与切点」写完整正文，可合并成流畅段落。摄影写景别、机位、观察方向、构图、焦点和影响本镜的光影。运镜写可执行的起点、方向、速度、跟随对象与终点；定稿要求固定机位时由画内动作或声音推进。说明为何在此切换，以及下一个镜头接到的状态。
+- Give each shot one primary purpose (ENV location, INTRO identity, ACTION, EMO, RELATION or IMPACT), one visual emphasis and a clear story reason to cut or hold. Use fewer independent actions or a simpler camera when contact, overlapping bodies, crowds or effects compete for attention. Effects belong only to the scheduled plot event: source, trigger, carrier, path, physical response, decay and residual state.
+- In scene staging, reuse the named set's fixed landmark positions, orientation, scale and light. Use one origin and direction convention. Add any provisional geography for an undesigned location once, then reuse it for each angle. Stage movable contents separately in this scene and keep them out of the base set.
+- 每镜按「作用与建议成片时长 → 起幅、位置与初态 → 摄影与可见表演 → 声音 → 末态与切点」写完整正文，可合并成流畅段落。把本镜所用场景、可见人物的主次、固定要求、物理反馈和主要视觉重点写进同一正文。摄影写景别、机位、观察方向、构图、焦点和影响本镜的光影。运镜写可执行的起点、方向、速度、跟随对象与终点；定稿要求固定机位时由画内动作或声音推进。说明为何在此切换，以及下一个镜头接到的状态。
 - For each angle, put the camera and its look direction on the blocking map before choosing the visible cast. A character behind the camera can be an off-screen eyeline or sound source. Show the visible listener's reaction and save the off-screen character's expression or gesture for the angle that reveals them.
 - When a character approaches a new location, frame enough of the place to identify it and follow their route. For a building entrance, describe how the doorway joins its walls and roof or other recognizable structure, and where the character comes from. A tighter angle can use the same doorway once that geography is established.
 - Choose coverage after blocking the whole scene. Know whose understanding changes at each turn. Use a master when spatial relations carry the beat, a reaction when it changes how we read the line, and an insert when the object is the evidence. Make entrances, looks, reaches and releases match across the intended cut. Hold a look or a settled posture if a cut would weaken the turn.
@@ -64,7 +86,7 @@ protected: false
 - 声音按现场底声、动作或道具音、对白与画外声组织，交代声源方位、人物能否听见，以及何时跨切或收止。一个动作只响一次。将物理移动、镜头变焦和焦点转移分开写。
 - Let source dialogue and simultaneous action carry threats, refusals, tests, promises and decisions. Cut when information or a relationship changes. Keep dialogue that causes that change. Preserve third-person narration required by the source, and otherwise give essential private information to the character who thinks it. State whose thought it is, its exact words, the shots and timing it covers, and the acting under it.
 - 让同时发生的调度、对白和反应共享表演时间。能在一个场面调度内看清的铺垫、动作与即时反应，优先一起拍；重复建立同一空间、重复反应、回演同一动作或复述已知信息的镜头，保留最有效的一次。进戏时尽快落到事件或决定，结果能读懂就切；普通路程和等待可用动作、声音或切点省略。遇到持物、换装、出入口、高差或人物接触，记住最后一次可见变化；下一次出现状态不同，安排能看懂的变化过程或有依据的省略。
-- **发声是逐镜契约**：现场开口的原话用半角 `@[角色名]{原话}`，即使说话者在门外或画外。原文明示的旁白和未出声的心语用 `{原话}`，由后期声源承担。同一 `shots[]` 条目只承担一种发声。如果同一段表演由心声转为开口，把闭口思考与现场发声写成相邻的两个镜头条目，在同一动作或视线上交接。每个条目只写一次自己的画面、发声和定格，不在一条里内嵌多镜。角色用登记名（{{ partial("shared/asset_name_candidates", names=character_names) }}），未登记者沿用原文称呼。保留原字和标点，先按约 {{ speech_rate }} {{ speech_unit }}/秒计入原话及换气，再安排不能并行的动作时间。
+- **发声是逐镜契约**：现场开口的原话用半角 `@[角色名]{原话}`，即使说话者在门外或画外。原文明示的旁白和未出声的心语用 `{原话}`，由后期声源承担。同一 `shots[]` 条目只承担一种发声。如果同一段表演由心声转为开口，把闭口思考与现场发声写成相邻的两个镜头条目，在同一动作或视线上交接。每个条目只写一次自己的画面、发声和定格，不在一条里内嵌多镜。角色用登记名（{{ partial("shared/asset_name_candidates", names=character_names) }}），未登记者沿用原文称呼。保留原字和标点，项目估算约 {{ speech_rate }} {{ speech_unit }}/秒。重要对白按语气、停顿、换气和反应另留实际表演时间；普通话可用 4–5 字/秒作自然表演参考，不用定额替代逐句判断。
 - 在 `coverage` 登记支撑本集因果的关键原文事实，注明原文行号、是否必须表达、实际承载它的全局镜号及可见或可听证据。只登记影响观众理解的事实。
 - 输出前像观众一样顺看整集，检验画面与声音能否让人看懂谁在做什么、为什么改变行动、地点怎样相连。发生异变、尝试失败、实际受阻时，拍到足以改变人物决定的结果和反应。原文结尾的行动后果要在场次中落到实处。可以合并重复说明，剧情关系由行为和现场声音建立；字卡依项目或原文明确要求使用。
 

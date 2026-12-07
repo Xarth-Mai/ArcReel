@@ -30,7 +30,7 @@ subject_definitions:
 
 {{ partial("shared/media_style") }}
 {% if segment_storyboards %}
-Avoid: background music, subtitles, watermarks and added logos{% if co_present_characters %}, unintended lookalikes in identical clothes{% endif %}.
+Avoid: unrequested subtitles, watermarks and added logos{% if co_present_characters %}, unintended lookalikes in identical clothes{% endif %}.
 {% if products %}
 
 Preserve the appearance, proportions, material, packaging, text and logos of {{ products | join(", ") }} exactly as shown in their product references. Apply the project style to the rest of the image.

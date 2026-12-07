@@ -1,4 +1,3 @@
-同一场景的八视角设定板，四列两行。主视角建立空间，其余视角从不同位置交代门窗、出入口、关键陈设和实际可见的空间关系。各格沿用同一布局、材质、光源位置和时段。若该项目要求资产板带场景名，在左上角留出干净标识区供排版，不把场景名做成画内招牌。
-涉及观察、遮挡或跨越出入口时，用一个关系视角呈现近远地标、通路、高差与观察方向，再沿同一布局换机位。同一门槛从两面看到的门框、门扇开向和门外地形必须对应，窗光和灯光来自固定位置。门外只可见局部时按真实遮挡呈现，隐藏的室内另取能到达该区域的机位。
-会改变走位或动作结果的固定地形、机关位置和破损，在能读懂相对位置的关系视角中拍清；若在宽景读不清，再用一个细节视角补足。固定细节在所有能看见它的角度保持一致。
-当描述给出了完整走位路径，优先用一格交代起点、所经的具体出口或障碍和落脚点的相对关系。若真实遮挡使三者无法同框，相邻两格共享一个可辨地标，让观察者可以把通路接起来。
+One 16:9 landscape set sheet. The left half is a true vertical, 90-degree overhead view aligned to the map's origin. Fit the whole defined layout and use the panel area with tight margins. The right half is a 2-by-2 grid: east and south above, west and north below. Take all four wide level views from the same origin at eye height, changing direction alone. Use thin white dividers and fill every panel. Keep any requested direction labels in the margins.
+
+Use one fixed layout: boundaries, relative dimensions, doors and their swing, windows, stairs, elevation changes, access routes, fixed landmarks and light sources. Check each perspective against the overhead diagram. Match scale, depth, occlusion, materials, time of day, and the world-space direction, softness and color of the light. Show enough surrounding structure to explain entrances and where routes lead. Keep all five views clear of people, animals, loose or freestanding set dressing, movable furnishings and other movable props, even if a legacy description mentions them.

@@ -108,7 +108,7 @@ def test_v3_storyboard_and_shot_dialogue_use_the_rendered_request_bindings():
 
 def test_segment_board_reference_keeps_identity_with_actual_character_images():
     rendered = render_unit_prompt(
-        '[Action and performance] Seated @[李四] looks at @[张三]. The sign reads "请勿入内".\n@[张三]{李四，你听我说。}',
+        '[Action and performance] Seated @[李四] looks at @[张三]. The sign reads "请勿入内".\n@[张三]{李四，你听我说。}\nnon_diegetic_music: A quiet score enters on the cut.',
         _project(),
         _refs(("scene", "酒馆"), ("character", "李四"), ("character", "张三"), ("storyboard", "整板")),
         _SOFT,
@@ -117,7 +117,10 @@ def test_segment_board_reference_keeps_identity_with_actual_character_images():
     assert "<Subject 2> is 李四; use @图片2" in rendered.prompt
     assert "<Subject 3> is 张三; use @图片3" in rendered.prompt
     assert "<Picture 1> is the complete storyboard in @图片4" in rendered.prompt
+    assert "set geography, landmarks and practical light" in rendered.prompt
     assert "Use the corresponding Subject references for identity and appearance" in rendered.prompt
+    assert "non_diegetic_music: A quiet score enters on the cut." in rendered.prompt
+    assert "Avoid: background music" not in rendered.prompt
     assert "Show one view at any moment" in rendered.prompt
     assert "top/bottom or side-by-side split screens" in rendered.prompt
     assert 'Seated <Subject 2> looks at <Subject 3>. The sign reads "请勿入内".' in rendered.prompt

@@ -28,6 +28,8 @@ class TestCharacterPrompt:
         assert "Visual style: Cinematic, low-key lighting" in prompt
         assert prompt.endswith("Avoid: 水印、多余文字、Logo")
         assert "Cinematic, low-key lighting" in prompt
+        assert "left 40%" in prompt
+        assert "seamless neutral gray" in prompt
 
     def test_does_not_prompt_unspecified_body_patterns_and_forbids_unrequested_additions(self):
         prompt = build_character_prompt("姜月茴", "黑发，素色长裙。")
@@ -52,8 +54,9 @@ class TestScenePromptAndPropPrompt:
     def test_scene_preserves_distinct_landmarks_for_the_planned_route(self):
         prompt = build_scene_prompt("坡道", "从红门旁的侧墙缺口跑出，再沿沟沿落到下方碎石地。")
         assert "从红门旁的侧墙缺口跑出，再沿沟沿落到下方碎石地。" in prompt
-        assert "具体出口或障碍和落脚点的相对关系" in prompt
-        assert "相邻两格共享一个可辨地标" in prompt
+        assert "90-degree overhead view" in prompt
+        assert "east and south above, west and north below" in prompt
+        assert "doors and their swing" in prompt
 
     def test_empty_prop_guard_does_not_add_a_blank_paragraph(self):
         assert "\n\n\n" not in build_prop_prompt("玉佩", "古朴温润")
@@ -245,7 +248,7 @@ def test_product_sheet_preserves_product_and_ignores_project_style():
 def test_derivative_keeps_reference_layout_and_has_no_style_block():
     prompt = build_character_derivative_prompt("衣服变为黑色")
     assert prompt.startswith("衣服变为黑色")
-    assert "保持原图的三视图版式" in prompt
+    assert "existing view layout" in prompt
     assert "Style:" not in prompt
     assert prompt.endswith("Avoid: 水印、多余文字、Logo")
 
@@ -255,5 +258,5 @@ def test_derivative_does_not_prompt_unspecified_body_patterns_and_forbids_unrequ
     assert "体表花纹" not in prompt
     assert "纹身" not in prompt
     assert "刺青" not in prompt
-    assert "保持原图的三视图版式" in prompt
-    assert "不凭空增补" in prompt
+    assert "existing view layout" in prompt
+    assert "all unaffected details" in prompt

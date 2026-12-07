@@ -9,9 +9,9 @@ Use the project's selected image provider. Write each `description` as a coheren
 
 | Asset | Description and visual evidence |
 | --- | --- |
-| `character` | Age, build, face, hair, wardrobe and visible accessories. Preserve identity across front, 90-degree side, rear and face views on a landscape 16:9 white sheet. For a variant, describe only changes relative to the base. |
-| `scene` | Geometry, light, doorway, landmarks and visible paths. All viewpoints share the same location and fixed geography. |
-| `prop` | Size, material, structure, state and distinguishable contact surfaces or attachment points. Use the relevant views of the same object. |
+| `character` | Identify the same character across aliases. Give build, face, hair, skin, footwear, wardrobe, makeup and permanent attachments, including anatomical side when established. The 16:9 gray sheet uses a large complete front head view and full-body front, side and back views. Record a variant only for a meaningful change and describe its scope and differences relative to the base. |
+| `scene` | Use one approved spatial map with origin, orientation, scale, fixed landmarks, access routes and light. The 16:9 sheet has an overhead plan and four cardinal views from the same point. Keep the base set free of people, animals and movable items. Stage movable contents in the scene. |
+| `prop` | Describe a relevant movable object with size, material, structure, finish, contact or attachment, default location and holder where known. Draw one stable state. Plan opens, breaks and handoffs in the relevant shots. |
 | `product` | One 16:9 product view on light gray, evenly lit. Preserve branding, text, color, material, proportions and structure. |
 
 | Operation | Tool |
@@ -33,4 +33,4 @@ Check gaps and reuse existing valid images before submitting. For `asset_origina
 
 For generated sheets use the existing read-only `review-images` agent in groups of at most 20 of the same type, or `inspect_images` from an external host. Pass asset names, type, and the user's concerns. Inspect small follow-ups directly. When multiple sheets establish the same entrance, contact, or action, inspect them together. Preserve approved assets and recheck localized fixes. Ask for requested manual review or changes outside the current authorization via `AskUserQuestion`.
 
-Keep character face, hair, clothes, accessories, and proportions stable. Check that scene landmarks and light support the shot. Check prop material, contact and state. A product image preserves printed people on packaging without showing live hands or models. For a local correction use `edit_images`; it does not change the stored description. For a different composition or design, first update `description` with `patch_project`, then regenerate the named asset.
+Keep character face, hair, clothes, accessories, and proportions stable. Compare the clean overhead plan against all four views. Check that locations, routes, relative dimensions and world-space light agree and support the shot. Check prop material, contact and state. A product image preserves printed people on packaging without showing live hands or models. For a local correction use `edit_images`; it does not change the stored description. For a different composition or design, first update `description` with `patch_project`, then regenerate the named asset.

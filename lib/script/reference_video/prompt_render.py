@@ -164,8 +164,14 @@ def render_unit_prompt(
         english=picture is not None,
     )
     if picture is not None:
+        reference_purposes = {
+            "character": "identity, body proportions and the assigned look",
+            "scene": "set geography, landmarks and practical light",
+            "prop": "shape, scale and material, with the shot specifying its current state",
+            "product": "the approved product appearance",
+        }
         image_lines = [
-            f"<{labels[ref.name]}> is {ref.name}; use @图片{i} as its reference."
+            f"<{labels[ref.name]}> is {ref.name}; use @图片{i} as its reference for {reference_purposes[ref.type]}."
             for i, ref in enumerate(references, 1)
             if ref.type != "storyboard"
         ]

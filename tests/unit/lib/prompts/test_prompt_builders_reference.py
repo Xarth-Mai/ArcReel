@@ -47,7 +47,11 @@ def test_episode_direction_gets_configured_timing_before_shot_design(seconds):
         novel_text="完整原文",
         project_overview={},
         episode_outline=None,
+        next_episode_outline={"story_beats": ["Next episode's gate reveal"]},
         characters={},
+        scenes={"渡口": {"description": "North stair beside the retaining wall"}},
+        props={"灯": {"description": "Unlit before handoff"}},
+        source_kind="screenplay",
         style="",
         aspect_ratio="9:16",
         target_language="中文",
@@ -59,6 +63,11 @@ def test_episode_direction_gets_configured_timing_before_shot_design(seconds):
 
     assert ("本集成片目标约 130 秒" in prompt) is (seconds is not None)
     assert "完整原文" in prompt
+    assert "Treat the supplied screenplay as the production script" in prompt
+    assert "North stair beside the retaining wall" in prompt
+    assert "Unlit before handoff" in prompt
+    assert "<next_episode_boundary>" in prompt
+    assert "Next episode's gate reveal" in prompt
     assert "约 4.5 字/秒" in prompt
     assert "必拍事件要落实到有时长的镜头正文" in prompt
     assert "把这条证据放进出镜或入镜的表演时间" in prompt
@@ -392,6 +401,18 @@ def test_render_reference_units_for_prompt_authoring_mechanical():
     assert "#### unit E1U01（时长 10s）" in text
     assert "@[甲] 起身\n@[甲]：{走了。}\n@[甲] 出门" in text
     assert "#### unit E1U02（时长 8s）" in text
+
+
+def test_selected_unit_keeps_its_episode_window_and_adjacent_context():
+    units = [
+        {"unit_id": "E1U1", "duration_seconds": 4, "text": "The guard sets the key down."},
+        {"unit_id": "E1U2", "duration_seconds": 8, "text": "The courier leaves without it."},
+    ]
+
+    prompt = render_reference_units_for_prompt_authoring(units[1:], episode_units=units)
+
+    assert "整集规划时间：4s–12s（供核稿，送模镜头仍从 0 起算）" in prompt
+    assert "只读衔接参考（前段末态 E1U1，不输出）" in prompt
 
 
 class TestEpisodeTargetDurationInjection:

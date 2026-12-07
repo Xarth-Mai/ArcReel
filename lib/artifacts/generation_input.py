@@ -413,18 +413,37 @@ def storyboard_image_input(
                         "The final reference image is the preceding board. Use its last shot panel for the incoming "
                         "light direction, exposure, palette and spatial orientation. Draw only the new panels.\n"
                     )
+        set_maps = []
+        for ref in refs:
+            if ref.type != "scene":
+                continue
+            entry = catalog.resolve(ref.name)
+            if entry and isinstance(entry.asset, Mapping):
+                description = entry.asset.get("description")
+                if isinstance(description, str) and description.strip():
+                    set_maps.append(f"@[{ref.name}]: {description.strip()}")
+        if set_maps:
+            staging += (
+                "Use each approved set description only in panels assigned to that location. "
+                "Inherit fixed geometry and light. The panel alone specifies camera angle, people and movable contents.\n"
+                + "\n".join(set_maps)
+                + "\n"
+            )
         shots = segment_storyboard_shot_count(panels)
-        columns, rows = segment_storyboard_grid(shots)
+        columns, rows = segment_storyboard_grid(shots, shot_aspect_ratio=canvas_ratio)
         people = [ref.name for ref in refs if ref.type == "character"]
         identities = (
             "多人身份对应：" + "；".join(f"{name}对应@[{name}]" for name in people) + "。\n" if len(people) > 1 else ""
         )
+        unused = " Fill each spare cell solid black." if columns * rows > shots else ""
         prompt = (
             f"Direct one 16:9 cinematic contact sheet, {columns} 列 × {rows} 行, with {shots} shot panels "
-            "in left-to-right, top-to-bottom order. Use thin white rounded borders and fill every spare cell solid black. "
-            "Compose for the target shot aspect ratio inside each panel.\n"
+            "in left-to-right, top-to-bottom order. Use equal-sized cells separated by thin white rounded borders; "
+            f"each shot occupies exactly one cell.{unused} "
+            f"Compose each shot for {canvas_ratio}.\n"
             "Draw the decisive instant of each shot. Use the specified camera and focal plane to show only "
-            "the visible cast, their eye trace, expression and weight. For a transfer, keep the object's identifiable "
+            "the visible cast, their eye trace, expression and weight. Make the panel's leading story evidence "
+            "readable at a glance. For a transfer, keep the object's identifiable "
             "source, the acting hand and its receiver spatially distinct when they carry the beat. Before a reveal, "
             "draw the visible carrier or cover. Show the revealed object in its specified panel, with the new pose or "
             "custody. Include enough of the sleeve or body to identify the owner of a worn prop.\n"

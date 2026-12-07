@@ -1,2 +1,3 @@
-横版 16:9，纯白无缝背景。正面全身、正侧（90° 侧视图）全身和背面全身等高并排，平视、同比例、脚下共享同一基线。左侧独立区域放同一人物的脸部近景，右侧按正面、侧面和背面排全身视图；脸部特征、体态、发型与服装保持同一设定。
-描述指定了持续佩戴的物件时，在看得见的角度保持它固定在人物自身的同一解剖侧和部位。先选能看清佩戴关系的侧视方向；佩戴点仍太小时，可在独立区域补一个能同时辨认身体部位、侧别与连接处的局部，保留脸部参考。
+One landscape 16:9 character model sheet on seamless neutral gray. The left 40% shows a large, complete front view of the head, including crown, ears, and chin. Divide the remaining space into full-body front, exact 90-degree side, and back views, with the same scale, ground line and neutral posture. Fill each allotted region with the subject while preserving head and feet. Keep face, anatomy, outfit, shoes, hair, makeup, material and accessories identical across the views.
+
+If the design specifies a worn item, show its actual anatomical side and attachment point. Choose the side view that reveals the attachment. Use a small supporting detail only when the main views cannot resolve it.
