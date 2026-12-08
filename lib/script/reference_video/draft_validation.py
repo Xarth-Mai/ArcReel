@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Collection, Container, Iterable
+from collections.abc import Collection, Container, Iterable, Mapping
 from math import ceil
 from typing import Any
 
@@ -59,7 +59,7 @@ _V3_SECTIONS = (
     "non_diegetic_music",
 )
 _V3_SHOT_FIELDS = ("Composite camera move", "Action and performance", "Environmental response and sound")
-_V3_SPOKEN_LINE = re.compile(r"^[ \t]*\[Spoken dialogue\]", re.MULTILINE)
+_V3_SPOKEN_LINE = re.compile(r"^[ \t]*\[(?:Spoken dialogue|Native inner monologue)\]", re.MULTILINE)
 _V3_SPEECH_CUE = re.compile(r"\bAt\s+([0-9]{2}):([0-5][0-9])\.([0-9]{3})[,，]?\s*$", re.IGNORECASE)
 _SPEECH_TAIL_SECONDS = 0.25
 _V3_SHOT_HEADING = re.compile(
@@ -74,7 +74,7 @@ _V3_INLINE_MARKER = re.compile(
     r"\{[^}]*\}|[ \t]*("
     + "|".join(re.escape(section) + r"[:：]" for section in _V3_SECTIONS if section != "SHOT EXECUTION")
     + r"|SHOT EXECUTION\b|\[Shot [1-9][0-9]*\]|\[(?:"
-    + "|".join((*_V3_SHOT_FIELDS, "Spoken dialogue"))
+    + "|".join((*_V3_SHOT_FIELDS, "Spoken dialogue", "Native inner monologue"))
     + r")\])"
 )
 
@@ -192,7 +192,7 @@ def _has_description_line(text: str) -> bool:
     return any(strip_speech_marks(line).strip() for line in text.splitlines())
 
 
-def dialogue_speakers(text: str) -> list[str]:
+def dialogue_speakers(text: str, *, native_only: bool = False) -> list[str]:
     """按出现顺序取出台词记号的说话人（去重）——登记校验据此判说话人是否为登记角色。
 
     说话人取自 ``split_speech_line``，已在解析器入口归一到资产名比对坐标系
@@ -206,6 +206,8 @@ def dialogue_speakers(text: str) -> list[str]:
     speakers: list[str] = []
     for line in text.splitlines():
         for mark in line_speech_marks(line):
+            if native_only and mark.post_production:
+                continue
             if mark.speaker and mark.speaker not in seen:
                 seen.add(mark.speaker)
                 speakers.append(mark.speaker)
@@ -224,9 +226,7 @@ def normative_lines(text: str) -> list[tuple[str, str, str]]:
     """
     result: list[tuple[str, str, str]] = []
     for line in text.splitlines():
-        result.extend(
-            ("dialogue" if mark.speaker else "voiceover", mark.speaker, mark.text) for mark in line_speech_marks(line)
-        )
+        result.extend((mark.delivery, mark.speaker, mark.text) for mark in line_speech_marks(line))
     return result
 
 
@@ -313,7 +313,7 @@ def validate_unit_text(
             label=label,
             params={"label": label, "count": len(refs), "limit": max_refs},
         )
-    if max_speakers is not None and (speaker_count := len(dialogue_speakers(text))) > max_speakers:
+    if max_speakers is not None and (speaker_count := len(dialogue_speakers(text, native_only=True))) > max_speakers:
         raise DraftViolation(
             f"{label} 的说话人数 {speaker_count} 超过模型参考音频段数上限 {max_speakers}；"
             "请按说话人拆分镜头，使每个视频单元的说话人数不超过上限",
@@ -481,6 +481,9 @@ def project_director_shot_packing(
     source_language: str | None = None,
     speech_rate_override: float | None = None,
     supported_durations: Collection[int] = (),
+    *,
+    voice_reference_seconds: Mapping[str, float] | None = None,
+    voice_reference_limit_seconds: float | None = None,
 ) -> list[dict]:
     ordered = [shot["number"] for unit in placements for shot in unit["shots"]]
     if ordered != list(range(1, len(director_shots) + 1)):
@@ -494,6 +497,17 @@ def project_director_shot_packing(
         lines = [unit["setup"]]
         shots = [dict(shot) for shot in unit["shots"]]
         duration = unit["duration_seconds"]
+        if voice_reference_seconds and voice_reference_limit_seconds is not None:
+            speakers = dialogue_speakers(
+                "\n".join(director_shots[shot["number"] - 1] for shot in shots), native_only=True
+            )
+            total = sum(voice_reference_seconds.get(speaker, 0.0) for speaker in speakers)
+            if total > voice_reference_limit_seconds:
+                first, last = shots[0]["number"], shots[-1]["number"]
+                raise ValueError(
+                    f"导演镜头 D{first}–D{last} 的参考音频已测合计 {total:.3f}s，"
+                    f"超过 {voice_reference_limit_seconds:g}s。请在既有切点分组，保留镜序和对白。"
+                )
         speech_windows = [
             (index, needed)
             for index, shot in enumerate(shots)
@@ -597,7 +611,7 @@ def validate_v3_storyboard_prompt(
                 if isinstance(part, str):
                     prefix = part
                     continue
-                if part.speaker:
+                if part.speaker and not part.post_production:
                     cue = _V3_SPEECH_CUE.search(prefix) if spoken_line else None
                     if cue:
                         minutes, seconds, millis = map(int, cue.groups())

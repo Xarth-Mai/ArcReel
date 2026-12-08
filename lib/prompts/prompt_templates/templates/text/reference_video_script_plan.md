@@ -32,9 +32,11 @@ slots:
   max_duration: 单次生成的时长上限（秒）
   max_reference_images: 单个视频单元的参考图上限；不限时传 null
   max_prompt_chars: 整板视频送模正文字符上限；其他路线传 null
+  storyboard_reference_limit: 当前整板图生图通道参考图数量上限；未声明时传 null
   max_speakers: 两桶相同时的单个视频单元说话人数上限；不约束或两桶不同时传 null
   reference_max_speakers: 两桶不同时带可用参考图的视频单元的说话人数上限；不约束或两桶相同时传 null
   text_max_speakers: 两桶不同时无可用参考图的视频单元的说话人数上限；不约束或两桶相同时传 null
+  reference_audio_budget: 整板视频实际参考音频总时长预算及角色音频时长；不可用时传 null
   episode_target_duration: 单集目标秒数；未设置时传 null
   instructions: 附加指令正文；缺值传 null
   director_plan: 已完成的整集场景与跨场镜头序列；非整板剧情路径传 null
@@ -60,6 +62,12 @@ protected: false
 {% endif %}
 {% if max_reference_images %}
 - 该任务已预留整张故事板作为参考。各镜所用资产去重后，剩余图片名最多 {{ max_reference_images }} 个。
+{% endif %}
+{% if storyboard_reference_limit %}
+- **Storyboard image budget**: at most {{ storyboard_reference_limit }} attached images. Reserve one for the preceding board when continuing the same set and lighting. Bind the visible performers, set and plot-critical props needed by the panels. Let approved on-character sheets supply details they already show. If the essential references cannot fit, group the confirmed shots at a continuous cut.
+{% endif %}
+{% if reference_audio_budget %}
+- **Native reference audio budget**: {{ reference_audio_budget }} Count each speaking character's registered clip once per unit. If their total exceeds the budget, group the confirmed shots at an existing speech or cut boundary. Preserve every line, speaker, action and shot in order.
 {% endif %}
 {% if max_speakers %}
 - 每个 unit 至多 {{ max_speakers }} 个现场说话人。

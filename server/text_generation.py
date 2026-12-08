@@ -68,9 +68,11 @@ from lib.script.prompt_authoring_scope import PromptOverwriteRequired, prompt_ov
 from lib.script.reference_video.draft_validation import (
     canonicalize_reference_plan_lines,
     canonicalize_registered_dialogue,
+    dialogue_speakers,
     project_director_shot_packing,
     source_anchor_lines,
 )
+from lib.script.reference_video.prompt_render import resolve_reference_audio_paths
 from lib.script.reference_video.script_preview import (
     WARN_UNIT_WITHOUT_SCENE,
 )
@@ -101,6 +103,7 @@ from lib.script.script_plan_validation import (
 from lib.script.script_skeleton import resolve_kind_items
 from lib.script.storyboard_mentions import render_storyboard_mention_warnings, storyboard_mention_warnings
 from lib.script.storyboard_sequence import segment_prompt_limit, segment_storyboards_enabled
+from lib.speech.audio_utils import probe_existing_audio_duration_seconds
 from lib.workflow.operation_admission import (
     AdmissionReason,
     OperationAdmission,
@@ -111,6 +114,7 @@ from lib.workflow.operation_admission import (
     uses_reference_unit_authoring,
 )
 from lib.workflow.workflow_state import WorkflowStateService
+from server.services.admission.image_references import reference_image_limit
 from server.services.tasks.video_caps import reference_request_facts_lookup, storyboard_request_facts
 
 logger = logging.getLogger(__name__)
@@ -955,6 +959,7 @@ async def fetch_reference_split_caps(
     if has_board and max_refs is not None:
         max_refs = max(0, max_refs - 1)
     snapshot = with_ref_facts.request_snapshot
+    audio_limit = snapshot.effective.get("max_reference_audio_total_seconds") if snapshot else None
     return ReferenceSplitCaps(
         default_duration=default if default in unit_durations else None,
         durations=unit_durations,
@@ -972,6 +977,7 @@ async def fetch_reference_split_caps(
         max_prompt_chars=segment_prompt_limit(snapshot.effective.get("max_prompt_chars") if snapshot else None)
         if has_board
         else None,
+        max_reference_audio_total_seconds=float(audio_limit) if has_board and audio_limit is not None else None,
     )
 
 
@@ -1157,6 +1163,35 @@ async def generate_reference_script_plan(
                     source_language=cast(str | None, prompt_inputs["source_language"]),
                     speech_rate_override=cast(float | None, prompt_inputs["speech_rate_override"]),
                 )
+        storyboard_limit = None
+        if scene_first:
+            storyboard_limit, _ = await reference_image_limit(project_name, project, project_path)
+        reference_audio_budget = None
+        voice_reference_seconds: dict[str, float] = {}
+        audio_limit = split_caps.max_reference_audio_total_seconds
+        director_shots = [shot for scene in direction["scenes"] for shot in scene["shots"]] if direction else []
+        voice = split_caps.voice
+        if (
+            director_shots
+            and audio_limit is not None
+            and voice.voice_consistency == "native"
+            and not voice.is_silent
+            and voice.max_reference_audio != 0
+            and not voice.requires_reference_image
+        ):
+            voice_paths = await asyncio.to_thread(resolve_reference_audio_paths, project, project_path)
+            names = [
+                name for name in dialogue_speakers("\n".join(director_shots), native_only=True) if name in voice_paths
+            ]
+            voice_lengths = await asyncio.gather(
+                *(probe_existing_audio_duration_seconds(voice_paths[n]) for n in names)
+            )
+            voice_reference_seconds = {
+                name: seconds for name, seconds in zip(names, voice_lengths, strict=True) if seconds is not None
+            }
+            if voice_reference_seconds:
+                measured = ", ".join(f"@[{name}]={seconds:.3f}s" for name, seconds in voice_reference_seconds.items())
+                reference_audio_budget = f"up to {audio_limit:g}s in total; available voice references: {measured}."
         prompt = build_reference_units_split_prompt(
             novel_text=novel_text,
             project_overview=cast(dict[str, Any], prompt_inputs["project_overview"]),
@@ -1168,8 +1203,10 @@ async def generate_reference_script_plan(
             text_supported_durations=split_caps.text_durations,
             max_duration=split_caps.max_duration,
             max_reference_images=split_caps.max_refs,
+            storyboard_reference_limit=storyboard_limit,
             max_prompt_chars=split_caps.max_prompt_chars,
             reference_max_speakers=split_caps.voice.planning_speaker_limit,
+            reference_audio_budget=reference_audio_budget,
             text_max_speakers=split_caps.text_voice.planning_speaker_limit
             if split_caps.text_voice is not None
             else None,
@@ -1193,7 +1230,6 @@ async def generate_reference_script_plan(
                 f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}\n\nPrompt 长度: {len(prompt)} 字符"
             )
 
-        director_shots = [shot for scene in direction["scenes"] for shot in scene["shots"]] if direction else []
         schema = build_reference_units_script_plan_model(
             split_caps.durations, director_shot_count=len(director_shots) if direction else None
         )
@@ -1232,6 +1268,8 @@ async def generate_reference_script_plan(
                 cast(str | None, prompt_inputs["source_language"]),
                 cast(float | None, prompt_inputs["speech_rate_override"]),
                 supported_durations=split_caps.reference_durations,
+                voice_reference_seconds=voice_reference_seconds,
+                voice_reference_limit_seconds=audio_limit,
             )
         raw_units = build_reference_units_from_flat(flat_units, unit_ids=[""] * len(flat_units))
         content = with_new_assets({"units": raw_units}, new_assets)

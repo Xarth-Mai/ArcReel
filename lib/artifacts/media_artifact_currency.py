@@ -54,7 +54,7 @@ from lib.script.storyboard_sequence import (
     resolve_storyboard_video_image,
 )
 from lib.speech.character_voice import character_voice_binding
-from lib.speech.narration_delivery import build_narration_audio_basis
+from lib.speech.narration_delivery import build_narration_audio_basis, character_tts_settings
 from lib.speech.speech_artifact_provenance import (
     build_blocked_video_speech_basis,
     build_video_duration_basis,
@@ -77,9 +77,10 @@ def build_current_audio_artifact_basis(
     version_record: Mapping[str, Any],
 ) -> ArtifactBasisDescriptor | None:
     try:
-        read_audio_target(version_record)
+        target = read_audio_target(version_record)
         preparation = admit_script_unit(skeleton_kind, item).preparation
-        return ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(preparation))
+        settings = character_tts_settings(project, preparation) if target.basis.kind_version == 3 else None
+        return ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(preparation, settings=settings))
     except (TypeError, ValueError):
         return None
 

@@ -40,6 +40,7 @@ class _FakePM:
             "narration_delivery": "use_tts",
             "audio_backend": "dashscope/qwen3-tts-flash",
             "narration_voice": "Cherry",
+            "characters": {"阿离": {"tts_backend": "dashscope/qwen3-tts-flash", "tts_voice": "Cherry"}},
         }
         self.script = {
             "episode": 1,
@@ -48,6 +49,7 @@ class _FakePM:
                 {
                     "segment_id": "E1S01",
                     "duration_seconds": 4,
+                    "narration_speaker": "阿离",
                     "novel_text": "夜色深沉，山道蜿蜒。",
                     "video_prompt": {},
                     "generated_assets": {},
@@ -55,6 +57,7 @@ class _FakePM:
                 {
                     "segment_id": "E1S02",
                     "duration_seconds": 4,
+                    "narration_speaker": "阿离",
                     "novel_text": "他抬头望向远方的灯火。",
                     "video_prompt": {},
                     "generated_assets": {"narration_audio": "audio/segment_E1S02.wav"},
@@ -62,6 +65,7 @@ class _FakePM:
                 {
                     "segment_id": "E1S03",
                     "duration_seconds": 4,
+                    "narration_speaker": "阿离",
                     "novel_text": "",
                     "video_prompt": {},
                     "generated_assets": {},
@@ -249,7 +253,7 @@ class TestGenerateTtsSingle:
             "video_units": [
                 {
                     "unit_id": "E1U1",
-                    "text": "镜头推进。\n{独立旁白。}",
+                    "text": "镜头推进。\n[Voice-over] @[阿离]{独立旁白。}",
                     "generated_assets": {},
                 }
             ],
@@ -447,7 +451,7 @@ class TestGenerateTtsBatch:
             "video_units": [
                 {
                     "unit_id": "E1U1",
-                    "text": "镜头推进。\n{独立旁白。}",
+                    "text": "镜头推进。\n[Voice-over] @[阿离]{独立旁白。}",
                     "generated_assets": {},
                 },
                 {
@@ -493,9 +497,9 @@ class TestGenerateTtsBatch:
             assert body["task_ids_by_segment"] == {}
             assert fake_queue.calls == []
 
-    def test_tts_project_without_model_snapshot_400(self, tmp_path, monkeypatch):
+    def test_character_without_model_binding_400(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        del fake_pm.project["audio_backend"]
+        del fake_pm.project["characters"]["阿离"]["tts_backend"]
         fake_queue = _FakeQueue()
         client = _client(monkeypatch, fake_pm, fake_queue)
 
@@ -505,10 +509,10 @@ class TestGenerateTtsBatch:
                 json={"script_file": "episode_1.json"},
             )
             assert res.status_code == 400
-            assert res.json()["detail"] == i18n_message("narration_tts_model_required")
+            assert res.json()["detail"] == i18n_message("character_tts_binding_required")
             assert fake_queue.calls == []
 
-    def test_post_production_project_is_rejected_even_when_none_missing(self, tmp_path, monkeypatch):
+    def test_completed_batch_has_nothing_to_submit(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
         fake_pm.project["narration_delivery"] = "post_production"
         for seg in fake_pm.script["segments"]:
@@ -521,8 +525,8 @@ class TestGenerateTtsBatch:
                 "/api/v1/projects/demo/generate/tts",
                 json={"script_file": "episode_1.json"},
             )
-            assert res.status_code == 400
-            assert res.json()["detail"] == i18n_message("narration_delivery_post_production")
+            assert res.status_code == 200
+            assert res.json()["task_ids"] == []
             assert fake_queue.calls == []
 
 

@@ -125,6 +125,11 @@ class SpeechMark:
     text: str
     raw: str
     derivative: str = ""
+    delivery: str = "dialogue"
+
+    @property
+    def post_production(self) -> bool:
+        return self.delivery in {"voiceover", "inner_monologue"}
 
     @property
     def speaker_reference(self) -> str:
@@ -199,7 +204,21 @@ def split_speech_line(line: str) -> list[str | SpeechMark]:
 
         if start > cursor:
             parts.append(text[cursor:start])
-        parts.append(SpeechMark(speaker=speaker, text=inner, raw=text[start : close_index + 1], derivative=derivative))
+        cue = text.lstrip().lower()
+        delivery = (
+            "inner_monologue"
+            if cue.startswith("[inner monologue]")
+            else "native_inner_monologue"
+            if speaker and cue.startswith("[native inner monologue]")
+            else "voiceover"
+            if not speaker or cue.startswith("[voice-over]")
+            else "dialogue"
+        )
+        parts.append(
+            SpeechMark(
+                speaker=speaker, text=inner, raw=text[start : close_index + 1], derivative=derivative, delivery=delivery
+            )
+        )
         cursor = close_index + 1
         scan = cursor
 

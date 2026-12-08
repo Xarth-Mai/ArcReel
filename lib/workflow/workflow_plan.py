@@ -50,6 +50,10 @@ class WorkflowPlanRequest(BaseModel):
         description="已与用户确认的视频请求时长，{ 单元 id: 秒数 }；只作用于本次计划的视频准入判定",
     )
 
+    rolling: bool = Field(
+        default=False, strict=True, description="Show independently ready operations for this episode."
+    )
+
     @field_validator("confirmed_request_durations")
     @classmethod
     def _valid_confirmed_durations(cls, value: dict[str, int]) -> dict[str, int]:
@@ -160,6 +164,8 @@ class WorkflowPlan(BaseModel):
     """不属于任何步骤的项目级提示（如数据升级失败）；步骤自己的提示只在 ``steps[].problems`` 下发一次。"""
     next_action: WorkflowNextAction
     next_alternatives: list[WorkflowNextAction] = Field(default_factory=list)
+    ready_narration_ids: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    ready_actions: list[WorkflowNextAction] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 _ARTIFACT_BY_STEP: dict[str, str] = {
@@ -353,6 +359,8 @@ def build_workflow_plan(
     script_revision: str | None = None,
     task_observations: list[WorkflowTaskObservation] | None = None,
     admission: dict[str, Any] | None = None,
+    rolling_actions: list[WorkflowNextAction] | None = None,
+    ready_narration_ids: list[str] | None = None,
 ) -> WorkflowPlan:
     """Project one immutable status snapshot and transient request observations.
 
@@ -468,6 +476,15 @@ def build_workflow_plan(
     else:
         next_action = status.next_action
 
+    ready = [] if status.blockers else list(rolling_actions or [])
+    for action in ready:
+        step = by_id.get(_ACTION_STEP.get(action.type, ""))
+        if step is not None:
+            step.action = action
+            step.requested_ids = action.requested_ids
+            if step.state is not WorkflowStepState.ACTIVE:
+                step.state = WorkflowStepState.READY
+
     return WorkflowPlan(
         status=status,
         steps=steps,
@@ -475,6 +492,8 @@ def build_workflow_plan(
         problems=plan_problems,
         next_action=next_action,
         next_alternatives=list(status.next_alternatives) if next_action is status.next_action else [],
+        ready_actions=ready,
+        ready_narration_ids=ready_narration_ids or [],
     )
 
 

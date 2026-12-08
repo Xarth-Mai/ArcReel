@@ -94,6 +94,9 @@ class GenerateStoryboardsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     script: ScriptFilename = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
+    reuse_existing: bool = Field(
+        default=False, strict=True, description="When naming units, keep existing usable assets."
+    )
     segment_ids: RequestedIds | SkipJsonSchema[None] = Field(
         default=None,
         description="要生成或重生的分镜 ID（segment_id / scene_id）列表；省略则只选缺分镜图的分镜",
@@ -157,6 +160,7 @@ async def generate_storyboards(
                 episode=episode,
                 resolver=resolver,
                 requested_ids=segment_ids,
+                reuse_existing=request.value.reuse_existing,
                 project_path=project_dir,
                 image_limit=image_limit,
                 active_ids=active_ids,

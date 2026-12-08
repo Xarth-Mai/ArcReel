@@ -58,8 +58,8 @@ from lib.script.storyboard_sequence import (
     segment_storyboards_enabled,
 )
 from lib.speech.narration_config import NarrationConfigError, TtsSynthesisSettings, tts_group_fields
-from lib.speech.narration_delivery import canonical_narration_text
-from lib.speech.speech_composition import SpeechMode, admit_script_unit
+from lib.speech.narration_delivery import canonical_narration_text, character_tts_settings
+from lib.speech.speech_composition import SpeechMode, SpeechPreparation, admit_script_unit
 from lib.video_runtime.resolution import read_video_request_facts
 from server.auth import CurrentUser
 from server.i18n import Translator
@@ -367,13 +367,16 @@ async def _require_audio_provider_configured(project: dict) -> str:
     return resolved.provider_id
 
 
-async def _require_project_tts(project: dict) -> TtsSynthesisSettings:
+async def _require_project_tts(project: dict, preparation: SpeechPreparation) -> TtsSynthesisSettings:
     """冻结当前项目生效的旁白执行组，单条与批量入队共用。"""
 
     try:
         from lib.db import async_session_factory
 
-        return await ConfigResolver(async_session_factory).resolve_tts_synthesis_settings(project)
+        settings = character_tts_settings(project, preparation)
+        return await ConfigResolver(async_session_factory).resolve_tts_synthesis_settings(
+            {**project, **tts_group_fields(settings)}
+        )
     except NarrationConfigError as exc:
         raise BadRequestError(exc.code) from exc
 
@@ -418,7 +421,7 @@ async def generate_tts(
 ):
     """显式提交一个 narrator-owned unit 的旁白配音任务。"""
 
-    def _sync() -> tuple[dict, dict]:
+    def _sync() -> tuple[dict, SpeechPreparation]:
         pm_local = get_project_manager()
         _project = pm_local.load_project(project_name)
         script = pm_local.load_script(project_name, req.script_file)
@@ -436,11 +439,11 @@ async def generate_tts(
             raise HTTPException(status_code=409, detail=admission.to_dict())
         if admission.mode is not SpeechMode.NARRATOR_VOICEOVER or not narration_text:
             raise BadRequestError("tts_not_applicable", segment_id=segment_id)
-        return _project, item
+        return _project, admission.preparation
 
-    project, _segment = await run_sync_transaction(_sync)
+    project, preparation = await run_sync_transaction(_sync)
 
-    settings = await _require_project_tts(project)
+    settings = await _require_project_tts(project, preparation)
 
     result = await _enqueue_tts_segment(
         project_name=project_name,
@@ -467,14 +470,14 @@ async def generate_tts_batch(
 ):
     """批量提交旁白配音任务：只入队缺少 narration_audio 的 narrator-owned 单元。"""
 
-    def _sync() -> tuple[dict, list[str]]:
+    def _sync() -> tuple[dict, dict[str, SpeechPreparation]]:
         pm_local = get_project_manager()
         _project = pm_local.load_project(project_name)
         script = pm_local.load_script(project_name, req.script_file)
         items, id_field, kind = resolve_items(script)
         episode = _resolve_request_artifact_episode(_project, script, req.script_file)
         currency = active_artifact_currency_resolver(pm_local.get_project_path(project_name), _project)
-        missing: list[str] = []
+        missing: dict[str, SpeechPreparation] = {}
         for item in items:
             admission = admit_script_unit(kind, item)
             if not admission.allowed or admission.mode is not SpeechMode.NARRATOR_VOICEOVER:
@@ -487,11 +490,10 @@ async def generate_tts_batch(
                 ArtifactKey.episode_audio(episode, str(seg_id)),
                 get_generated_assets(item).get("narration_audio"),
             ):
-                missing.append(str(seg_id))
+                missing[str(seg_id)] = admission.preparation
         return _project, missing
 
     project, missing_ids = await run_sync_transaction(_sync)
-    settings = await _require_project_tts(project)
 
     if not missing_ids:
         return {
@@ -505,7 +507,8 @@ async def generate_tts_batch(
     task_ids: list[str] = []
     task_ids_by_segment: dict[str, str] = {}
     deduped_flags: list[bool] = []
-    for seg_id in missing_ids:
+    settings_by_id = {seg_id: await _require_project_tts(project, prep) for seg_id, prep in missing_ids.items()}
+    for seg_id, settings in settings_by_id.items():
         result = await _enqueue_tts_segment(
             project_name=project_name,
             segment_id=seg_id,

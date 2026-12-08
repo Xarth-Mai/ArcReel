@@ -764,3 +764,22 @@ def test_unregistered_speaker_derivative_falls_back_to_the_ontology_mark():
     )
 
     assert "<张三>说 {今晚的酒，我请。}" in rendered.prompt
+
+
+def test_native_inner_voice_keeps_reference_but_external_voice_does_not_enter_request():
+    text = (
+        "@[张三] waits at @[酒馆].\n"
+        "[Native inner monologue] At 00:00.250, @[张三]{我得等下去。}\n"
+        "[Voice-over] @[李四]{次日我们又见面。}"
+    )
+    rendered = render_unit_prompt(
+        text,
+        _project(),
+        _refs(("scene", "酒馆"), ("character", "张三"), ("storyboard", "整板")),
+        VoiceRenderSettings(voice_consistency="native", requested_generate_audio=True, max_reference_audio=3),
+    )
+    assert rendered.audio_speakers == ["张三"]
+    assert rendered.audio_speaker_reference_index == [1]
+    assert "lips closed: {我得等下去。}" in rendered.prompt
+    assert "次日我们又见面。" not in rendered.prompt
+    assert "[Voice-over]" not in rendered.prompt

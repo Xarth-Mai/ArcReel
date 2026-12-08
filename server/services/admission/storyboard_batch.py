@@ -89,6 +89,7 @@ from server.services.admission.image_references import (
     active_storyboard_ids,
     check_storyboard_image_limit,
     limit_problem,
+    planned_previous_storyboard_id,
     reference_image_limit,
 )
 from server.services.admission.reference_admission import reference_admission_problems
@@ -305,6 +306,7 @@ def plan_storyboard_image_batch(
     project_path: Path,
     image_limit: tuple[int | None, str],
     requested_ids: Sequence[str] | None = None,
+    reuse_existing: bool = False,
     active_ids: frozenset[str] = frozenset(),
 ) -> StoryboardImageBatchPlan:
     """选出这一批的分镜图目标并逐项判准入；``requested_ids`` 为 ``None`` 时只选缺分镜图的分镜。"""
@@ -337,6 +339,7 @@ def plan_storyboard_image_batch(
         ],
         requested_ids=requested_ids,
         resolver=resolver,
+        reuse_existing=reuse_existing,
     )
     builder = GenerationResultBuilder.from_selection(STORYBOARD_BATCH_OPERATION, selection)
 
@@ -353,6 +356,7 @@ def plan_storyboard_image_batch(
     planned_ids = set(active_ids)
     for state in sorted(selection.targets, key=lambda state: index_by_id[state.unit_id]):
         item = items_by_id[state.unit_id]
+        assembled = None
         if segment_board and observation is not None:
             assembled = storyboard_image_input(
                 project,
@@ -403,10 +407,20 @@ def plan_storyboard_image_batch(
                     limit=image_limit,
                     planned_ids=planned_ids,
                     observation=observation,
+                    assembled=assembled,
                 )
             except ImageCapabilityError as exc:
                 problem = limit_problem(exc)
                 reference_blocked.add(state.unit_id)
+        if problem is None and segment_board and reuse_existing and state.unit_id not in active_ids:
+            previous = planned_previous_storyboard_id(items, id_field, index_by_id[state.unit_id])
+            if previous in active_ids:
+                problem = GenerationProblem(
+                    code="storyboard_previous_in_progress",
+                    detail=f"等待同场前一张故事板 {previous} 完成后再沿用其实际画面",
+                    action=GenerationAction.WAIT_FOR_TASK,
+                    params={"previous_storyboard": previous},
+                )
         if problem is not None:
             builder.block(
                 state.unit_id,

@@ -26,7 +26,7 @@ Read aspect ratio, duration, and reference limits from the project, script, and 
 | Recover a failed download | `mcp__arcreel__retry_task_download({"task_id": "<task_id>"})` |
 | Inspect active work, cancel queued work, or check cost | `mcp__arcreel__list_active_tasks`, `mcp__arcreel__cancel_task`, `mcp__arcreel__cancel_generation_batch`, `mcp__arcreel__get_project_cost` |
 
-Use the internal episode ID from `target.episode`, which matches the filename. External MCP hosts poll `mcp__arcreel__get_generation_batch` at `poll_after_seconds` until `done: true`; the embedded host waits automatically. Reuse active tasks and do not set `force: true` while the target is in flight. After interruption, consult the durable batch: resend only `retry` targets with `selected` and `force: false`, use download recovery for `retry_artifact_download`, wait for `wait_for_task`, and repair input for `fix_input`.
+Use the internal episode ID from `target.episode`, which matches the filename. External MCP hosts poll `mcp__arcreel__get_generation_batch` at `poll_after_seconds` until `done: true`; the embedded host can continue on its durable batch handle and receives a wakeup at batch completion. Reuse active tasks and do not set `force: true` while the target is in flight. After interruption, consult the durable batch: resend only `retry` targets with `selected` and `force: false`, use download recovery for `retry_artifact_download`, wait for `wait_for_task`, and repair input for `fix_input`.
 
 ## Admission and duration
 

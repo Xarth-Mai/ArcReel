@@ -82,6 +82,7 @@ class SpeechInputUtterance:
     speaker: str | None
     speaker_required: bool
     location: SpeechFieldLocation
+    post_production: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,7 +178,11 @@ class SpeechComposition:
             speaker = entry.speaker.strip() if isinstance(entry.speaker, str) else ""
             if entry.speaker_required and not speaker:
                 problems.append(_empty_speaker_problem(snapshot.unit_id, entry.location))
-            owner = SpeechOwner.CHARACTER if speaker or entry.speaker_required else SpeechOwner.NARRATOR
+            owner = (
+                SpeechOwner.CHARACTER
+                if not entry.post_production and (speaker or entry.speaker_required)
+                else SpeechOwner.NARRATOR
+            )
             utterances.append(
                 SpeechUtterance(
                     owner=owner,
@@ -274,15 +279,13 @@ def _append_structured_entry(
         problems.append(_parse_problem(unit_id, speaker_location))
         return
     named_speaker = speaker.strip() if isinstance(speaker, str) else ""
-    if not speaker_required and named_speaker:
-        problems.append(_parse_problem(unit_id, speaker_location))
-        return
     entries.append(
         SpeechInputUtterance(
             speaker=named_speaker or None,
             speaker_required=speaker_required,
             text=text,
             location=speaker_location if speaker_required and not named_speaker else text_location,
+            post_production=not speaker_required,
         )
     )
 
@@ -330,16 +333,18 @@ def adapt_narration_segment(segment: Mapping[str, object]) -> SpeechUnitSnapshot
     unit_id = segment.get("segment_id")
     normalized_unit_id = unit_id if isinstance(unit_id, str) else ""
     text = segment.get("novel_text")
+    speaker = segment.get("narration_speaker")
     problems = _initial_problems(segment, normalized_unit_id, "segment_id")
     entries: list[SpeechInputUtterance] = []
     _append_video_prompt_dialogue(entries, problems, normalized_unit_id, segment.get("video_prompt", _MISSING))
     if isinstance(text, str) and text.strip():
         entries.append(
             SpeechInputUtterance(
-                speaker=None,
+                speaker=speaker if isinstance(speaker, str) else None,
                 speaker_required=False,
                 text=text,
                 location=SpeechFieldLocation(("novel_text",)),
+                post_production=True,
             )
         )
     else:
@@ -478,6 +483,7 @@ def adapt_video_unit(unit: Mapping[str, object]) -> SpeechUnitSnapshot:
                 SpeechInputUtterance(
                     speaker=part.speaker or None,
                     speaker_required=bool(part.speaker),
+                    post_production=part.post_production,
                     text=part.text,
                     location=location,
                 )

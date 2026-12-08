@@ -127,6 +127,7 @@ from lib.speech.speech_composition import (
     SpeechComposition,
     SpeechFieldLocation,
     SpeechInputUtterance,
+    SpeechMode,
     SpeechPreparation,
     SpeechUnitSnapshot,
     admit_script_unit,
@@ -134,6 +135,7 @@ from lib.speech.speech_composition import (
 )
 from lib.speech.speech_presentation import (
     PresentationMedia,
+    RecordedSpeechTiming,
     SpeechPresentation,
     materialize_speech_presentation,
     presentation_artifact_paths,
@@ -1881,7 +1883,13 @@ class TargetStatePlanner:
         if (variant == USE_TTS) != (audio_pair is not None):
             return None
         frozen_audio, current_audio = audio_pair if audio_pair is not None else (None, None)
-        frozen_preparation = self._persisted_speech_preparation(resource_id, subtitle, presentation)
+        admission = admit_script_unit(episode.kind, item)
+        recorded = subtitle.get("timing") == "recorded"
+        frozen_preparation = (
+            admission.preparation
+            if recorded and admission.allowed
+            else self._persisted_speech_preparation(resource_id, subtitle, presentation)
+        )
         raw_audio_enabled = presentation.get("video")
         provider_audio_enabled = (
             raw_audio_enabled.get("audio_enabled") if isinstance(raw_audio_enabled, Mapping) else None
@@ -1890,6 +1898,13 @@ class TargetStatePlanner:
             return None
         if frozen_video.evidence.basis.kind == UPLOADED_VIDEO_BASIS_KIND and provider_audio_enabled is not True:
             return None
+
+        def timing(video: PresentationMedia, audio: PresentationMedia | None) -> RecordedSpeechTiming | None:
+            source = audio
+            if source is None and provider_audio_enabled and admission.mode is SpeechMode.CHARACTER_SPEECH:
+                source = video
+            return RecordedSpeechTiming.read(self.project_dir, source.evidence) if source is not None else None
+
         try:
             frozen = materialize_speech_presentation(
                 frozen_preparation,
@@ -1897,7 +1912,8 @@ class TargetStatePlanner:
                 video=frozen_video,
                 narration_audio=frozen_audio,
                 provider_audio_enabled=provider_audio_enabled,
-                subtitle_sentences_prepared=True,
+                timing=timing(frozen_video, frozen_audio) if recorded else None,
+                subtitle_sentences_prepared=not recorded,
             )
         except (TypeError, ValueError):
             return None
@@ -1928,7 +1944,6 @@ class TargetStatePlanner:
 
         current_subtitle: ArtifactBasis | None = None
         current_presentation: ArtifactBasis | None = None
-        admission = admit_script_unit(episode.kind, item)
         if admission.allowed:
             try:
                 current = materialize_speech_presentation(
@@ -1937,6 +1952,7 @@ class TargetStatePlanner:
                     video=current_video,
                     narration_audio=current_audio,
                     provider_audio_enabled=provider_audio_enabled,
+                    timing=timing(current_video, current_audio),
                 )
             except (TypeError, ValueError):
                 pass
@@ -2093,7 +2109,7 @@ class TargetStatePlanner:
             text = cue.get("text")
             speaker = cue.get("speaker")
             if owner == "narrator":
-                if speaker is not None:
+                if speaker is not None and (not isinstance(speaker, str) or not speaker.strip()):
                     return None
                 speaker_required = False
             elif owner == "character":
@@ -2109,6 +2125,7 @@ class TargetStatePlanner:
                     text=text,
                     speaker=cast(str | None, speaker),
                     speaker_required=speaker_required,
+                    post_production=not speaker_required,
                     location=SpeechFieldLocation(("cues", index)),
                 )
             )

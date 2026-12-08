@@ -16,7 +16,7 @@ from lib.db.models.wakeup_delivery import AgentWakeupDelivery
 from lib.db.repositories.base import BaseRepository, rowcount
 
 WakeupDeliveryStatus = Literal["pending", "dispatched", "acknowledged", "suppressed"]
-WakeupSourceKind = Literal["generation_batch", "delegated_task"]
+WakeupSourceKind = Literal["generation_batch", "generation_progress", "delegated_task"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +87,7 @@ class WakeupDeliveryRepository(BaseRepository):
         delegated_session_id: str | None = None,
         user_id: str = DEFAULT_USER_ID,
         delivery_id: str | None = None,
+        terminal_payload: dict[str, Any] | None = None,
     ) -> WakeupDeliveryRecord:
         if source_kind == "generation_batch" and not batch_id:
             raise ValueError("generation_batch wakeup delivery requires batch_id")
@@ -103,6 +104,7 @@ class WakeupDeliveryRepository(BaseRepository):
             delegated_session_id=delegated_session_id,
             operation=operation,
             status="pending",
+            terminal_payload_json=json.dumps(terminal_payload, ensure_ascii=False) if terminal_payload else None,
             dispatch_attempt_count=0,
         )
         self.session.add(row)
@@ -110,6 +112,10 @@ class WakeupDeliveryRepository(BaseRepository):
             await self.session.commit()
         except IntegrityError:
             await self.session.rollback()
+            if delivery_id is not None:
+                existing = await self.get(delivery_id)
+                if existing is not None:
+                    return existing
             existing = await self._find_duplicate(
                 origin_session_id=origin_session_id,
                 batch_id=batch_id,

@@ -103,11 +103,11 @@ class TestDramaSceneContent:
         with pytest.raises(ValidationError):
             DramaSceneContent.model_validate(_content_scene(image_prompt={"scene": "x"}))
 
-    def test_content_scene_enforces_kind_speaker(self):
-        with pytest.raises(ValidationError):
-            DramaSceneContent.model_validate(
-                _content_scene(utterances=[{"kind": "voiceover", "speaker": "林清", "text": "x"}])
-            )
+    def test_content_scene_retains_voiceover_speaker(self):
+        parsed = DramaSceneContent.model_validate(
+            _content_scene(utterances=[{"kind": "voiceover", "speaker": "林清", "text": "x"}])
+        )
+        assert parsed.utterances[0].speaker == "林清"
 
     def test_content_scene_rejects_empty_scene_id(self):
         with pytest.raises(ValidationError):

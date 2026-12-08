@@ -197,6 +197,90 @@ async def test_batch_terminal_wakeup_delivers_payload_isomorphic_to_batch_pollin
         await coordinator.stop()
 
 
+@pytest.mark.parametrize("mode", ["live", "restarted_partial", "restarted_settled"])
+async def test_storyboard_wakeup_respects_batch_progress_and_recovery(db_factory, mode) -> None:
+    queue = GenerationQueue(session_factory=db_factory)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    dispatcher = _RecordingDispatcher()
+    await _seed_session(meta_store, "sess-rolling")
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=EventLogStore(session_factory=db_factory),
+        dispatcher=dispatcher,
+        session_factory=db_factory,
+    )
+    if mode == "live":
+        coordinator.attach()
+    try:
+        unit_ids = ["board-a", "board-b"]
+        batch, _, _ = await submit_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.EXPLICIT,
+                requested=[GenerationBatchRequestedItem(unit_id=unit_id) for unit_id in unit_ids],
+            ),
+            blocked=[],
+            specs=[
+                TaskSpec(task_type="storyboard", media_type="image", resource_id=unit_id, unit_id=unit_id)
+                for unit_id in unit_ids
+            ],
+            source="session_mcp",
+            origin_session_id="sess-rolling",
+            queue=queue,
+        )
+        await coordinator.drain()
+        first = await queue.claim_next_task("image")
+        assert first is not None
+        assert await queue.mark_task_succeeded(first["task_id"], {"file_path": "storyboards/first.png"}) == 1
+        if mode == "restarted_settled":
+            async with db_factory() as db:
+                repo = WakeupDeliveryRepository(db)
+                [parent] = await repo.list_by_batch(batch.batch_id)
+                pending = await repo.create(
+                    origin_session_id="sess-rolling",
+                    project_name="demo",
+                    operation="generate_storyboards",
+                    source_kind="generation_progress",
+                    delivery_id=f"{parent.delivery_id}:{first['task_id']}",
+                    terminal_payload={"batch_id": batch.batch_id, "unit_id": first["resource_id"], "done": False},
+                )
+            second = await queue.claim_next_task("image")
+            assert second is not None
+            assert await queue.mark_task_succeeded(second["task_id"], {"file_path": "storyboards/second.png"}) == 1
+            await coordinator.reconcile_on_startup()
+            assert [entry.source_kind for entry in dispatcher.envelopes] == ["generation_batch"]
+            async with db_factory() as db:
+                recovered = await WakeupDeliveryRepository(db).get(pending.delivery_id)
+            assert recovered is not None
+            assert recovered.status == "suppressed"
+            return
+        if mode == "live":
+            await coordinator.drain()
+        else:
+            await coordinator.reconcile_on_startup()
+
+        [progress] = dispatcher.envelopes
+        assert progress.source_kind == "generation_progress"
+        assert progress.batch_id == batch.batch_id
+        assert progress.terminal_payload["unit_id"] == first["resource_id"]
+        assert progress.terminal_payload["done"] is False
+        await coordinator.reconcile_on_startup()
+        assert dispatcher.envelopes == [progress]
+
+        second = await queue.claim_next_task("image")
+        assert second is not None
+        assert await queue.mark_task_succeeded(second["task_id"], {"file_path": "storyboards/second.png"}) == 1
+        await coordinator.evaluate_batch(batch.batch_id)
+        await coordinator.drain()
+        assert [entry.source_kind for entry in dispatcher.envelopes] == ["generation_progress", "generation_batch"]
+    finally:
+        await coordinator.stop()
+
+
 async def test_empty_and_all_blocked_batches_trigger_wakeup_only_after_submitted(db_factory) -> None:
     queue = GenerationQueue(session_factory=db_factory)
     meta_store = SessionMetaStore(session_factory=db_factory)

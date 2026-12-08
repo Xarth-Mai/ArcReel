@@ -246,6 +246,7 @@ class NarrationSegment(BaseModel):
     duration_seconds: int = Field(ge=1, le=60, description="分镜时长（秒）")
     segment_break: bool = Field(default=False, description="是否为场景切换点")
     novel_text: str = Field(description="小说原文（必须原样保留，用于后期配音）")
+    narration_speaker: str | None = Field(default=None, description="可承担该段叙述的本体角色登记名")
     characters_in_segment: list[str] = Field(description="出场角色名称列表")
     scenes: list[str] = Field(default_factory=list, description="出场场景名称列表")
     props: list[str] = Field(default_factory=list, description="出场道具名称列表")
@@ -336,6 +337,7 @@ class _NarrationPlanSegmentFields(BaseModel):
     model_config = _STRICT_CONFIG
 
     novel_text: str = Field(min_length=1, description="小说原文（逐字保留，用于配音与透传）")
+    narration_speaker: str | None = Field(default=None, description="可承担该段叙述的本体角色登记名")
     duration_seconds: int = Field(ge=1, le=60, description="分镜时长（秒）")
     segment_break: bool = Field(default=False, description="是否为场景切换点")
     characters_in_segment: list[str] = Field(description="出场角色名称列表；无则显式写 []")
@@ -413,7 +415,7 @@ class Utterance(BaseModel):
     判别式联合 ``{kind, speaker, text}``，``kind`` 决定下游路由与 ``kind ⇄ speaker`` 约束：
     - ``dialogue``：角色发声（对白、内心独白、角色画外解说），必带非空 ``speaker``，
       进视频 YAML 交供应商出口型音轨；
-    - ``voiceover``：无说话人的旁白解说，``speaker`` 必为 ``None``，不作视频提示词（留给字幕 / TTS）。
+    - ``voiceover``：独立配音或内心独白，``speaker`` 为所属角色；历史记录允许无归属。
 
     取显式 ``kind`` 而非「speaker 有无隐式判别」：与 ``ReferenceResource.type`` 既有判别式风格一致、
     LLM 结构化输出更稳（见 ADR 0089）。
@@ -421,8 +423,8 @@ class Utterance(BaseModel):
 
     model_config = _STRICT_CONFIG
 
-    kind: UtteranceKind = Field(description="发声类型：dialogue=带角色归属的角色发声、voiceover=无角色归属的叙述旁白")
-    speaker: str | None = Field(default=None, description="说话角色名；dialogue 必填非空、voiceover 必须为 null")
+    kind: UtteranceKind = Field(description="发声类型：dialogue=带角色归属的角色发声、voiceover=后期配音")
+    speaker: str | None = Field(default=None, description="说话角色名；新配音绑定角色，历史旁白可为 null")
     text: str = Field(description="发声内容原文，逐字保留")
 
     @model_validator(mode="before")
@@ -436,13 +438,8 @@ class Utterance(BaseModel):
 
     @model_validator(mode="after")
     def _check_kind_speaker(self) -> "Utterance":
-        if self.kind == "dialogue":
-            if not self.speaker:
-                raise PydanticCustomError(
-                    "dialogue_speaker_required", "Value error, dialogue utterance 必须带非空 speaker"
-                )
-        elif self.speaker is not None:
-            raise PydanticCustomError("voiceover_speaker_forbidden", "Value error, voiceover utterance 不得带 speaker")
+        if self.kind == "dialogue" and not self.speaker:
+            raise PydanticCustomError("dialogue_speaker_required", "Value error, dialogue utterance 必须带非空 speaker")
         return self
 
 

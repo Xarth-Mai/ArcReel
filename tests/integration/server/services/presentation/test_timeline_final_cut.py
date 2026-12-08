@@ -16,8 +16,10 @@ from lib.artifacts.artifact_manifest import ArtifactStatus
 from lib.artifacts.version_manager import VersionManager
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.service import FinalCutService
+from lib.infra.content_digest import unprefixed
 from lib.infra.ffmpeg import ffmpeg_executable
 from lib.project.project_manager import ProjectManager
+from lib.speech.speech_artifact_provenance import media_content_digest
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 from server.services.presentation.timeline_units import TimelineUnitMaterials
 from tests.integration.server.services.presentation.timeline_render_support import (
@@ -63,14 +65,19 @@ async def test_burned_and_clean_final_cuts_are_separate_artifacts_and_only_one_s
     tmp_path: Path,
 ) -> None:
     pm, project_path = setup_project(tmp_path)
+    for unit_id, words in (("E1S01", "旁白一句"), ("E1S02", "第二段")):
+        evidence = unprefixed(media_content_digest(project_path / "audio" / f"segment_{unit_id}.wav"))
+        timing = project_path / "subtitles" / "timing"
+        timing.mkdir(parents=True, exist_ok=True)
+        (timing / f"{evidence}.json").write_text(json.dumps([[200_000, 900_000, words]]))
     timeline_id = await edited_timeline(pm)
     service = _service(pm)
 
-    burned = await service.render("demo", timeline_id, narration="without_narration", subtitles="burned_subtitles")
-    clean = await service.render("demo", timeline_id, narration="without_narration", subtitles="no_subtitles")
+    burned = await service.render("demo", timeline_id, narration="with_narration", subtitles="burned_subtitles")
+    clean = await service.render("demo", timeline_id, narration="with_narration", subtitles="no_subtitles")
 
-    assert burned.artifact_path == f"renders/episode_1/{timeline_id}/final_cut.without_narration.burned_subtitles.mp4"
-    assert clean.artifact_path == f"renders/episode_1/{timeline_id}/final_cut.without_narration.no_subtitles.mp4"
+    assert burned.artifact_path == f"renders/episode_1/{timeline_id}/final_cut.with_narration.burned_subtitles.mp4"
+    assert clean.artifact_path == f"renders/episode_1/{timeline_id}/final_cut.with_narration.no_subtitles.mp4"
     for rendered in (burned, clean):
         assert (rendered.version, rendered.acceptance.expected_duration) == (1, 3.0)
         status = await service.status("demo", timeline_id, narration=rendered.narration, subtitles=rendered.subtitles)

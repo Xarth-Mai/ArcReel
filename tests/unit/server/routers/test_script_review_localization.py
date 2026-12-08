@@ -235,13 +235,6 @@ def test_length_limits_read_naturally_for_a_single_character():
             "dialogue utterances must have a non-empty speaker",
         ),
         (
-            Utterance,
-            {"kind": "voiceover", "speaker": "Hero", "text": "Hello"},
-            "content.",
-            "voiceover utterance 不得带 speaker",
-            "voiceover utterances must not have a speaker",
-        ),
-        (
             ReferenceVideoUnit,
             {"unit_id": "E1U01", "text": "", "duration_seconds": 4},
             "content.",
@@ -256,7 +249,7 @@ def test_length_limits_read_naturally_for_a_single_character():
             "non-empty video units require a positive integer duration_seconds",
         ),
     ],
-    ids=["narration_dialogue", "dialogue_speaker", "voiceover_speaker", "empty_unit", "non_empty_unit"],
+    ids=["narration_dialogue", "dialogue_speaker", "empty_unit", "non_empty_unit"],
 )
 def test_custom_schema_reasons_follow_the_interface_language(model, content, path, raw_reason, english_reason):
     entries, agent = _schema_entries(model, content, "items")

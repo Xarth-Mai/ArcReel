@@ -152,7 +152,7 @@ def resolve_current_image_pointer(
     """
 
     if resource_type == "storyboard":
-        items, id_field, _, _, _ = get_storyboard_items(script or {})
+        items, id_field, _, _, _ = get_storyboard_items(script or {}, include_reference=True)
         resolved = find_storyboard_item(items, id_field, resource_id)
         if resolved is None:
             raise KeyError(f"segment not found: {resource_id}")

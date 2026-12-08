@@ -93,15 +93,20 @@ class VideoQuoteSheet:
     """一次 ``generate_videos`` 预检的报价单。"""
 
     units: tuple[VideoUnitQuote, ...] = field(default_factory=tuple)
+    rolling_admitted: bool = False
 
     @property
     def submittable(self) -> bool:
         """带上确认档位正式提交时整批能入队。"""
 
         blocked = [unit for unit in self.units if unit.outcome is VideoQuoteOutcome.BLOCKED]
-        return not blocked or (
-            any(unit.outcome is VideoQuoteOutcome.GENERATE for unit in self.units)
-            and all(all(problem.code == REFERENCE_OVERFLOW_CODE for problem in unit.problems) for unit in blocked)
+        return (
+            self.rolling_admitted
+            or not blocked
+            or (
+                any(unit.outcome is VideoQuoteOutcome.GENERATE for unit in self.units)
+                and all(all(problem.code == REFERENCE_OVERFLOW_CODE for problem in unit.problems) for unit in blocked)
+            )
         )
 
     @property
@@ -217,8 +222,9 @@ def quote_sheet(
     """
 
     units: list[VideoUnitQuote] = [VideoUnitQuote(unit_id, VideoQuoteOutcome.REUSE) for unit_id in reused_ids]
+    rolling_admitted = admission is not None and admission.defer_unit_failures and admission.admitted
     for ticket in admission.tickets if admission is not None else ():
-        problems = _own_problems(ticket)
+        problems = ticket.problems if rolling_admitted else _own_problems(ticket)
         if storyboard_durations is not None and ticket.unit_id in storyboard_durations:
             script_duration = _positive_seconds(storyboard_durations[ticket.unit_id])
             request_duration = script_duration
@@ -237,7 +243,7 @@ def quote_sheet(
                 problems=problems,
             )
         )
-    return VideoQuoteSheet(units=tuple(units))
+    return VideoQuoteSheet(units=tuple(units), rolling_admitted=rolling_admitted)
 
 
 async def quote_storyboard_video_units(

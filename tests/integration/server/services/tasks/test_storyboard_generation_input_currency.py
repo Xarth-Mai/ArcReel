@@ -82,6 +82,22 @@ def test_segment_boards_inherit_scene_staging_and_only_the_same_scene_board(tmp_
     assert "灯从右前方" in second.semantics.image_prompt
     assert not third.references
 
+    rolling_args = {
+        "project": project,
+        "script": script,
+        "script_file": "episode_1.json",
+        "episode": 1,
+        "resolver": resolver,
+        "project_path": path,
+        "image_limit": (5, "test"),
+        "requested_ids": ["E1U2", "E1U3"],
+        "reuse_existing": True,
+    }
+    waiting = plan_storyboard_image_batch(**rolling_args, active_ids=frozenset({"E1U1"}))
+    assert waiting.new_task_ids == ["E1U3"]
+    assert waiting.preflight.items[0].problem.code == "storyboard_previous_in_progress"
+    assert plan_storyboard_image_batch(**rolling_args).new_task_ids == ["E1U2", "E1U3"]
+
     project["scenes"] = {
         "Street": {"description": "East stair above the drain"},
         "Study": {"description": "South window"},

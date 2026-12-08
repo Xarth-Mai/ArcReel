@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -16,6 +17,7 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.artifact_version_provenance import is_uploaded_video_version, uploaded_video_version_basis
+from lib.artifacts.media_artifact_currency import build_current_audio_artifact_basis
 from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager
 from lib.generation.generation_admission import generation_admission_lock
 from lib.infra.async_thread import run_sync_transaction
@@ -30,7 +32,6 @@ from lib.speech.audio_utils import probe_existing_media_duration_seconds, probe_
 from lib.speech.narration_delivery import (
     POST_PRODUCTION,
     USE_TTS,
-    build_narration_audio_basis,
 )
 from lib.speech.speech_artifact_provenance import RenditionVariant, SelectedMediaEvidence, media_content_digest
 from lib.speech.speech_composition import SpeechMode, admit_script_unit
@@ -51,6 +52,40 @@ from server.services.currency.video_artifact_currency import build_current_video
 
 DurationProbe = Callable[[Path], Awaitable[float | None]]
 ContentDigest = Callable[[Path], str]
+_SUBTITLE_ALIGNMENT_SLOT = asyncio.Semaphore(1)
+
+
+async def _selected_speech_timing(
+    project_path: Path, media_path: Path, evidence: SelectedMediaEvidence
+) -> RecordedSpeechTiming | None:
+    timing = await asyncio.to_thread(RecordedSpeechTiming.read, project_path, evidence)
+    aligner = os.environ.get("ARCREEL_SUBTITLE_ALIGNER")
+    if timing is not None or not aligner:
+        return timing
+    async with _SUBTITLE_ALIGNMENT_SLOT:
+        timing = await asyncio.to_thread(RecordedSpeechTiming.read, project_path, evidence)
+        if timing is not None:
+            return timing
+        process = await asyncio.create_subprocess_exec(
+            aligner,
+            str(project_path),
+            str(media_path),
+            stdout=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            async with asyncio.timeout(180):
+                status = await process.wait()
+        except (TimeoutError, asyncio.CancelledError):
+            if process.returncode is None:
+                process.kill()
+            await process.wait()
+            raise
+        if status != 0:
+            raise PresentationUnavailableError("speech alignment failed for the selected media")
+        timing = await asyncio.to_thread(RecordedSpeechTiming.read, project_path, evidence)
+        if timing is None:
+            raise PresentationUnavailableError("speech alignment did not record evidence for the selected media")
+        return timing
 
 
 class PresentationUnavailableError(ValueError):
@@ -246,10 +281,10 @@ class PresentationReadModelService:
                 raise PresentationUnavailableError("narration audio lacks typed presentation provenance")
             if selected_audio.target.episode != selected_video.target.episode:
                 raise PresentationUnavailableError("video and narration audio belong to different episodes")
-            audio_currency = self._audio_currency(
-                preparation=admission.preparation,
-                selected=selected_audio,
+            current_audio_basis = build_current_audio_artifact_basis(
+                project=project, item=item, skeleton_kind=kind, version_record=selected_audio.record
             )
+            audio_currency: MediaCurrency = "current" if current_audio_basis == selected_audio.target.basis else "stale"
             audio_content_digest = await asyncio.to_thread(
                 self._require_current_manifest_selection,
                 project_path=project_path,
@@ -269,7 +304,11 @@ class PresentationReadModelService:
             if timing_media is None and provider_audio_enabled and admission.mode is SpeechMode.CHARACTER_SPEECH:
                 timing_media = video_media
             timing = (
-                await asyncio.to_thread(RecordedSpeechTiming.read, project_path, timing_media.evidence)
+                await _selected_speech_timing(
+                    project_path,
+                    (selected_audio or selected_video).path,
+                    timing_media.evidence,
+                )
                 if timing_media is not None
                 else None
             )
@@ -603,17 +642,6 @@ class PresentationReadModelService:
             version_metadata=selected.record,
         )
         return "current" if current == selected.target.basis else "stale"
-
-    @staticmethod
-    def _audio_currency(
-        *,
-        preparation: Any,
-        selected: _SelectedVersion,
-    ) -> MediaCurrency:
-        if selected.target is None:
-            raise PresentationUnavailableError("audio currency requires typed presentation provenance")
-        expected = ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(preparation))
-        return "current" if expected == selected.target.basis else "stale"
 
     async def _materialize_media(
         self,

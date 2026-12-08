@@ -13,8 +13,7 @@ protected: true
    角色资产名。`@[名称]` 与 `{` 之间允许有空白或一个冒号，`@[李明]{…}`、`@[李明] {…}`、
    `@[李明]：{…}` 三种写法等价。说话人位同样可写 `@[本体/衍生]{台词}`——声音仍绑本体，外观取衍生。
    人物实际开口时始终用第 2 种，声源可以在画内、门外或电话另一端。听者的动作另写。
-3. `{台词内容}`——独立配音（叙述旁白、未开口的内心独白）。花括号前没有紧邻的 `@[名称]` 即为此形。
-   这类配音不下发视频模型，由 TTS / 后期配音承担。现场声音是否能看见声源不影响它的分类。
+3. Use a dedicated line for post-production speech: `[Inner monologue] @[character]{exact words}` or `[Voice-over] @[character]{exact words}`. Bind the established character whose perspective supports it. ArcReel sends this line to the post-production speech lane and keeps it out of the video model. Maintain closed lips in the accompanying visual action. Off-screen diegetic dialogue stays in rule 2. Bare braces in historical scripts are readable; new synthesis needs an explicit binding.
 
 台词记号紧跟它所对应的那句动作：写在同一行末尾（`@[李明] 推开门。@[李明]{我来了。}`）或紧接的下一行。
 一行可以有多个记号。不进画面参考图的只有台词记号里的说话人位；某个角色若全文只出现在说话人位上，

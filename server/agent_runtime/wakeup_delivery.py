@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 WakeupDispatchOutcome = Literal["acknowledged", "queued_unconfirmed", "blocked", "unconfirmed"]
 
 _STRANDED_SUBMITTING_AGE_SECONDS = 60.0
+_ROLLING_MEDIA_OPERATIONS = {"generate_storyboards", "generate_grid", "generate_videos", "generate_narration_audio"}
 
 
 class WakeupBlockedError(RuntimeError):
@@ -114,6 +115,8 @@ def format_wakeup_summary(
     encoded = json.dumps(terminal_payload, ensure_ascii=False)
     if source_kind == "delegated_task":
         header = f"[Async Delegated Task Completed] operation={operation} delegated_session_id={delegated_session_id}"
+    elif source_kind == "generation_progress":
+        header = f"[Async Generation Artifact Ready] operation={operation} batch_id={batch_id}"
     else:
         header = f"[Async Generation Batch Completed] operation={operation} batch_id={batch_id}"
     return f"{header}\n{encoded}"
@@ -132,7 +135,9 @@ def build_wakeup_presentation_entry(
         "delivery_id": delivery.delivery_id,
         "source_kind": delivery.source_kind,
         "operation": delivery.operation,
-        "batch_id": delivery.batch_id,
+        "batch_id": terminal_payload.get("batch_id")
+        if delivery.source_kind == "generation_progress"
+        else delivery.batch_id,
         "delegated_session_id": delivery.delegated_session_id,
         "tool_call_id": delivery.tool_call_id,
         "reason": reason,
@@ -261,19 +266,22 @@ class WakeupDeliveryCoordinator:
     async def on_tasks_terminal(self, task_ids: Collection[str]) -> list[str]:
         batch_ids = await self._queue.list_batch_ids_for_tasks(task_ids)
         for batch_id in batch_ids:
-            await self.evaluate_batch(batch_id)
+            await self.evaluate_batch(batch_id, task_ids=task_ids)
         return batch_ids
 
-    async def evaluate_batch(self, batch_id: str) -> list[str]:
-        """Evaluate one batch and drive wakeup delivery if ``submitted`` and ``done``."""
+    async def evaluate_batch(self, batch_id: str, *, task_ids: Collection[str] | None = None) -> list[str]:
+        """Deliver available media results and the settled batch through the same session state machine."""
         async with self._session_factory() as db:
             deliveries = await WakeupDeliveryRepository(db).list_by_batch(batch_id)
         outcomes: list[str] = []
         for delivery in deliveries:
             if delivery.status != "pending":
                 continue
-            batch = await self._load_batch_if_ready(delivery)
+            batch = await self._load_submitted_batch(delivery)
             if batch is None:
+                continue
+            if not batch.done:
+                outcomes.extend(await self._deliver_ready_members(delivery, batch, task_ids=task_ids))
                 continue
             assert batch.terminal_payload is not None
             outcome = await self._deliver_pending(
@@ -282,6 +290,47 @@ class WakeupDeliveryCoordinator:
                 batch_read_model=batch.model_dump(mode="json"),
             )
             outcomes.append(outcome)
+        return outcomes
+
+    async def _deliver_ready_members(
+        self, parent: WakeupDeliveryRecord, batch: GenerationBatchReadModel, *, task_ids: Collection[str] | None = None
+    ) -> list[str]:
+        if batch.operation not in _ROLLING_MEDIA_OPERATIONS or not batch.counts.succeeded:
+            return []
+        outcomes: list[str] = []
+        for member in batch.members:
+            if member.status != "succeeded" or not member.task_id or member.deduped:
+                continue
+            if task_ids is not None and member.task_id not in task_ids:
+                continue
+            payload = {
+                "kind": "generation_progress",
+                "operation": batch.operation,
+                "batch_id": batch.batch_id,
+                "unit_id": member.unit_id,
+                "task_id": member.task_id,
+                "done": False,
+            }
+            async with self._session_locks.lock_for(parent.origin_session_id), self._session_factory() as db:
+                repo = WakeupDeliveryRepository(db)
+                current_parent = await repo.get(parent.delivery_id)
+                if current_parent is None or current_parent.status != "pending":
+                    break
+                delivery_id = f"{parent.delivery_id}:{member.task_id}"
+                progress = await repo.get(delivery_id)
+                if progress is None:
+                    progress = await repo.create(
+                        delivery_id=delivery_id,
+                        origin_session_id=parent.origin_session_id,
+                        project_name=parent.project_name,
+                        user_id=parent.user_id,
+                        tool_call_id=parent.tool_call_id,
+                        source_kind="generation_progress",
+                        operation=batch.operation,
+                        terminal_payload=payload,
+                    )
+            if progress.status == "pending":
+                outcomes.append(await self._deliver_pending(progress, terminal_payload=payload, batch_read_model=None))
         return outcomes
 
     async def on_delegated_task_terminal(
@@ -366,8 +415,11 @@ class WakeupDeliveryCoordinator:
                     return "suppressed"
 
         if delivery.source_kind == "generation_batch":
-            batch = await self._load_batch_if_ready(delivery, recover_stranded=True, is_startup=is_startup)
+            batch = await self._load_submitted_batch(delivery, recover_stranded=True, is_startup=is_startup)
             if batch is None:
+                return "skipped"
+            if not batch.done:
+                await self._deliver_ready_members(delivery, batch)
                 return "skipped"
             assert batch.terminal_payload is not None
             return await self._deliver_pending(
@@ -433,7 +485,7 @@ class WakeupDeliveryCoordinator:
 
             terminal_payload = fresh.terminal_payload
             if terminal_payload is None and fresh.source_kind == "generation_batch":
-                batch = await self._load_batch_if_ready(fresh)
+                batch = await self._load_submitted_batch(fresh)
                 if batch is not None and batch.terminal_payload is not None:
                     terminal_payload = batch.terminal_payload.model_dump(mode="json")
             if terminal_payload is None:
@@ -483,7 +535,7 @@ class WakeupDeliveryCoordinator:
             return "project_mismatch"
         return None
 
-    async def _load_batch_if_ready(
+    async def _load_submitted_batch(
         self,
         delivery: WakeupDeliveryRecord,
         *,
@@ -528,7 +580,7 @@ class WakeupDeliveryCoordinator:
                         user_id=delivery.user_id,
                         resolver=resolver,
                     )
-        if batch.submission_state != "submitted" or not batch.done or batch.terminal_payload is None:
+        if batch.submission_state != "submitted":
             return None
         return batch
 
@@ -541,9 +593,16 @@ class WakeupDeliveryCoordinator:
     ) -> str:
         async with self._session_locks.lock_for(delivery.origin_session_id):
             async with self._session_factory() as db:
-                fresh = await WakeupDeliveryRepository(db).get(delivery.delivery_id)
-            if fresh is None or fresh.status != "pending":
-                return "skipped"
+                repo = WakeupDeliveryRepository(db)
+                fresh = await repo.get(delivery.delivery_id)
+                if fresh is None or fresh.status != "pending":
+                    return "skipped"
+                if fresh.source_kind == "generation_progress":
+                    parent_id, _, _ = fresh.delivery_id.partition(":")
+                    parent = await repo.get(parent_id)
+                    if parent is None or parent.status != "pending":
+                        await repo.mark_suppressed(fresh.delivery_id, reason="generation_batch_no_longer_pending")
+                        return "suppressed"
 
             ineligible_reason = await self._check_session_ineligible(fresh)
             if ineligible_reason is not None:
@@ -563,6 +622,7 @@ class WakeupDeliveryCoordinator:
             if not claimed:
                 return "skipped"
 
+            batch_id = terminal_payload["batch_id"] if fresh.source_kind == "generation_progress" else fresh.batch_id
             envelope = WakeupDeliveryEnvelope(
                 delivery_id=fresh.delivery_id,
                 origin_session_id=fresh.origin_session_id,
@@ -570,7 +630,7 @@ class WakeupDeliveryCoordinator:
                 user_id=fresh.user_id,
                 tool_call_id=fresh.tool_call_id,
                 source_kind=fresh.source_kind,
-                batch_id=fresh.batch_id,
+                batch_id=batch_id,
                 delegated_session_id=fresh.delegated_session_id,
                 operation=fresh.operation,
                 terminal_payload=terminal_payload,
@@ -578,7 +638,7 @@ class WakeupDeliveryCoordinator:
                 summary_text=format_wakeup_summary(
                     source_kind=fresh.source_kind,
                     operation=fresh.operation,
-                    batch_id=fresh.batch_id,
+                    batch_id=batch_id,
                     delegated_session_id=fresh.delegated_session_id,
                     terminal_payload=terminal_payload,
                 ),

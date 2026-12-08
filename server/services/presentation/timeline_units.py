@@ -78,6 +78,7 @@ def unit_material_and_basis(presented: MaterializedPresentation) -> tuple[UnitMa
         video_duration_us=video.duration_microseconds,
         source_gain=video.gain,
         subtitles=_cues(presented),
+        subtitles_recorded=presentation.timing == "recorded",
         narration_path=narration.media.artifact_path if narration is not None else None,
         narration_duration_us=narration.duration_microseconds if narration is not None else None,
     )

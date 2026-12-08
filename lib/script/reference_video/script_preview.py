@@ -74,10 +74,13 @@ def derive_utterances(text: str) -> tuple[list[Utterance], list[dict[str, Any]]]
         for part in parts:
             if isinstance(part, str):
                 continue
-            if part.speaker:
-                utterances.append(Utterance(kind="dialogue", speaker=part.speaker, text=part.text))
-            else:
-                utterances.append(Utterance(kind="voiceover", text=part.text))
+            utterances.append(
+                Utterance(
+                    kind="voiceover" if part.post_production else "dialogue",
+                    speaker=part.speaker or None,
+                    text=part.text,
+                )
+            )
         rest = speech_line_description(parts)
         if rest.count("{") != rest.count("}"):
             warnings.append(_warning(WARN_UNCLOSED_BRACE, line=index, excerpt=line.strip()[:_EXCERPT_LEN]))
@@ -151,7 +154,7 @@ def derive_voice_bindings(
     seen: list[str] = []
     for entry in utterances:
         speaker = asset_name_comparison_key(entry.speaker or "")
-        if speaker and speaker not in seen:
+        if entry.kind == "dialogue" and speaker and speaker not in seen:
             seen.append(speaker)
 
     registered: list[str] = []
@@ -163,7 +166,7 @@ def derive_voice_bindings(
 
     audio_speakers: list[str] = []
     if settings.is_silent:
-        if any(entry.speaker for entry in utterances):
+        if seen:
             if not settings.requested_generate_audio:
                 warnings.append(_warning(WARN_SILENT_EPISODE))
             else:

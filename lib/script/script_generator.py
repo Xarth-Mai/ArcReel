@@ -1973,7 +1973,7 @@ class ScriptGenerator:
         return accepted, failures
 
     def _reference_dialogue_fits_a_bucket(self, unit: dict, facts: PlanningVideoFacts) -> bool:
-        speaker_count = len(dialogue_speakers(unit["text"]))
+        speaker_count = len(dialogue_speakers(unit["text"], native_only=True))
         for bucket, capability in facts.by_bucket.items():
             if not isinstance(capability, VideoRequestFacts):
                 continue

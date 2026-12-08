@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from lib.artifacts.generation_input import (
     InputObservation,
+    StoryboardImageInput,
     asset_sheet_input,
     grid_references,
     project_input_observation,
@@ -204,16 +205,18 @@ def check_storyboard_image_limit(
     limit: tuple[int | None, str],
     planned_ids: Set[str] = frozenset(),
     observation: InputObservation | None = None,
+    assembled: StoryboardImageInput | None = None,
 ) -> int:
     """检查预计携带的参考图并返回预计参考图数量；``planned_ids`` 包含在途和本批已放行的分镜。"""
     maximum, model = limit
-    assembled = storyboard_image_input(
-        project,
-        script,
-        episode=episode,
-        resource_id=resource_id,
-        observation=observation if observation is not None else project_input_observation(project_path),
-    )
+    if assembled is None:
+        assembled = storyboard_image_input(
+            project,
+            script,
+            episode=episode,
+            resource_id=resource_id,
+            observation=observation if observation is not None else project_input_observation(project_path),
+        )
     visuals = [ref.visual for ref in assembled.references]
     if planned_ids and not any(ref.role == PREVIOUS_STORYBOARD_ROLE for ref in visuals):
         segment_board = segment_storyboards_enabled(project)

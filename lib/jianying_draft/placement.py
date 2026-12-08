@@ -51,6 +51,7 @@ class UnitMaterial:
     subtitles: tuple[UnitCue, ...]
     narration_path: str | None = None
     narration_duration_us: int | None = None
+    subtitles_recorded: bool = False
 
     @property
     def subtitles_follow_narration(self) -> bool:
@@ -167,7 +168,7 @@ def _clip_subtitles(clip: PlacedClip, unit: UnitMaterial, *, carries: bool) -> l
     for cue in unit.subtitles:
         start = max(cue.start_us, clip.source_in_us)
         end = min(cue.end_us, clip.source_out_us)
-        if end > start:
+        if end > start and (not unit.subtitles_recorded or (start, end) == (cue.start_us, cue.end_us)):
             placed.append(PlacedSubtitle(clip.start_us + start - clip.source_in_us, end - start, cue.text))
     return placed
 

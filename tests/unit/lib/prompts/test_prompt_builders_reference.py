@@ -78,6 +78,8 @@ def test_director_grouping_uses_real_performance_time_and_state_references():
         director_plan="D1 先失重然后落地。D2 被抱起，腕上的饰物仍未摘下。",
         supported_durations=[4, 8, 12],
         max_prompt_chars=6400,
+        storyboard_reference_limit=8,
+        reference_audio_budget="up to 15s in total; available voice references: @[甲]=7.350s, @[乙]=7.850s.",
     )
 
     assert "D1 先失重然后落地。D2 被抱起，腕上的饰物仍未摘下。" in prompt
@@ -86,6 +88,10 @@ def test_director_grouping_uses_real_performance_time_and_state_references():
     assert "保留人物身份依据" in prompt
     assert "6400 character ceiling" in prompt
     assert "4160 character writing budget per unit" in prompt
+    assert "at most 8 attached images" in prompt
+    assert "Reserve one for the preceding board" in prompt
+    assert "up to 15s in total" in prompt
+    assert "@[甲]=7.350s" in prompt
 
 
 def _prompt_authoring_prompt(**overrides) -> str:

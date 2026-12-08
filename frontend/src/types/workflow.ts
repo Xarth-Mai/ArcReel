@@ -274,9 +274,12 @@ export interface WorkflowPlan {
   problems: WorkflowProblem[];
   next_action: WorkflowNextAction;
   next_alternatives: WorkflowNextAction[];
+  ready_actions?: WorkflowNextAction[];
+  ready_narration_ids?: string[];
 }
 
 export interface WorkflowPlanRequest {
+  rolling?: boolean;
   episode_id?: number | null;
   confirmed_request_durations?: Record<string, number>;
 }

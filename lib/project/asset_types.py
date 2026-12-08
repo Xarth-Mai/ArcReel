@@ -87,9 +87,16 @@ ASSET_SPECS: dict[str, AssetSpec] = {
         namespace_priority=0,
         reference_list_fields=("characters_in_segment", "characters_in_scene", "characters_in_shot"),
         original_image_fields=("reference_image",),
-        extra_string_fields=("voice_style", "reference_image", "reference_audio", "voice_notice_dismissed_at"),
+        extra_string_fields=(
+            "voice_style",
+            "reference_image",
+            "reference_audio",
+            "voice_notice_dismissed_at",
+            "tts_backend",
+            "tts_voice",
+        ),
         extra_list_fields=(ALIASES_FIELD,),
-        agent_editable_extra_fields=("voice_style", ALIASES_FIELD),
+        agent_editable_extra_fields=("voice_style", "tts_backend", "tts_voice", ALIASES_FIELD),
         supports_derivatives=True,
     ),
     "scene": AssetSpec(

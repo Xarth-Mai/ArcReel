@@ -294,7 +294,7 @@ def _sample_wav(level: int) -> bytes:
 
 
 @pytest.mark.parametrize("whole_provider", [False, True], ids=["model", "provider"])
-async def test_deleted_tts_override_inherits_and_synthesizes_again(
+async def test_deleted_tts_model_requires_explicit_character_rebinding(
     model_refs_client, model_refs_pm, db_factory, monkeypatch, whole_provider
 ):
     manager = model_refs_pm
@@ -304,6 +304,10 @@ async def test_deleted_tts_override_inherits_and_synthesizes_again(
     await _set_globals(db_factory, backend)
     manager.create_project("demo")
     manager.create_project_metadata("demo", narration={"narration_delivery": "use_tts"})
+    manager.add_character("demo", "Alice", "Heroine")
+    manager.update_project_locked(
+        "demo", lambda p: p["characters"]["Alice"].update(tts_backend=backend, tts_voice="voice-clone")
+    )
     script = {
         "episode": 1,
         "title": "旁白",
@@ -315,6 +319,7 @@ async def test_deleted_tts_override_inherits_and_synthesizes_again(
                 "segment_id": "E1S01",
                 "duration_seconds": 4,
                 "novel_text": "一路向前。",
+                "narration_speaker": "Alice",
                 "characters_in_segment": [],
                 "image_prompt": None,
                 "video_prompt": None,
@@ -367,22 +372,9 @@ async def test_deleted_tts_override_inherits_and_synthesizes_again(
         await session.commit()
     key = ArtifactKey.episode_audio(1, "E1S01")
     assert ArtifactCurrencyResolver(root).compare(key, artifact_path=relative).status is ArtifactStatus.CURRENT
-    with respx.mock as upstream:
-        upstream.post("https://api.minimaxi.com/v1/t2a_v2").mock(
-            return_value=httpx.Response(
-                200, json={"base_resp": {"status_code": 0}, "data": {"audio": _sample_wav(2).hex()}}
-            )
-        )
+    with respx.mock as upstream, pytest.raises(ValueError, match="custom model not found"):
         await execute_tts_task("demo", "E1S01", payload)
-    assert (root / relative).read_bytes() == _sample_wav(2)
+    assert not upstream.calls
+    assert (root / relative).read_bytes() == _sample_wav(1)
     history = VersionManager(root).get_versions("audio", "E1S01")
-    first, second = history["versions"]
-    assert history["current_version"] == second["version"]
-    assert (root / first["file"]).read_bytes() == _sample_wav(1)
-    assert (second["tts_provider_id"], second["tts_model_id"], second["tts_voice"], second["tts_speed"]) == (
-        "minimax",
-        "speech-2.8-hd",
-        "male-qn-qingse",
-        None,
-    )
-    assert second["tts_actual_duration_seconds"] == pytest.approx(1.0)
+    assert len(history["versions"]) == 1

@@ -272,7 +272,9 @@ async def test_planner_uses_shared_admission_and_never_reads_the_real_task_singl
     assert next(step for step in first.steps if step.id == "video").admission["decision"] == "admitted"
 
 
-async def test_reference_plan_selects_targets_from_the_real_artifact_manifest(tmp_path: Path, db_factory) -> None:
+async def test_reference_plan_selects_targets_from_the_real_artifact_manifest(
+    tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """真实计划只对缺视频且不在生成中的 unit 做准入；读清单与产物不占用事件循环。"""
     pm = ProjectManager(tmp_path / "projects")
     pm.create_project("demo")
@@ -320,6 +322,21 @@ async def test_reference_plan_selects_targets_from_the_real_artifact_manifest(tm
     assert video.admission["selection"] == "missing_only"
     assert [unit["unit_id"] for unit in video.admission["units"]] == ["E1U1"]
     assert [(item.unit_id, item.task_id) for item in video.tasks] == [("E1U2", task["task_id"])]
+
+    async def _admit(**kwargs: Any) -> BatchAdmission:
+        return BatchAdmission(
+            operation=kwargs["operation"],
+            selection=kwargs["selection"],
+            tickets=tuple(UnitAdmissionTicket(unit["unit_id"]) for unit in kwargs["units"]),
+        )
+
+    monkeypatch.setattr(workflow_planner, "admit_reference_video_batch", _admit)
+    rolling = await workflow_planner.WorkflowPlanner(pm).get_plan(
+        "demo", WorkflowPlanRequest(rolling=True), queue=queue, config_resolver=ConfigResolver(db_factory)
+    )
+    assert rolling.next_action.type == "wait_for_task"
+    assert [(a.type, a.requested_ids) for a in rolling.ready_actions] == [("generate_videos", ["E1U1"])]
+    assert rolling.ready_actions[0].args["ready_only"] is True
 
 
 async def test_active_task_and_provider_checkpoint_are_reported_as_separate_axes(

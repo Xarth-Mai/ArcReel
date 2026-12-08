@@ -82,7 +82,17 @@ def is_typed_media_resource(resource_type: str) -> bool:
 
 
 def read_audio_target(record: Mapping[str, Any]) -> AudioVersionTarget:
-    return validate_audio_target(record, lambda text, _: build_narration_audio_basis_from_canonical_text(text))
+    speaker = record.get("tts_speaker")
+    if speaker is None:
+        return validate_audio_target(record, lambda text, _: build_narration_audio_basis_from_canonical_text(text))
+    if not isinstance(speaker, str) or not speaker.strip():
+        raise ValueError("invalid TTS speaker")
+    return validate_audio_target(
+        record,
+        lambda text, settings: build_narration_audio_basis_from_canonical_text(
+            text, speaker=speaker, settings=settings
+        ),
+    )
 
 
 def validate_audio_target(

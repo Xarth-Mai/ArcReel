@@ -9,13 +9,14 @@
 ```text
 mcp__arcreel__get_workflow_plan({
   "episode_id": X,                               // 可选：目标集的集 ID
+  "rolling": true,                               // 可选：返回本集可独立推进的动作
   "confirmed_request_durations": {"E1U1": 8}    // 可选：用户已确认的逐视频单元申请档位
 })
 ```
 
-两个字段仅对本次查询生效，服务端不持久化；重查时必须原样带上仍然有效的选择。旁白交付方式由服务端从项目设置读取，不在查询入参中传递。
+这些字段仅对本次查询生效，服务端不持久化；重查时必须原样带上仍然有效的选择。旁白交付方式由服务端从项目设置读取，不在查询入参中传递。
 
-调用时机：进入工作流、用户询问进度或要求继续、以及**每次推进或变更状态的工具或子智能体完成后（不含 `get_workflow_plan` 查询本身）**。不得用本地目录探测或对话记忆覆盖服务端计划结论。
+进入工作流、用户询问进度，或一次状态变化需要解锁下游时读取。滚动模式中，先用同一份计划完成彼此独立的授权提交，随后在产物完成、阻断修复或关键修订后重查。无需在两个独立提交之间反复读取。不得用本地目录探测或对话记忆覆盖服务端计划结论。
 
 ## 点名操作与推进下一步
 
@@ -40,6 +41,8 @@ mcp__arcreel__get_workflow_plan({
 | `status.target` | 目标集定位：`episode`（集 ID）、`script`（相对项目根路径 `scripts/episode_{id}.json`）、`script_filename`（裸文件名 `episode_{id}.json`，供 MCP 工具 `script` 参数使用）、`source` |
 | `next_action` | 建议下一步（`type`、`args`、`requested_ids`）；`requested_ids` 为 `[]` 时省略工具 ID 参数，绝不原样传空数组 |
 | `next_alternatives[]` | 分岔备选动作 |
+| `ready_actions[]` | 滚动查询中可独立执行的操作。保留原有交互建议及在途句柄 |
+| `ready_narration_ids[]` | 当前缺少成品且没有同一在途任务的 TTS 单元。传给 `generate_narration_audio`，并用 `reuse_existing: true` |
 
 `blockers` 非空时说明阻断原因并暂停制作（升级失败时可按「数据升级失败：修复后重试」先用受控修复通道工具修好违约项，再调用 `retry_project_migration`）。`next_action.type == "none"` 且 `edit` 步骤为 `completed` 表示查询范围内每集均至少有一条剪辑时间线，工作流已完成；其余无阻断的 `none` 情况如实报告 `status.issues` 与 `status.content`。
 
@@ -74,7 +77,7 @@ mcp__arcreel__get_workflow_plan({
 | `patch_episode_script` | 直接用 `next_action.args` 提供的 `base_revision` 与逐条 `problems` 调用一次 `mcp__arcreel__patch_episode_script` 批量修正 |
 | `confirm_request_duration` | 按 `admission.confirmation.tiers[]` 展示涉及单元与费用，获确认后带 `confirmed_request_durations` 重查计划与提交生成 |
 | `generate_videos` | 调用 `mcp__arcreel__generate_videos`（见 [generate-video](../../generate-video/SKILL.md)） |
-| `wait_for_task` | 有在途任务，不入队新任务；等待后复查计划（外部 MCP 按 `poll_after_seconds` 轮询至多 `max_poll_attempts` 次） |
+| `wait_for_task` | 有在途任务；先推进本集或授权窗口中其他集的 ready_actions，再等待依赖并复查（外部 MCP 按 `poll_after_seconds` 轮询至多 `max_poll_attempts` 次） |
 | `create_edit_timeline` | TTS 项目若缺旁白先补齐，再调用 `mcp__arcreel__manage_timeline({"action": "create", "from": "script", "episode": <args.episode_id>, "name": "完整版"})`，随后按 [edit-video](../../edit-video/SKILL.md) 剪辑 |
 | `retry_project_migration` | 按「数据升级失败：修复后重试」修复后调用 `mcp__arcreel__retry_project_migration` |
 | `none` | `blockers` 非空时停止并报告；`edit` 为 `completed` 时流程完成；其余报告 `status.issues` 与 `status.content` |

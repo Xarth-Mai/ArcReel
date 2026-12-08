@@ -139,10 +139,8 @@ class TestScriptModels:
         with pytest.raises(ValidationError):
             Utterance(kind="dialogue", speaker="   ", text="空白说话人")
 
-    def test_utterance_voiceover_rejects_speaker(self):
-        """kind ⇄ speaker：voiceover 不得带 speaker。"""
-        with pytest.raises(ValidationError):
-            Utterance(kind="voiceover", speaker="王", text="画外音不该有说话人")
+    def test_utterance_voiceover_retains_speaker(self):
+        assert Utterance(kind="voiceover", speaker="王", text="我记得那一天。").speaker == "王"
 
     def test_utterance_voiceover_blank_speaker_normalized_to_none(self):
         """voiceover 的空白 speaker 归一为 None（既可写 null 也可写 ""）。"""

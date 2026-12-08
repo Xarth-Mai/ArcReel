@@ -100,12 +100,32 @@ def test_ready_episode_allows_independent_unit_while_missing_board_is_reported()
         detail="storyboard",
         action=GenerationAction.GENERATE_DEPENDENCY,
     )
-    partial = replace(_admission(ready, missing), defer_missing_dependencies=True)
+    partial = replace(_admission(ready, missing), defer_unit_failures=True)
     assert partial.admitted
     assert partial.refused_tickets == (missing,)
     assert partial.withheld_problem_for(ready) is None
     assert not replace(partial, tickets=(missing,)).admitted
-    assert not replace(partial, tickets=(ready, missing, _confirmation_ticket("E1U3", request=8))).admitted
+
+
+def test_rolling_quote_and_admission_exclude_invalid_and_unconfirmed_targets():
+    ready = UnitAdmissionTicket("E1U1", request_cost={"amount": 0.1, "currency": "CNY"})
+    invalid = refused_ticket("E1U2", code="video_prompt_too_long", detail="prompt", action=GenerationAction.FIX_INPUT)
+    confirmation = _confirmation_ticket("E1U3", request=8)
+    admission = replace(_admission(ready, invalid, confirmation), defer_unit_failures=True)
+    assert admission.admitted
+    assert admission.refused_tickets == (invalid, confirmation)
+    options = admission.to_payload()["confirmation"]
+    assert isinstance(options, dict)
+    assert options["tiers"][0]["unit_ids"] == ["E1U3"]
+    quote = quote_sheet(admission)
+    assert quote.submittable
+    assert quote.estimated_total == {"CNY": 0.1}
+    assert quote.confirmed_request_durations == {}
+
+    provider = refused_ticket(
+        "E1U4", code="video_default_model_not_set", detail="model", action=GenerationAction.CONFIGURE_DEFAULT_MODEL
+    )
+    assert not replace(admission, tickets=(*admission.tickets, provider)).admitted
 
 
 def test_a_real_blocker_outranks_pending_consent():

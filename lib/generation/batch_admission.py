@@ -145,10 +145,10 @@ class BatchAdmission:
     operation: str
     selection: GenerationSelectionMode
     tickets: tuple[UnitAdmissionTicket, ...]
-    defer_missing_dependencies: bool = False
+    defer_unit_failures: bool = False
 
     def _holding_tickets(self) -> list[UnitAdmissionTicket]:
-        can_defer = self.defer_missing_dependencies and any(ticket.admitted for ticket in self.tickets)
+        can_defer = self.defer_unit_failures and any(ticket.admitted for ticket in self.tickets)
         return [
             ticket
             for ticket in self.tickets
@@ -157,7 +157,14 @@ class BatchAdmission:
                 can_defer
                 and all(
                     problem.code == PROMPT_PENDING_CODE
-                    or problem.action in {GenerationAction.GENERATE_DEPENDENCY, GenerationAction.WAIT_FOR_TASK}
+                    or problem.action
+                    in {
+                        GenerationAction.GENERATE_DEPENDENCY,
+                        GenerationAction.WAIT_FOR_TASK,
+                        GenerationAction.FIX_INPUT,
+                        GenerationAction.REPLAN_UNIT,
+                        GenerationAction.CONFIRM_REQUEST_DURATION,
+                    }
                     for problem in ticket.batch_problems
                 )
             )
@@ -240,8 +247,9 @@ class BatchAdmission:
 
         total: dict[str, float] = {}
         unpriced = 0
+        rolling_admitted = self.defer_unit_failures and self.admitted
         for ticket in self.tickets:
-            if ticket.reference_limit_exceeded:
+            if ticket.reference_limit_exceeded or (rolling_admitted and not ticket.admitted):
                 continue
             amount = _cost_amount(ticket.request_cost)
             currency = _cost_currency(ticket.request_cost)
@@ -315,14 +323,19 @@ class BatchAdmission:
             if withheld is not None:
                 payload["problems"] = [withheld.model_dump(mode="json")]
             units.append(payload)
+        decision = self.decision
+        tiers = (
+            self.confirmation_tiers()
+            if decision is BatchAdmissionDecision.CONFIRMATION_REQUIRED
+            or (self.defer_unit_failures and decision is BatchAdmissionDecision.ADMITTED)
+            else ()
+        )
         return {
-            "decision": self.decision.value,
+            "decision": decision.value,
             "operation": self.operation,
             "selection": self.selection.value,
             "units": units,
-            "confirmation": {"tiers": [tier.to_payload() for tier in self.confirmation_tiers()]}
-            if self.decision is BatchAdmissionDecision.CONFIRMATION_REQUIRED
-            else None,
+            "confirmation": {"tiers": [tier.to_payload() for tier in tiers]} if tiers else None,
         }
 
 

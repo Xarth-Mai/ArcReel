@@ -208,10 +208,10 @@ class RecordedSpeechTiming:
         timing: list[tuple[int, int]] = []
         for start, end, word in self.words:
             text = letters(word)
-            if start >= boundary_microseconds:
+            if end > boundary_microseconds:
                 continue
             recognized.append(text)
-            timing.extend([(start, min(end, boundary_microseconds))] * len(text))
+            timing.extend([(start, end)] * len(text))
         intended = [letters(utterance.text) for utterance in utterances]
         matches = {
             planned + offset: heard + offset
@@ -225,7 +225,7 @@ class RecordedSpeechTiming:
         for utterance, text in zip(utterances, intended, strict=True):
             positions = [matches[index] for index in range(offset, offset + len(text)) if index in matches]
             offset += len(text)
-            if not positions or len(positions) < math.ceil(len(text) * 0.8):
+            if not positions or len(positions) != len(text) or positions[-1] - positions[0] + 1 != len(positions):
                 continue
             start, end = timing[positions[0]][0], timing[positions[-1]][1]
             if cues:

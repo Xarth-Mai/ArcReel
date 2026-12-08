@@ -19,14 +19,11 @@ from lib.artifacts.artifact_activation import (
     active_artifact_currency_resolver,
     resolve_artifact_episode,
 )
-from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.generation.generation_queue_client import TaskSpec
 from lib.generation.generation_result import (
     GenerationAction,
-    GenerationCandidate,
     GenerationProblem,
-    GenerationProblemCode,
     GenerationResultBuilder,
     GenerationSelection,
     normalize_requested_ids,
@@ -38,11 +35,11 @@ from lib.infra.api_errors import UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.resource_paths import resource_relative_path
 from lib.script.script_editor import resolve_items
-from lib.script.script_models import get_generated_assets, resolve_content_mode
+from lib.script.script_models import resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton
 from lib.speech.narration_config import NarrationConfigError, tts_group_fields
-from lib.speech.narration_delivery import canonical_narration_text
-from lib.speech.speech_composition import SpeechAdmission, SpeechMode, admit_script_unit
+from lib.speech.narration_delivery import character_tts_settings
+from lib.speech.speech_composition import admit_script_unit
 from server.media_tools.context import (
     GenerationToolValue,
     RequestedIds,
@@ -50,8 +47,8 @@ from server.media_tools.context import (
     generation_batch_submission_outcome,
     generation_result_outcome,
     tool_error,
-    tool_problem,
 )
+from server.services.admission.narration import narration_candidates
 from server.tool_runtime import (
     CallerContext,
     ProjectScope,
@@ -64,84 +61,14 @@ from server.tool_runtime import (
 
 _OPERATION = "generate_narration_audio"
 
-_NARRATION_CONFIG_DETAILS = {
-    "narration_delivery_post_production": (
-        "项目的旁白交付方式是后期配音，ArcReel 不为它生成旁白配音；用户要 TTS 配音时请其在项目设置里改为 TTS 配音"
-    ),
-    "narration_tts_model_required": "项目选了 TTS 配音但没有 TTS 模型，请用户在项目设置里选择 TTS 模型",
-    "narration_tts_voice_required": "项目选了 TTS 配音但没有旁白音色，请用户在项目设置里填写音色",
-    "narration_tts_speed_invalid": "项目的配音语速无效，请用户在项目设置里改正或清空",
-}
-
-
-def _tts_admission_problem(admission: SpeechAdmission) -> GenerationProblem | None:
-    """Classify why one unit cannot receive narrator TTS, if it cannot."""
-
-    if not admission.allowed:
-        first = admission.problems[0]
-        return GenerationProblem(
-            code=first.code.value,
-            detail=f"unit {admission.unit_id} 发声准入未通过：{first.reason.value}",
-            action=(
-                GenerationAction.REPLAN_UNIT if first.action.value == "replan_unit" else GenerationAction.FIX_INPUT
-            ),
-            params={"speech_action": first.action.value},
-        )
-    if admission.mode is not SpeechMode.NARRATOR_VOICEOVER:
-        return GenerationProblem(
-            code="tts_not_applicable",
-            detail=f"unit {admission.unit_id} 的发声不属于叙述旁白，不产出 TTS",
-            action=GenerationAction.NONE,
-        )
-    if not canonical_narration_text(admission.preparation):
-        return GenerationProblem(
-            code=GenerationProblemCode.UNIT_REQUEST_INVALID,
-            detail=f"unit {admission.unit_id} 没有可合成的旁白文本",
-            action=GenerationAction.FIX_INPUT,
-        )
-    return None
-
-
-def _candidates(
-    items: list[dict[str, Any]],
-    id_field: str,
-    kind: str,
-    *,
-    episode: int,
-    resolver: ArtifactCurrencyResolver,
-    explicit: bool,
-) -> tuple[list[GenerationCandidate], dict[str, GenerationProblem]]:
-    """Build the addressable TTS units plus the reasons some cannot be generated.
-
-    Units whose speech is not narrator-owned are candidates only when the caller
-    named them: a missing-only sweep must not present them as gaps.
-    """
-
-    candidates: list[GenerationCandidate] = []
-    problems: dict[str, GenerationProblem] = {}
-    for item in items:
-        resource_id = item.get(id_field)
-        if not isinstance(resource_id, str) or not resource_id:
-            continue
-        problem = _tts_admission_problem(admit_script_unit(kind, item))
-        if problem is not None:
-            if not explicit:
-                continue
-            problems[resource_id] = problem
-        candidates.append(
-            GenerationCandidate(
-                unit_id=resource_id,
-                artifact_key=ArtifactKey.episode_audio(episode, resource_id),
-                artifact_path=get_generated_assets(item).get("narration_audio"),
-            )
-        )
-    return candidates, problems
-
 
 class GenerateNarrationAudioRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     script: ScriptFilename = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
+    reuse_existing: bool = Field(
+        default=False, strict=True, description="When naming units, keep existing usable assets."
+    )
     segment_ids: RequestedIds | SkipJsonSchema[None] = Field(
         default=None,
         description="当前剧本骨架的单元 ID 列表；省略则只选缺旁白配音的 narrator 单元",
@@ -165,14 +92,6 @@ async def generate_narration_audio(
             )
 
         script, project = await run_sync_transaction(load_inputs)
-        try:
-            settings = await services.capabilities.resolve_tts_synthesis_settings(project)
-        except NarrationConfigError as exc:
-            return tool_problem(_NARRATION_CONFIG_DETAILS[exc.code], code=exc.code)
-        except ModelNotInCatalogError as exc:
-            return ToolOutcome(problem=model_not_in_catalog_problem(exc))
-        except UnprocessableError as exc:
-            return tool_problem(i18n_message(exc.key, "zh", **exc.params), code=exc.key)
         content_mode = resolve_content_mode(script, project)
         ensure_route_skeleton(script, content_mode, project.get("generation_mode"))
         items, id_field, kind = resolve_items(script)
@@ -191,17 +110,17 @@ async def generate_narration_audio(
             resolver = active_artifact_currency_resolver(
                 services.projects.get_project_path(scope.project_name), project
             )
-            candidates, admission_problems = _candidates(
+            candidates, admission_problems = narration_candidates(
                 items,
                 id_field,
                 kind,
                 episode=episode,
-                resolver=resolver,
                 explicit=segment_ids is not None,
             )
             selection = select_generation_targets(
                 candidates=candidates,
                 requested_ids=segment_ids,
+                reuse_existing=request.value.reuse_existing,
                 resolver=resolver,
             )
             return resolver, selection, admission_problems
@@ -210,8 +129,31 @@ async def generate_narration_audio(
         builder = GenerationResultBuilder.from_selection(_OPERATION, selection)
 
         targets = []
+        settings_by_id = {}
+        items_by_id = {item.get(id_field): item for item in items}
         for state in selection.targets:
             problem = admission_problems.get(state.unit_id)
+            if problem is None:
+                try:
+                    preparation = admit_script_unit(kind, items_by_id[state.unit_id]).preparation
+                    frozen = character_tts_settings(project, preparation)
+                    settings_by_id[state.unit_id] = await services.capabilities.resolve_tts_synthesis_settings(
+                        {**project, **tts_group_fields(frozen)}
+                    )
+                except NarrationConfigError as exc:
+                    problem = GenerationProblem(
+                        code=exc.code,
+                        detail=i18n_message(exc.code, "zh"),
+                        action=GenerationAction.FIX_INPUT,
+                    )
+                except ModelNotInCatalogError as exc:
+                    return ToolOutcome(problem=model_not_in_catalog_problem(exc))
+                except UnprocessableError as exc:
+                    problem = GenerationProblem(
+                        code=exc.key,
+                        detail=i18n_message(exc.key, "zh", **exc.params),
+                        action=GenerationAction.FIX_INPUT,
+                    )
             if problem is not None:
                 builder.block(
                     state.unit_id,
@@ -230,7 +172,7 @@ async def generate_narration_audio(
                 media_type="audio",
                 resource_id=state.unit_id,
                 prompt=None,
-                extra_payload={"tts_settings": tts_group_fields(settings)},
+                extra_payload={"tts_settings": tts_group_fields(settings_by_id[state.unit_id])},
                 script_file=script_filename,
                 unit_id=state.unit_id,
                 source=caller.source,

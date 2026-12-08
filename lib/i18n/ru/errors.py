@@ -191,6 +191,7 @@ MESSAGES = {
     "narration_tts_model_invalid": "Выбранная модель TTS недоступна. Выберите модель у провайдера с поддержкой синтеза речи",
     "narration_tts_clear_conflict": "При сбросе модели озвучки очистите также голос и скорость",
     "narration_tts_voice_invalid": "Выберите голос, поддерживаемый этой моделью TTS",
+    "character_tts_binding_required": "Назначьте речь персонажу с указанной моделью TTS и голосом в его карточке",
     "narration_tts_voice_required": "Укажите голос для закадрового текста, если он озвучивается через TTS",
     "narration_tts_speed_invalid": "Скорость голоса должна быть положительным числом",
     "narration_tts_speed_out_of_range": "Выбранная модель TTS поддерживает скорость голоса от {minimum} до {maximum}, текущее значение: {speed}. Измените или очистите скорость голоса",

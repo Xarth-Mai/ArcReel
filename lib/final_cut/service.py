@@ -353,7 +353,10 @@ class FinalCutService:
         """按渲染实测的视频时长摆放旁白与字幕，片段起点因此与渲染规划的片段边界一致。"""
         measured = {
             unit_id: replace(
-                material, video_version=media[unit_id].video_version, video_duration_us=media[unit_id].duration_us
+                material,
+                video_version=media[unit_id].video_version,
+                video_duration_us=media[unit_id].duration_us,
+                subtitles=material.subtitles if material.subtitles_recorded else (),
             )
             for unit_id, material in materials.materials.items()
             if unit_id in media

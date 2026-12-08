@@ -65,6 +65,7 @@ protected: false
 {% endif %}
 
 # 切分规则
+- Build the opening around a source-backed pressure, action or choice that tells us something specific about the protagonist. A contradiction, vulnerability or risky decision can make the character memorable. For each scene, identify what changes in the plot, a relationship or the audience's knowledge. Merge repeated setup. Deliver a consequence or partial payoff for the opening promise before the episode introduces its next question. Keep the distinction between what the audience knows and what each character knows.
 - 每一集给出 title（吸引人的短标题）、hook（集尾钩子说明：为何在此处切分、给观众留下了什么悬念）、
   end_anchor（本集结尾处的原文片段，10～30 个字符，必须从下方原文中逐字摘抄、含标点，且在整段原文中唯一出现；
   本集内容 = 上一集结尾之后到该片段末尾为止的全部原文）。

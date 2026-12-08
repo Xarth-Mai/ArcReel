@@ -147,7 +147,11 @@ def render_unit_prompt(
     warnings.extend(bindings.warnings)
     unbound_audio: tuple[str, ...] = ()
     if segment_storyboards_enabled(project) and character_voice_binding(project) == "reference_audio":
-        expected = {asset_name_comparison_key(entry.speaker) for entry in utterances if entry.speaker}
+        expected = {
+            asset_name_comparison_key(entry.speaker)
+            for entry in utterances
+            if entry.kind == "dialogue" and entry.speaker
+        }
         unbound_audio = tuple(sorted(expected.difference(bindings.audio_speakers)))
 
     audio_no, audio_speaker_reference_index = _number_audio_speakers(bindings.audio_speakers, character_image_no)
@@ -397,15 +401,23 @@ def _render_segment_two(
     lines: list[str] = []
     speech = " says" if english else "说"
     for line in text.splitlines():
+        if line.lstrip().lower().startswith(("[inner monologue]", "[voice-over]")):
+            continue
         pieces: list[str | None] = []
         for part in split_speech_line(line):
             if isinstance(part, str):
                 pieces.append(render_mentions_as_subjects(part, subjects, labels=labels))
-            elif not part.speaker:
+            elif part.post_production:
                 pieces.append(None)
             elif part.speaker in characters:
                 subject = _speaker_subject(part, catalog)
-                pieces.append(f"<{labels.get(subject, subject)}>{speech} {{{part.text}}}")
+                subject_label = f"<{labels.get(subject, subject)}>"
+                if part.delivery == "native_inner_monologue":
+                    pieces.append(
+                        f"{subject_label}'s voice is heard only by the audience, lips closed: {{{part.text}}}"
+                    )
+                else:
+                    pieces.append(f"{subject_label}{speech} {{{part.text}}}")
             else:
                 pieces.append(render_mentions_as_subjects(part.raw, subjects, labels=labels))
         lines.append(_join_line_pieces(pieces))

@@ -308,7 +308,7 @@ async def test_split_reference_video_units_dry_run(fake_ctx: ToolHarness, video_
     assert "紧跟它所对应的那句动作" in prompt_text
 
 
-@pytest.mark.parametrize("failure", [None, "order", "speaker", "source_line"])
+@pytest.mark.parametrize("failure", [None, "order", "speaker", "source_line", "reference_audio"])
 async def test_segment_drama_plans_scene_coverage_before_packing(
     fake_ctx: ToolHarness, monkeypatch, video_request_facts, failure
 ) -> None:
@@ -319,6 +319,25 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
     fake_ctx.pm.project_payload.update(content_mode="drama", grid_storyboard=True)
     fake_ctx.pm.project_payload["characters"]["张三（值夜人）"] = {"description": "在村口值夜"}
     fake_ctx.pm.mirror_to_disk()
+    if failure == "reference_audio":
+        from dataclasses import replace
+
+        from server import text_generation as mod
+
+        fetch_caps = mod.fetch_reference_split_caps
+
+        async def caps_with_audio(*args, **kwargs):
+            caps = await fetch_caps(*args, **kwargs)
+            return caps._replace(
+                voice=replace(caps.voice, voice_consistency="native", max_reference_audio=3),
+                max_reference_audio_total_seconds=15.0,
+            )
+
+        monkeypatch.setattr(mod, "fetch_reference_split_caps", caps_with_audio)
+        monkeypatch.setattr(
+            mod, "resolve_reference_audio_paths", lambda *_: {"张三（值夜人）": fake_ctx.project_path / "voice.wav"}
+        )
+        monkeypatch.setattr(mod, "probe_existing_audio_duration_seconds", AsyncMock(return_value=15.1))
     path = rv_script_plan_path(fake_ctx)
     direction = {
         "arc": "从等不到人转为听见回应",
@@ -381,6 +400,9 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
     if failure:
         assert result.problem is not None
         assert not path.exists()
+        if failure == "reference_audio":
+            assert "@[张三（值夜人）]=15.100s" in second.prompt
+            assert "15.100s" in said(result)
     else:
         assert result.problem is None, result.problem
         saved = json.loads(path.read_text(encoding="utf-8"))

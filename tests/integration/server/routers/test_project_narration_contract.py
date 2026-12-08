@@ -160,6 +160,13 @@ async def test_generation_submission_rejects_invalid_tts_profile_before_enqueue(
         "demo",
         lambda project: project.update(
             episodes=[{"episode": 1, "script_file": "scripts/episode_1.json"}],
+            characters={
+                "Alice": {
+                    "description": "Heroine",
+                    "tts_backend": override["audio_backend"],
+                    "tts_voice": override["narration_voice"],
+                }
+            },
             **override,
         ),
     )
@@ -174,6 +181,7 @@ async def test_generation_submission_rejects_invalid_tts_profile_before_enqueue(
                     "segment_id": "E1S01",
                     "duration_seconds": 4,
                     "novel_text": "夜色深沉。",
+                    "narration_speaker": "Alice",
                     "characters_in_segment": [],
                     "video_prompt": None,
                     "generated_assets": {},
@@ -202,6 +210,8 @@ async def test_generation_submission_rejects_invalid_tts_profile_before_enqueue(
 
     harness = ToolHarness("demo", tmp_path, pm, config_resolver=ConfigResolver(db_factory), queue=queue)
     agent_result = await run_declared_tool("generate_narration_audio", harness, {"script": "episode_1.json"})
-    assert agent_result.problem is not None
-    assert agent_result.problem.code == expected_code
+    assert agent_result.value is not None
+    item = agent_result.value["generation_result"].items[0]
+    assert item.problem is not None
+    assert item.problem.code == expected_code
     assert (await queue.list_tasks(project_name="demo"))["total"] == 0

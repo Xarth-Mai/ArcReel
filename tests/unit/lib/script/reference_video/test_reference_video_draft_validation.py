@@ -98,6 +98,20 @@ def test_dialogue_budget_extends_supported_tier_without_rewriting_shots_or_dialo
     assert shots[1]["start_ms"] == 1000
 
 
+def test_packing_rejects_oversized_voice_references_before_authoring():
+    shots = [{"number": i, "start_ms": (i - 1) * 1500, "frame": "Still"} for i in range(1, 4)]
+    unit = {"source_line": 1, "duration_seconds": 6, "setup": "开场", "shots": shots, "handoff": "结束"}
+    director = ["@[甲/披风]{走。}", "@[甲]{慢点。}", "@[乙]{等等。}"]
+    budget = {"甲": 8.0, "乙": 7.1}
+    with pytest.raises(ValueError, match=r"D1–D3.*15\.100s"):
+        project_director_shot_packing(
+            director, [unit], ["原文"], voice_reference_seconds=budget, voice_reference_limit_seconds=15.0
+        )
+    assert project_director_shot_packing(
+        director, [unit], ["原文"], voice_reference_seconds={"甲": 8.0, "乙": 7.0}, voice_reference_limit_seconds=15.0
+    )
+
+
 DERIVATIVE_PROJECT = {
     "characters": {"李明": {"derivatives": {"劲装": {}}}, "王五": {}},
     "scenes": {"酒馆": {}},

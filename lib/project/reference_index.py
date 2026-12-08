@@ -282,6 +282,8 @@ class ReferenceIndex:
                 owner = FileOwner("asset", id=str(name), asset_type=asset_type)
                 self._resources.add((spec.bucket_key, normalize_asset_name(str(name))))
                 for field in (spec.sheet_field, *spec.extra_string_fields, *spec.original_image_fields):
+                    if field in {"tts_backend", "tts_voice"}:
+                        continue
                     for value in _as_list(asset.get(field)):
                         self._mark(value, FileRole.REFERENCED, owner)
                 derivatives = asset.get(DERIVATIVES_FIELD) if spec.supports_derivatives else None

@@ -43,16 +43,42 @@ async def test_disabled_snapshot_model_blocks_tts_before_paid_synthesis(db_facto
 
     manager = ProjectManager(tmp_path)
     manager.create_project("demo", publish=False)
-    original = manager.create_project_metadata(
+    manager.create_project_metadata(
         "demo",
         narration={"narration_delivery": "use_tts", "audio_backend": backend, "narration_voice": "alloy"},
     )
+    manager.add_character("demo", "Alice", "Heroine")
+    manager.update_project_locked(
+        "demo", lambda project: project["characters"]["Alice"].update(tts_backend=backend, tts_voice="alloy")
+    )
+    manager.save_script(
+        "demo",
+        {
+            "episode": 1,
+            "title": "Test",
+            "segments": [
+                {
+                    "segment_id": "E1S01",
+                    "duration_seconds": 5,
+                    "novel_text": "旁白",
+                    "narration_speaker": "Alice",
+                    "video_prompt": "wide establishing shot",
+                    "characters_in_segment": [],
+                    "scenes": [],
+                    "props": [],
+                    "generated_assets": {},
+                }
+            ],
+        },
+        "episode_1.json",
+    )
+    original = manager.load_project("demo")
     bind_session_factory(monkeypatch, db_factory)
     use_project_manager(monkeypatch, manager)
     generation_context.invalidate_backend_cache()
     try:
         with respx.mock, pytest.raises(NarrationConfigError) as caught:
-            await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "旁白"})
+            await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
         assert caught.value.code == "narration_tts_model_invalid"
         assert manager.load_project("demo") == original
         assert not (manager.get_project_path("demo") / "audio" / "segment_E1S01.wav").exists()

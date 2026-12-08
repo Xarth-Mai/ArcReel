@@ -191,6 +191,7 @@ MESSAGES = {
     "narration_tts_model_invalid": "Mô hình TTS đã chọn không khả dụng; hãy chọn mô hình của nhà cung cấp tổng hợp giọng nói",
     "narration_tts_clear_conflict": "Khi xóa mô hình thuyết minh, hãy xóa cả giọng nói và tốc độ",
     "narration_tts_voice_invalid": "Chọn giọng nói mà mô hình TTS này hỗ trợ",
+    "character_tts_binding_required": "Gán lời nói cho nhân vật có mô hình TTS và giọng đã được thiết lập",
     "narration_tts_voice_required": "Khi chọn lồng tiếng TTS, cần nhập giọng đọc thuyết minh",
     "narration_tts_speed_invalid": "Tốc độ giọng đọc phải là số dương",
     "narration_tts_speed_out_of_range": "Mô hình TTS đã chọn hỗ trợ tốc độ giọng đọc từ {minimum} đến {maximum}, giá trị hiện tại là {speed}. Hãy thay đổi hoặc xóa tốc độ giọng đọc",

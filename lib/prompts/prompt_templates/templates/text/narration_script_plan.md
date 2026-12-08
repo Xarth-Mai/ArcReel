@@ -58,6 +58,7 @@ protected: false
 
 当前正在生成第 {{ episode }} 集。
 
+- **narration_speaker**: Select a registered base character only if their established viewpoint supports delivering this text. Leave null for an unassigned legacy or external dub.
 - **novel_text**：逐字保留小说原文，不改编 / 不删减 / 不添加 / 不改标点（后期配音与透传的真相源）；
   对话片段含完整说话内容与引导语（如「他说道」）。在句号 / 问号 / 感叹号 / 省略号等标点或段落结束处拆分，
   保持语义完整，不拆断完整的语义单元。

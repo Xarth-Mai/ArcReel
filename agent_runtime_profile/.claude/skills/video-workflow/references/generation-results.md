@@ -2,7 +2,7 @@
 
 所有生成工具返回按 ID 分账的结构化结果，一律读结构化字段，不解析面向人的散文文本决定重试或下一步。
 
-When a generation tool returns `generation_batch`, keep its `batch_id` and use `poll_after_seconds` for the next `mcp__arcreel__get_generation_batch` call. Use completed members when their prerequisites are met. Read the terminal `generation_result` when `done: true`. An embedded call waits for completion by default. Use its `background: true` option where supported to continue independent work.
+When a generation tool returns `generation_batch`, keep its `batch_id` and use `poll_after_seconds` for the next `mcp__arcreel__get_generation_batch` call. Use completed members when their prerequisites are met. Read the terminal `generation_result` when `done: true`. The embedded host returns the durable batch handle immediately and wakes the session as individual storyboard, grid, video or narration tasks succeed, with a separate settled-batch receipt. Review any completed members already exposed by the batch read model when you need their outputs.
 
 ## 目标选择语义
 

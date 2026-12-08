@@ -191,6 +191,7 @@ MESSAGES = {
     "narration_tts_model_invalid": "The selected TTS model is unavailable; choose a model from a text-to-speech provider",
     "narration_tts_clear_conflict": "Clear the voice and speed when clearing the narration model",
     "narration_tts_voice_invalid": "Choose a voice supported by this TTS model",
+    "character_tts_binding_required": "Assign the speech to an existing character with a TTS model and voice bound on its asset",
     "narration_tts_voice_required": "Enter a narration voice when narration is delivered with TTS voiceover",
     "narration_tts_speed_invalid": "Voice speed must be a positive number",
     "narration_tts_speed_out_of_range": "The selected TTS model supports voice speeds from {minimum} to {maximum}, but the current value is {speed}. Change or clear the voice speed",

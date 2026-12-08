@@ -186,7 +186,7 @@ class GenerateVideosRequest(BaseModel):
     )
     ready_only: StrictBool = Field(
         default=False,
-        description="For a reference-video episode, submit independent ready units while reporting missing dependencies.",
+        description="Submit only ready units in an authorized episode or selected set; scope selected can keep the preview target set fixed.",
     )
     preview: StrictBool = Field(
         default=False,
@@ -611,8 +611,8 @@ async def _generate_reference_units(
         config_resolver=call.services.capabilities,
         currency_resolver=resolver,
     )
-    if call.ready_only and selection is GenerationSelectionMode.MISSING_ONLY:
-        admission = replace(admission, defer_missing_dependencies=True)
+    if call.ready_only:
+        admission = replace(admission, defer_unit_failures=True)
     if call.preview:
         return ReferenceGenerationPreview(admission)
     if not admission.admitted:
@@ -1051,6 +1051,8 @@ class _StoryboardBatch:
             video_request_facts=facts,
             end_frame_facts=end_frame_facts,
         )
+        if self.call.ready_only:
+            admission = replace(admission, defer_unit_failures=True)
         if self.call.preview:
             durations = {spec.resource_id: items_by_id[spec.resource_id].get("duration_seconds") for spec in specs}
             return _preview_outcome(
@@ -1067,6 +1069,9 @@ class _StoryboardBatch:
         if not admission.admitted:
             return _batch_admission_response(BatchAdmissionRefused(admission), self.log, self.builder, self.states)
 
+        admission.record_blocked_units(self.builder, states=self.states)
+        admitted_ids = {ticket.unit_id for ticket in admission.tickets if ticket.admitted}
+        specs = [spec for spec in specs if spec.resource_id in admitted_ids]
         for spec in specs:
             spec.unit_id = spec.resource_id
             spec.source = self.call.caller.source
@@ -1354,8 +1359,8 @@ async def generate_videos(
     log: list[str] = []
     try:
         context = await run_sync_transaction(_video_request_context, call, args)
-        if args.ready_only and (not isinstance(target, EpisodeTarget) or context.reference_route is None):
-            raise ValueError("ready_only requires a reference-video episode target")
+        if args.ready_only and (isinstance(target, AllTarget) or args.force):
+            raise ValueError("ready_only requires an episode or selected targets without force")
         if isinstance(target, EpisodeTarget):
             await asyncio.to_thread(_check_target_episode, call, context, target.episode_id)
             return await _generate_episode(call, context, log)

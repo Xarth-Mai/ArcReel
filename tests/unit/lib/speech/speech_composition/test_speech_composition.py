@@ -439,7 +439,7 @@ def test_units_without_spoken_content_are_silent(snapshot) -> None:
     assert result.problems == ()
 
 
-def test_drama_voiceover_with_speaker_is_a_parse_blocker() -> None:
+def test_drama_voiceover_retains_its_character_owner() -> None:
     result = SpeechComposition.prepare(
         adapt_drama_scene(
             {
@@ -449,11 +449,9 @@ def test_drama_voiceover_with_speaker_is_a_parse_blocker() -> None:
         )
     )
 
-    assert result.mode is None
-    assert result.utterances == ()
-    assert [(problem.code, problem.locations) for problem in result.problems] == [
-        (SpeechProblemCode.PARSE_FAILED, (SpeechFieldLocation(("utterances", 0, "speaker")),))
-    ]
+    assert result.mode is SpeechMode.NARRATOR_VOICEOVER
+    assert result.utterances[0].speaker == "阿离"
+    assert not result.problems
 
 
 @pytest.mark.parametrize("blank_speaker", ["", "  "])

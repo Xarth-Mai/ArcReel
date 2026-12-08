@@ -577,6 +577,7 @@ def select_generation_targets(
     candidates: Sequence[GenerationCandidate],
     requested_ids: Sequence[str] | None,
     resolver: ArtifactCurrencyResolver,
+    reuse_existing: bool = False,
 ) -> GenerationSelection:
     """Resolve one request's targets from an explicit ID set or from ``missing``.
 
@@ -596,11 +597,11 @@ def select_generation_targets(
             )
         ]
     )
-    return select_observed_targets(states, requested_ids)
+    return select_observed_targets(states, requested_ids, reuse_existing=reuse_existing)
 
 
 def select_observed_targets(
-    states: Iterable[GenerationTargetState], requested_ids: Sequence[str] | None
+    states: Iterable[GenerationTargetState], requested_ids: Sequence[str] | None, *, reuse_existing: bool = False
 ) -> GenerationSelection:
     """Select targets without observing the same batch a second time."""
     if requested_ids is not None and not requested_ids:
@@ -608,11 +609,18 @@ def select_observed_targets(
     if requested_ids is not None:
         wanted = list(dict.fromkeys(str(value) for value in requested_ids))
         by_id = {state.unit_id: state for state in states if state.unit_id}
-        return GenerationSelection(
-            mode=GenerationSelectionMode.EXPLICIT,
-            targets=tuple(by_id[unit_id] for unit_id in wanted if unit_id in by_id),
-            unmatched_ids=tuple(unit_id for unit_id in wanted if unit_id not in by_id),
-        )
+        picked = [by_id[unit_id] for unit_id in wanted if unit_id in by_id]
+        missing = tuple(unit_id for unit_id in wanted if unit_id not in by_id)
+        if reuse_existing:
+            selection = select_observed_targets(picked, None)
+            return GenerationSelection(
+                mode=GenerationSelectionMode.EXPLICIT,
+                targets=selection.targets,
+                skipped=selection.skipped,
+                unavailable=selection.unavailable,
+                unmatched_ids=missing,
+            )
+        return GenerationSelection(mode=GenerationSelectionMode.EXPLICIT, targets=tuple(picked), unmatched_ids=missing)
 
     targets: list[GenerationTargetState] = []
     skipped: list[GenerationTargetState] = []

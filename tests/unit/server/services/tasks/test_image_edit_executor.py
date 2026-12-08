@@ -54,6 +54,18 @@ from tests.fakes import (
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
+def test_whole_board_can_be_selected_by_reference_video_unit_id():
+    script = {
+        "video_units": [
+            {"unit_id": "E1U01", "generated_assets": {"storyboard_image": "storyboards/scene_E1U01.png"}},
+            {"unit_id": "E1U02", "generated_assets": {}},
+        ]
+    }
+    project = {"generation_mode": "reference_video", "grid_storyboard": True}
+    assert resolve_current_image_rel(project, "storyboard", "E1U01", script) == "storyboards/scene_E1U01.png"
+    assert resolve_current_image_rel(project, "storyboard", "E1U02", script) is None
+
+
 @pytest.fixture
 async def patched_session_factory(db_factory, monkeypatch):
     """真实内存 DB：建全部 ORM 表，把 lib.db.async_session_factory 指向它。

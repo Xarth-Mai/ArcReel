@@ -129,6 +129,19 @@ def test_explicit_selection_takes_named_ids_regardless_of_state(tmp_path: Path) 
     assert selection.skipped == ()
 
 
+def test_named_missing_only_reuses_media_that_finished_after_planning() -> None:
+    selection = select_generation_targets(
+        candidates=[_candidate("A"), _candidate("B"), _candidate("C")],
+        requested_ids=["A", "B", "C", "ZZ"],
+        resolver=_Resolver({"A": ArtifactStatus.CURRENT, "B": ArtifactStatus.MISSING}, raises={"C"}),
+        reuse_existing=True,
+    )
+    assert selection.target_ids == ("B",)
+    assert [state.unit_id for state in selection.skipped] == ["A"]
+    assert [state.unit_id for state in selection.unavailable] == ["C"]
+    assert selection.unmatched_ids == ("ZZ",)
+
+
 def test_explicit_empty_collection_is_invalid_not_everything(tmp_path: Path) -> None:
     """显式空集合是调用方错误：既不等于「全部」，也不静默变成空批次。"""
 

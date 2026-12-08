@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
+from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
@@ -19,8 +20,11 @@ from lib.generation.generation_result import (
     GenerationSelectionMode,
     migration_problem,
     provider_checkpoint_from_task,
+    select_generation_targets,
 )
+from lib.infra.api_errors import UnprocessableError
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE, is_derivative_artifact_id, split_derivative_artifact_id
+from lib.project.asset_types import ASSET_SPECS
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.project_migration_failure import (
     MIGRATION_FAILURE_CODE,
@@ -31,7 +35,10 @@ from lib.script.grid.grid_manager import GridManager
 from lib.script.reference_video.request_projection import ReferenceRequestOptions
 from lib.script.script_batch_edit import script_revision
 from lib.script.script_skeleton import ensure_route_skeleton, resolve_kind_items
+from lib.speech.narration_config import USE_TTS, NarrationConfigError, project_narration_delivery, tts_group_fields
+from lib.speech.narration_delivery import character_tts_settings
 from lib.speech.speech_composition import admit_script_unit
+from lib.workflow.operation_admission import AdmissionState
 from lib.workflow.workflow_plan import (
     EPISODE_PLANNING_SLOTS,
     WorkflowPlan,
@@ -39,15 +46,20 @@ from lib.workflow.workflow_plan import (
     WorkflowProviderCheckpoint,
     WorkflowTaskObservation,
     build_workflow_plan,
+    workflow_problem,
 )
 from lib.workflow.workflow_state import (
     WorkflowActionType,
     WorkflowBlocker,
+    WorkflowNextAction,
     WorkflowRead,
     WorkflowStateService,
     WorkflowStatus,
     WorkflowStatusRead,
 )
+from server.services.admission.image_references import reference_image_limit
+from server.services.admission.narration import narration_candidates
+from server.services.admission.storyboard_batch import plan_storyboard_image_batch
 from server.services.admission.video_batch_admission import (
     admit_reference_video_batch,
     admit_storyboard_video_request,
@@ -116,6 +128,7 @@ class WorkflowPlanner:
             user_id,
             visibility,
             request.episode_id,
+            request.rolling,
             tuple(sorted(request.confirmed_request_durations.items())),
             id(queue),
             id(config_resolver),
@@ -146,26 +159,192 @@ class WorkflowPlanner:
         structure_problems = self._structure_problems(facts)
         tasks = await self._active_tasks(project_name, status, facts, user_id=user_id, queue=queue)
         admission = None
-        if facts is not None and not structure_problems and status.next_action.type == "generate_videos":
-            admission = await self._video_admission(
-                project_name,
-                status,
-                facts,
-                request,
-                in_flight=_in_flight_video_units(tasks),
-                user_id=user_id,
-                queue=queue,
-                config_resolver=config_resolver,
-            )
+        rolling_actions: list[WorkflowNextAction] = []
+        narration_ids: list[str] = []
+        rolling = request.rolling and not status.blockers
+        local_structure_ids = {workflow_problem(problem).unit_id for problem in structure_problems}
+        if facts is not None and (not structure_problems or (rolling and None not in local_structure_ids)):
+            if status.next_action.type == WorkflowActionType.GENERATE_VIDEOS or (
+                rolling
+                and status.artifacts["videos"].get("missing_ids")
+                and status.content is not None
+                and not status.content.episode_plan_stale
+                and status.next_action.type != WorkflowActionType.CONFIRM_SCRIPT_PLAN
+            ):
+                admission = await self._video_admission(
+                    project_name,
+                    status,
+                    facts,
+                    request,
+                    in_flight=_in_flight_video_units(tasks),
+                    user_id=user_id,
+                    queue=queue,
+                    config_resolver=config_resolver,
+                )
+            if rolling:
+                rolling_actions = await self._rolling_actions(
+                    project_name, status, facts, tasks, admission, local_structure_ids
+                )
+                if (
+                    status.target is not None
+                    and status.content is not None
+                    and not status.content.episode_plan_stale
+                    and status.next_action.type != WorkflowActionType.CONFIRM_SCRIPT_PLAN
+                ):
+                    narration_ids = await self._ready_narration(
+                        project_name, status.target.episode, facts, queue, config_resolver, user_id
+                    )
+        elif (
+            rolling
+            and not tasks
+            and not structure_problems
+            and status.next_action.type not in {WorkflowActionType.NONE, WorkflowActionType.WAIT_FOR_TASK}
+        ):
+            rolling_actions.append(status.next_action)
         plan = build_workflow_plan(
             status,
             structure_problems=structure_problems,
             script_revision=facts.revision if facts is not None else None,
             task_observations=tasks,
             admission=admission,
+            rolling_actions=rolling_actions,
+            ready_narration_ids=narration_ids,
         )
 
         return WorkflowRead(plan, read.project, load_error=read.load_error)
+
+    @staticmethod
+    async def _rolling_actions(
+        project_name: str,
+        status: WorkflowStatus,
+        facts: _ScriptFacts,
+        tasks: list[WorkflowTaskObservation],
+        admission: dict[str, Any] | None,
+        invalid_unit_ids: set[str | None],
+    ) -> list[WorkflowNextAction]:
+        target, content = status.target, status.content
+        if target is None or content is None or content.episode_plan_stale:
+            return []
+        episode_args = {"episode_id": target.episode}
+        active_by_type = {(task.task_type, task.unit_id) for task in tasks}
+        actions: list[WorkflowNextAction] = []
+
+        def add(action: WorkflowActionType, ids: list[str], reason: str, **args: Any) -> None:
+            actions.append(
+                WorkflowNextAction(type=action, args={**episode_args, **args}, requested_ids=ids, reason=reason)
+            )
+
+        if status.next_action.type == WorkflowActionType.CONFIRM_SCRIPT_PLAN:
+            return [status.next_action]
+        if status.next_action.type == WorkflowActionType.GENERATE_ASSET_SHEETS:
+            active_assets = {
+                unit
+                for task_type, unit in active_by_type
+                if task_type in ASSET_SPECS or task_type == DERIVATIVE_TASK_TYPE
+            }
+            ids = [unit for unit in status.next_action.requested_ids if unit not in active_assets]
+            if ids:
+                add(WorkflowActionType.GENERATE_ASSET_SHEETS, ids, "Referenced sheets are missing.")
+        if (
+            content.pending_authoring_ids
+            and ("text_episode_script", episode_resource_id(target.episode)) not in active_by_type
+        ):
+            add(
+                WorkflowActionType.AUTHOR_PROMPTS, content.pending_authoring_ids, "Formal units need execution prompts."
+            )
+        missing_boards = [
+            unit for unit in status.artifacts["storyboards"].get("missing_ids", []) if unit not in invalid_unit_ids
+        ]
+        if (
+            missing_boards
+            and facts.currency is not None
+            and (status.project.generation_mode == "reference_video" or not status.project.grid_storyboard)
+        ):
+            limit = await reference_image_limit(project_name, facts.project, facts.project_path)
+            boards = await asyncio.to_thread(
+                plan_storyboard_image_batch,
+                project=facts.project,
+                script=facts.script,
+                script_file=facts.script_file,
+                episode=target.episode,
+                resolver=facts.currency,
+                project_path=facts.project_path,
+                image_limit=limit,
+                active_ids=frozenset(unit for kind, unit in active_by_type if kind == "storyboard"),
+                requested_ids=missing_boards,
+                reuse_existing=True,
+            )
+            if boards.new_task_ids:
+                add(
+                    WorkflowActionType.GENERATE_STORYBOARDS,
+                    boards.new_task_ids,
+                    "Storyboard inputs are ready.",
+                    reuse_existing=True,
+                )
+        if admission and admission["decision"] == "admitted":
+            video_ids = [
+                unit["unit_id"]
+                for unit in admission["units"]
+                if unit["admitted"] and unit["unit_id"] not in invalid_unit_ids
+            ]
+            if video_ids:
+                add(
+                    WorkflowActionType.GENERATE_VIDEOS,
+                    video_ids,
+                    "Video inputs passed request preflight.",
+                    ready_only=True,
+                )
+        edit = status.operations.get(WorkflowActionType.CREATE_EDIT_TIMELINE)
+        if (
+            edit
+            and edit.state is AdmissionState.ADMITTED
+            and not status.artifacts.get("edit_timelines", {}).get("timeline_ids")
+        ):
+            add(WorkflowActionType.CREATE_EDIT_TIMELINE, [], "At least one video is available for an assembly.")
+        if not tasks and status.next_action.type in {
+            WorkflowActionType.GENERATE_GRID,
+            WorkflowActionType.REPAIR_VIDEO_UNITS,
+        }:
+            actions.append(status.next_action)
+        return actions
+
+    @staticmethod
+    async def _ready_narration(
+        project_name: str,
+        episode: int,
+        facts: _ScriptFacts,
+        queue: GenerationQueue,
+        config_resolver: ConfigResolver,
+        user_id: str,
+    ) -> list[str]:
+        if facts.currency is None or project_narration_delivery(facts.project) != USE_TTS:
+            return []
+        candidates, _ = narration_candidates(facts.items, facts.id_field, facts.kind, episode=episode, explicit=False)
+        selection = await asyncio.to_thread(
+            select_generation_targets, candidates=candidates, requested_ids=None, resolver=facts.currency
+        )
+        items_by_id = {item.get(facts.id_field): item for item in facts.items}
+        ids = []
+        for state in selection.targets:
+            try:
+                preparation = admit_script_unit(facts.kind, items_by_id[state.unit_id]).preparation
+                settings = character_tts_settings(facts.project, preparation)
+                await config_resolver.resolve_tts_synthesis_settings({**facts.project, **tts_group_fields(settings)})
+            except (NarrationConfigError, ModelNotInCatalogError, UnprocessableError):
+                continue
+            ids.append(state.unit_id)
+        if not ids:
+            return []
+        active = await get_active_tasks_for_resources(
+            project_name=project_name,
+            task_type="tts",
+            resource_ids=ids,
+            script_file=facts.script_file,
+            user_id=user_id,
+            queue=queue,
+        )
+        busy = {task.get("resource_id") for task in active}
+        return [unit for unit in ids if unit not in busy]
 
     async def _migration_problem(self, project_name: str, blocker: WorkflowBlocker) -> GenerationProblem:
         """Re-read the verdict for the structured locations the blocker cannot carry.
@@ -386,7 +565,7 @@ class WorkflowPlanner:
                 units=targets,
                 currency_resolver=facts.currency,
                 request_options=ReferenceRequestOptions(),
-                operation=status.next_action.type,
+                operation=WorkflowActionType.GENERATE_VIDEOS,
                 selection=selection.mode,
                 confirmed_request_durations=request.confirmed_request_durations,
                 spec_check=lambda unit: reference_unit_task_spec(unit, facts.script_file),
@@ -395,9 +574,14 @@ class WorkflowPlanner:
                 queue=queue,
                 config_resolver=config_resolver,
             )
+            if request.rolling:
+                admission = replace(admission, defer_unit_failures=True)
             return admission.to_payload()
 
-        requested = set(status.next_action.requested_ids) - in_flight
+        video_ids = (
+            status.artifacts["videos"].get("missing_ids", []) if request.rolling else status.next_action.requested_ids
+        )
+        requested = set(video_ids) - in_flight
         if not requested:
             return None
         id_field = facts.id_field
@@ -426,13 +610,15 @@ class WorkflowPlanner:
             items=items,
             id_field=id_field,
             specs=specs,
-            operation=status.next_action.type,
+            operation=WorkflowActionType.GENERATE_VIDEOS,
             selection=GenerationSelectionMode.MISSING_ONLY,
             extra_tickets=refused,
             user_id=user_id,
             queue=queue,
             config_resolver=config_resolver,
         )
+        if request.rolling:
+            admission = replace(admission, defer_unit_failures=True)
         return admission.to_payload()
 
 

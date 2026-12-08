@@ -30,6 +30,7 @@ from lib.script.script_editor import resolve_items
 from lib.speech.narration_config import NarrationConfigError
 from lib.speech.narration_delivery import (
     build_narration_audio_basis,
+    character_tts_settings,
     register_narration_audio_transactionally,
 )
 from lib.speech.speech_composition import admit_script_unit
@@ -79,10 +80,11 @@ class _FakePM:
             "segments": [
                 {
                     "segment_id": "E1S01",
+                    "narration_speaker": "阿离",
                     "novel_text": "却说天下大势，分久必合，合久必分。",
                     "video_prompt": {},
                 },
-                {"segment_id": "E1S02", "novel_text": "   ", "video_prompt": {}},
+                {"segment_id": "E1S02", "narration_speaker": "阿离", "novel_text": "   ", "video_prompt": {}},
             ],
         }
         self.updated_assets = []
@@ -260,6 +262,7 @@ def tts_env(monkeypatch, tmp_path):
             "narration_delivery": "use_tts",
             "audio_backend": "dashscope/qwen3-tts-flash",
             "narration_voice": "Cherry",
+            "characters": {"阿离": {"tts_backend": "dashscope/qwen3-tts-flash", "tts_voice": "Cherry"}},
         }
     )
     (pm.project_path / "project.json").write_text(
@@ -408,7 +411,7 @@ class TestExecuteTtsTask:
             "task_type": "tts",
             "project_name": "demo",
             "resource_id": "E1S01",
-            "payload": {"text": "你好世界"},
+            "payload": {"script_file": "episode_1.json"},
         }
         if drifted:
             with pytest.raises(DispatchProviderChanged) as caught:
@@ -419,26 +422,11 @@ class TestExecuteTtsTask:
             await generation_tasks.execute_generation_task(task, claimed_provider_id=claimed)
             assert len(gen.audio_calls) == 1
 
-    async def test_explicit_payload_text(self, tts_env):
-        pm, gen = tts_env
-        result = await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "你好世界"})
-        assert result == {
-            "version": 3,
-            "file_path": "versions/audio/E1S01_v3.wav",
-            "created_at": "2026-06-01T00:00:00Z",
-            "resource_type": "audio",
-            "resource_id": "E1S01",
-            "duration_seconds": 5.25,
-            "tts_basis_digest": None,
-            "selected_current": False,
-        }
-        call = gen.audio_calls[0]
-        assert call["text"] == "你好世界"
-        assert call["voice"] == "Cherry"
-        assert call["resource_id"] == "E1S01"
-        assert not (pm.project_path / "audio" / "segment_E1S01.wav").exists()
-        assert gen.version_records[-1]["tts_basis_digest"] is None
-        assert pm.updated_assets == []
+    async def test_explicit_unbound_payload_text_cannot_spend(self, tts_env):
+        _pm, gen = tts_env
+        with pytest.raises(NarrationConfigError, match="character_tts_binding_required"):
+            await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "你好世界"})
+        assert not gen.audio_calls
 
     async def test_text_from_script_segment_and_writeback(self, tts_env):
         pm, gen = tts_env
@@ -451,7 +439,8 @@ class TestExecuteTtsTask:
         assert gen.version_records[-1]["execution_script_file"] == "episode_1.json"
 
         items, _id_field, kind = resolve_items(pm.script)
-        basis = build_narration_audio_basis(admit_script_unit(kind, items[0]).preparation)
+        preparation = admit_script_unit(kind, items[0]).preparation
+        basis = build_narration_audio_basis(preparation, settings=character_tts_settings(pm.project, preparation))
         comparison = ArtifactManifest(ProjectArtifactManifestAdapter(pm.project_path)).compare(
             ArtifactKey.episode_audio(1, "E1S01"),
             artifact_path="audio/segment_E1S01.wav",
@@ -576,7 +565,7 @@ class TestExecuteTtsTask:
     @pytest.mark.parametrize(
         ("patch", "parent_changed", "selected"),
         [
-            ({"narration_voice": "Ada"}, False, True),
+            ({"characters": {"阿离": {"tts_backend": "dashscope/qwen3-tts-flash", "tts_voice": "Ada"}}}, False, False),
             ({"narration_delivery": "post_production"}, False, False),
             ({}, True, False),
         ],
@@ -608,10 +597,15 @@ class TestExecuteTtsTask:
         synthesize = gen.generate_audio_async
 
         async def change_during_synthesis(**kwargs):
-            pm.project.update(patch)
-            if parent_changed:
-                gen.current_version += 1
-            return await synthesize(**kwargs)
+            original_before_commit = kwargs["before_commit"]
+
+            async def change_before_commit(path):
+                pm.project.update(patch)
+                if parent_changed:
+                    gen.current_version += 1
+                await original_before_commit(path)
+
+            return await synthesize(**{**kwargs, "before_commit": change_before_commit})
 
         monkeypatch.setattr(gen, "generate_audio_async", change_during_synthesis)
 
@@ -642,7 +636,7 @@ class TestExecuteTtsTask:
             "video_units": [
                 {
                     "unit_id": "E1U2",
-                    "text": "镜头缓缓推进。\n{只属于第二单元的旁白。}",
+                    "text": "镜头缓缓推进。\n[Voice-over] @[阿离]{只属于第二单元的旁白。}",
                 }
             ],
         }
@@ -655,53 +649,39 @@ class TestExecuteTtsTask:
         assert isinstance(result["tts_basis_digest"], str)
         assert pm.script["video_units"][0]["generated_assets"]["narration_audio"] == "audio/segment_E1U2.wav"
 
-    async def test_synthesis_uses_project_override_and_registers_text_basis(self, tts_env, monkeypatch):
+    async def test_synthesis_uses_character_voice_and_registers_version_basis(self, tts_env, monkeypatch):
+        from lib.artifacts.artifact_version_provenance import read_audio_target
+
         pm, gen = tts_env
-        pm.project.update({"audio_backend": "dashscope/qwen-tts-latest", "narration_voice": "Ethan"})
+        pm.project["characters"]["阿离"].update(tts_backend="dashscope/qwen-tts-latest", tts_voice="Ethan")
         use_generation_context(
             monkeypatch, _audio_ctx(gen, configured_model="qwen-tts-latest", backend_model="qwen-tts-latest")
         )
+        result = await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
 
-        await generation_tasks.execute_tts_task(
-            "demo",
-            "E1S01",
-            {"script_file": "episode_1.json"},
-        )
-
+        target = read_audio_target(gen.version_records[-1])
+        assert target.basis.digest == result["tts_basis_digest"]
+        assert target.basis.kind_version == 3
+        assert target.settings.voice == "Ethan"
         assert gen.audio_calls[0]["voice"] == "Ethan"
-        assert gen.audio_calls[0]["tts_model_id"] == "qwen-tts-latest"
-        items, _id_field, kind = resolve_items(pm.script)
-        basis = build_narration_audio_basis(admit_script_unit(kind, items[0]).preparation)
-        comparison = ArtifactManifest(ProjectArtifactManifestAdapter(pm.project_path)).compare(
-            ArtifactKey.episode_audio(1, "E1S01"),
-            artifact_path="audio/segment_E1S01.wav",
-            basis=basis,
-        )
-        assert comparison.status is ArtifactStatus.CURRENT
 
-    async def test_queued_audio_keeps_dispatched_model_voice_and_speed(self, tts_env):
-        pm, generator = tts_env
-        pm.project.update(audio_backend="openai/tts-1", narration_voice="alloy", narration_speed=1.5)
-        result = await generation_tasks.execute_tts_task(
-            "demo",
-            "E1S01",
-            {
-                "script_file": "episode_1.json",
-                "tts_settings": {
-                    "audio_backend": "dashscope/qwen3-tts-flash",
-                    "narration_voice": "Cherry",
-                    "narration_speed": 0.8,
+    async def test_queued_binding_change_blocks_before_synthesis(self, tts_env):
+        pm, gen = tts_env
+        pm.project["characters"]["阿离"]["tts_voice"] = "Ethan"
+        with pytest.raises(NarrationConfigError, match="character_tts_binding_required"):
+            await generation_tasks.execute_tts_task(
+                "demo",
+                "E1S01",
+                {
+                    "script_file": "episode_1.json",
+                    "tts_settings": {
+                        "audio_backend": "dashscope/qwen3-tts-flash",
+                        "narration_voice": "Cherry",
+                        "narration_speed": None,
+                    },
                 },
-            },
-        )
-        assert result["selected_current"]
-        record = generator.version_records[-1]
-        assert (record["tts_provider_id"], record["tts_model_id"], record["tts_voice"], record["tts_speed"]) == (
-            "dashscope",
-            "qwen3-tts-flash",
-            "Cherry",
-            0.8,
-        )
+            )
+        assert not gen.audio_calls
 
     async def test_post_production_project_is_rejected_before_provider_call(self, tts_env):
         pm, gen = tts_env
@@ -799,52 +779,26 @@ class TestExecuteTtsTask:
         )
         assert comparison.status is ArtifactStatus.CURRENT
 
-    async def test_inherited_project_synthesizes_with_global_group_and_reports_missing_voice(
-        self, tts_env, db_factory, monkeypatch
-    ):
-        from lib.config.service import ConfigService
-        from tests.fakes import bind_session_factory
-
-        bind_session_factory(monkeypatch, db_factory)
+    async def test_project_voice_is_ignored_when_character_binding_is_missing(self, tts_env):
         pm, gen = tts_env
-        from lib.project.project_migrations.runner import migrate_project_dir
-
-        project_file = pm.project_path / "project.json"
-        half_group = {**pm.project, "schema_version": 20, "narration_speed": 1.2}
-        del half_group["narration_voice"]
-        project_file.write_text(json.dumps(half_group))
-        migrate_project_dir(pm.project_path)
-        pm.project = json.loads(project_file.read_bytes())
-        assert pm.project["narration_delivery"] == "use_tts"
-        assert {"audio_backend", "narration_voice", "narration_speed"}.isdisjoint(pm.project)
-        async with db_factory() as session:
-            service = ConfigService(session)
-            await service.set_setting("default_audio_backend", "dashscope/qwen3-tts-flash")
-            await service.set_setting("narration_voice", "")
-            await session.commit()
-        with pytest.raises(NarrationConfigError, match="narration_tts_voice_required"):
+        pm.project["characters"]["阿离"].pop("tts_voice")
+        with pytest.raises(NarrationConfigError, match="character_tts_binding_required"):
             await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
         assert not gen.audio_calls
-        async with db_factory() as session:
-            await ConfigService(session).set_setting("narration_voice", "voice-clone")
-            await session.commit()
-        result = await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
-        assert result["selected_current"]
-        assert gen.version_records[-1]["tts_voice"] == "voice-clone"
 
     async def test_narration_speed_passed_to_generator(self, tts_env):
         pm, gen = tts_env
         pm.project["narration_speed"] = 1.5
-        await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "你好"})
+        await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
         assert gen.audio_calls[0]["speed"] == 1.5
 
     async def test_unset_narration_speed_passes_none(self, tts_env):
         _pm, gen = tts_env
-        await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "你好"})
+        await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
         assert gen.audio_calls[0]["speed"] is None
 
     async def test_no_text_no_script_file_raises(self, tts_env):
-        with pytest.raises(ValueError, match=re.escape("payload.text 或 payload.script_file")):
+        with pytest.raises(ValueError, match=re.escape("payload.script_file")):
             await generation_tasks.execute_tts_task("demo", "E1S01", {})
 
     async def test_segment_not_found_raises(self, tts_env):

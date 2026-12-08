@@ -21,12 +21,14 @@ def _narration_audio_script() -> dict[str, Any]:
         "segments": [
             {
                 "segment_id": "E1S01",
+                "narration_speaker": "阿离",
                 "novel_text": "却说天下大势，分久必合。",
                 "video_prompt": {},
                 "generated_assets": {},
             },
             {
                 "segment_id": "E1S02",
+                "narration_speaker": "阿离",
                 "novel_text": "话说周末七国分争。",
                 "video_prompt": {},
                 "generated_assets": {"narration_audio": "audio/segment_E1S02.wav"},
@@ -66,7 +68,10 @@ def tts_project(fake_ctx: ToolHarness, concurrent_session_factory) -> None:
 
     fake_ctx.config_resolver = ConfigResolver(concurrent_session_factory)
     fake_ctx.pm.project_payload.update(
-        {"narration_delivery": "use_tts", "audio_backend": "dashscope/qwen3-tts-flash", "narration_voice": "Cherry"}
+        {
+            "narration_delivery": "use_tts",
+            "characters": {"阿离": {"tts_backend": "dashscope/qwen3-tts-flash", "tts_voice": "Cherry"}},
+        }
     )
 
 
@@ -105,7 +110,7 @@ async def test_generate_narration_audio_enqueues_missing_segments(fake_ctx: Tool
     ("project_patch", "code"),
     [
         ({"narration_delivery": "post_production"}, "narration_delivery_post_production"),
-        ({"narration_voice": ""}, "narration_tts_voice_required"),
+        ({"characters": {}}, "character_tts_binding_required"),
     ],
 )
 async def test_generate_narration_audio_requires_a_tts_project_with_complete_snapshot(
@@ -117,8 +122,8 @@ async def test_generate_narration_audio_requires_a_tts_project_with_complete_sna
 
     out = await _generate(fake_ctx, {"script": "episode_1.json"}, batch)
 
-    assert out.problem is not None
-    assert out.problem.code == code
+    result = read_generation_result(out)
+    assert result.items[0].problem.code == code
     assert batch.resource_ids == []
 
 
@@ -129,7 +134,7 @@ def _drama_voiceover(fake_ctx: ToolHarness, *, script_declares_mode: bool) -> No
         "scenes": [
             {
                 "scene_id": "E1S01",
-                "utterances": [{"kind": "voiceover", "speaker": None, "text": "夜幕降临。"}],
+                "utterances": [{"kind": "voiceover", "speaker": "阿离", "text": "夜幕降临。"}],
                 "generated_assets": {},
             }
         ],
@@ -147,7 +152,7 @@ def _reference_narrator_unit(fake_ctx: ToolHarness) -> None:
         "video_units": [
             {
                 "unit_id": "E1U1",
-                "text": "海面\n{风从远方吹来。}",
+                "text": "海面\n[Voice-over] @[阿离]{风从远方吹来。}",
                 "duration_seconds": 8,
                 "generated_assets": {},
             }
@@ -215,7 +220,15 @@ async def test_generate_narration_audio_explicit_ids_regenerate(fake_ctx: ToolHa
 async def test_generate_narration_audio_blank_text_reported(fake_ctx: ToolHarness) -> None:
     """novel_text 空白的段不能静默丢弃：扫描时不算缺口，显式点名时按错误上报。"""
     script = _narration_audio_script()
-    script["segments"].append({"segment_id": "E1S03", "novel_text": "   ", "video_prompt": {}, "generated_assets": {}})
+    script["segments"].append(
+        {
+            "segment_id": "E1S03",
+            "narration_speaker": "阿离",
+            "novel_text": "   ",
+            "video_prompt": {},
+            "generated_assets": {},
+        }
+    )
     fake_ctx.pm.script_payload = script
 
     batch = _CapturingBatch()

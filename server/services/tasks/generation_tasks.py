@@ -123,16 +123,17 @@ from lib.speech.narration_config import (
     USE_TTS,
     NarrationConfigError,
     project_narration_delivery,
-    require_project_tts_generation,
     tts_group_fields,
 )
 from lib.speech.narration_delivery import (
     build_narration_audio_basis,
     canonical_narration_text,
+    character_tts_settings,
+    narration_speaker,
     register_narration_audio_transactionally,
 )
 from lib.speech.speech_artifact_provenance import build_video_duration_basis
-from lib.speech.speech_composition import SpeechAdmissionError, admit_script_unit
+from lib.speech.speech_composition import SpeechAdmissionError, SpeechPreparation, admit_script_unit
 from server.services.admission.reference_admission import input_refusal_error
 from server.services.currency.video_artifact_currency import (
     VideoArtifactCommitter,
@@ -607,57 +608,56 @@ async def execute_tts_task(
 ) -> dict[str, Any]:
     """为一个 narrator-owned script unit 合成独立旁白配音。"""
     script_file = payload.get("script_file")
+    if not isinstance(script_file, str) or not script_file:
+        if payload.get("text") or payload.get("prompt"):
+            project = await run_sync_transaction(get_project_manager().load_project, project_name)
+            character_tts_settings(project, None)
+        raise ValueError("tts task 需要正式剧本 payload.script_file")
 
-    def _prepare() -> tuple[dict, Path, str, Any | None, int | None, bool, tuple[ArtifactInputClaim, ...]]:
+    def _prepare() -> tuple[dict, Path, str, SpeechPreparation, int, bool, tuple[ArtifactInputClaim, ...]]:
         pm = get_project_manager()
         current_project = pm.load_project(project_name)
         reference_video_route = is_reference_video_project(current_project)
         project_path = pm.get_project_path(project_name)
-        if script_file:
-            script = pm.load_script(project_name, script_file)
-            script_input = resolve_usable_episode_script_input(
-                project_path=project_path,
-                project=current_project,
-                script=script,
-                script_filename=str(script_file),
-            )
-            episode = script_input.episode
-            items, id_field, kind = _resolve_tts_task_items(
-                script,
-                reference_video_route=reference_video_route,
-            )
-            item = next(
-                (
-                    candidate
-                    for candidate in items
-                    if isinstance(candidate, dict) and str(candidate.get(id_field)) == str(resource_id)
-                ),
-                None,
-            )
-            if item is None:
-                raise ValueError(f"segment not found: {resource_id}")
-            admission = admit_script_unit(kind, item)
-            text = canonical_narration_text(admission.preparation)
-            if not admission.allowed:
-                if not text:
-                    raise ValueError(f"segment {resource_id} 无可合成的旁白文本")
-                raise SpeechAdmissionError(admission)
+        script = pm.load_script(project_name, script_file)
+        script_input = resolve_usable_episode_script_input(
+            project_path=project_path,
+            project=current_project,
+            script=script,
+            script_filename=str(script_file),
+        )
+        episode = script_input.episode
+        items, id_field, kind = _resolve_tts_task_items(
+            script,
+            reference_video_route=reference_video_route,
+        )
+        item = next(
+            (
+                candidate
+                for candidate in items
+                if isinstance(candidate, dict) and str(candidate.get(id_field)) == str(resource_id)
+            ),
+            None,
+        )
+        if item is None:
+            raise ValueError(f"segment not found: {resource_id}")
+        admission = admit_script_unit(kind, item)
+        text = canonical_narration_text(admission.preparation)
+        if not admission.allowed:
             if not text:
                 raise ValueError(f"segment {resource_id} 无可合成的旁白文本")
-            return (
-                current_project,
-                project_path,
-                text,
-                admission.preparation,
-                episode,
-                reference_video_route,
-                (script_input.claim,),
-            )
-
-        legacy_text = payload.get("text") or payload.get("prompt")
-        if not isinstance(legacy_text, str) or not legacy_text.strip():
-            raise ValueError("tts task 需要 payload.text 或 payload.script_file 之一")
-        return current_project, project_path, legacy_text.strip(), None, None, reference_video_route, ()
+            raise SpeechAdmissionError(admission)
+        if not text:
+            raise ValueError(f"segment {resource_id} 无可合成的旁白文本")
+        return (
+            current_project,
+            project_path,
+            text,
+            admission.preparation,
+            episode,
+            reference_video_route,
+            (script_input.claim,),
+        )
 
     (
         project,
@@ -669,15 +669,10 @@ async def execute_tts_task(
         formal_input_claims,
     ) = await run_sync_transaction(_prepare)
 
-    from lib.config.resolver import ConfigResolver
-    from lib.db import async_session_factory
-
+    settings = character_tts_settings(project, preparation)
     frozen = payload.get("tts_settings")
-    settings = (
-        require_project_tts_generation({**frozen, "narration_delivery": project_narration_delivery(project)})
-        if isinstance(frozen, dict)
-        else await ConfigResolver(async_session_factory).resolve_tts_synthesis_settings(project, validate_profile=False)
-    )
+    if frozen is not None and frozen != tts_group_fields(settings):
+        raise NarrationConfigError("character_tts_binding_required")
     voice = settings.voice
     speed = settings.speed
     ctx = await resolve_generation_context(
@@ -692,7 +687,7 @@ async def execute_tts_task(
         raise NarrationConfigError("narration_tts_model_invalid")
     generator = ctx.generator
     parent_version = await asyncio.to_thread(generator.versions.get_current_version, "audio", resource_id)
-    basis = build_narration_audio_basis(preparation) if preparation is not None else None
+    basis = build_narration_audio_basis(preparation, settings=settings)
 
     audio_rel = resource_relative_path("audio", resource_id)
     duration_seconds: float | None = None
@@ -713,23 +708,6 @@ async def execute_tts_task(
 
     def _commit_staged(staged_path: Path, output_path: Path) -> int | PaidVersionCommit:
         nonlocal selected_current
-        if script_file is None or preparation is None or episode is None or basis is None:
-            selected_current = False
-            return generator.versions.commit_staged_paid_version(
-                resource_type="audio",
-                resource_id=resource_id,
-                prompt=text,
-                staged_file=staged_path,
-                current_file=output_path,
-                select_current=False,
-                tts_provider_id=settings.provider_id,
-                tts_model_id=settings.model_id,
-                tts_voice=settings.voice,
-                tts_speed=settings.speed,
-                tts_basis_digest=None,
-                tts_actual_duration_seconds=duration_seconds,
-            )
-
         committed_preparation = preparation
         committed_episode = episode
         committed_basis = basis
@@ -742,6 +720,7 @@ async def execute_tts_task(
             "tts_provider_id": settings.provider_id,
             "tts_model_id": settings.model_id,
             "tts_voice": settings.voice,
+            "tts_speaker": narration_speaker(committed_preparation),
             "tts_speed": settings.speed,
             "tts_basis_digest": committed_basis.digest,
             "artifact_episode": committed_episode,
@@ -771,6 +750,7 @@ async def execute_tts_task(
                 project_path=project_path,
                 episode=committed_episode,
                 preparation=committed_preparation,
+                settings=settings,
             )
 
         def _activate(_script_path: Path) -> None:
@@ -820,7 +800,10 @@ async def execute_tts_task(
                 if project_narration_delivery(guarded_project[-1]) == USE_TTS and item is not None:
                     current_admission = admit_script_unit(current_kind, item)
                     try:
-                        current_basis = build_narration_audio_basis(current_admission.preparation)
+                        if character_tts_settings(guarded_project[-1], current_admission.preparation) == settings:
+                            current_basis = build_narration_audio_basis(
+                                current_admission.preparation, settings=settings
+                            )
                     except ValueError:
                         current_basis = None
                 should_select = (
@@ -854,11 +837,13 @@ async def execute_tts_task(
         return committed_outcome[-1]
 
     async def _before_submit() -> None:
-        await asyncio.to_thread(
-            assert_current_artifact_input_claims_usable,
-            project_path,
-            formal_input_claims,
-        )
+        def validate_current_input() -> None:
+            assert_current_artifact_input_claims_usable(project_path, formal_input_claims)
+            project_now = get_project_manager().load_project(project_name)
+            if character_tts_settings(project_now, preparation) != settings:
+                raise NarrationConfigError("character_tts_binding_required")
+
+        await run_sync_transaction(validate_current_input)
 
     _output_path, version = await generator.generate_audio_async(
         text=text,
@@ -873,7 +858,7 @@ async def execute_tts_task(
         tts_model_id=settings.model_id,
         tts_voice=settings.voice,
         tts_speed=settings.speed,
-        tts_basis_digest=basis.digest if basis is not None else None,
+        tts_basis_digest=basis.digest,
     )
 
     if tts_selection_errors:
@@ -903,7 +888,7 @@ async def execute_tts_task(
         "resource_type": "audio",
         "resource_id": resource_id,
         "duration_seconds": duration_seconds,
-        "tts_basis_digest": basis.digest if basis is not None else None,
+        "tts_basis_digest": basis.digest,
         "selected_current": selected_current,
     }
 
