@@ -310,7 +310,7 @@ async def test_split_reference_video_units_dry_run(fake_ctx: ToolHarness, video_
 
 @pytest.mark.parametrize("failure", [None, "order", "speaker", "source_line", "reference_audio"])
 async def test_segment_drama_plans_scene_coverage_before_packing(
-    fake_ctx: ToolHarness, monkeypatch, video_request_facts, failure
+    fake_ctx: ToolHarness, monkeypatch, video_request_facts, set_video_request_facts, failure
 ) -> None:
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -318,26 +318,23 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
     rv_source(fake_ctx)
     fake_ctx.pm.project_payload.update(content_mode="drama", grid_storyboard=True)
     fake_ctx.pm.project_payload["characters"]["张三（值夜人）"] = {"description": "在村口值夜"}
-    fake_ctx.pm.mirror_to_disk()
     if failure == "reference_audio":
         from dataclasses import replace
 
-        from server import text_generation as mod
+        from lib.custom_provider.capabilities import custom_video_snapshot
+        from tests.factories import wav_bytes
 
-        fetch_caps = mod.fetch_reference_split_caps
-
-        async def caps_with_audio(*args, **kwargs):
-            caps = await fetch_caps(*args, **kwargs)
-            return caps._replace(
-                voice=replace(caps.voice, voice_consistency="native", max_reference_audio=3),
-                max_reference_audio_total_seconds=15.0,
-            )
-
-        monkeypatch.setattr(mod, "fetch_reference_split_caps", caps_with_audio)
-        monkeypatch.setattr(
-            mod, "resolve_reference_audio_paths", lambda *_: {"张三（值夜人）": fake_ctx.project_path / "voice.wav"}
+        snapshot = custom_video_snapshot(model_id="viduq3-turbo", endpoint="vidu-video-q3-turbo")
+        snapshot = replace(snapshot, effective={**snapshot.effective, "max_reference_audio_total_seconds": 15.0})
+        set_video_request_facts(
+            _reference_facts("r2v", request_snapshot=snapshot, voice_consistency="native", max_reference_audio_count=3)
         )
-        monkeypatch.setattr(mod, "probe_existing_audio_duration_seconds", AsyncMock(return_value=15.1))
+        reference = "characters/refs_audio/watchman.wav"
+        path = fake_ctx.project_path / reference
+        path.parent.mkdir(parents=True)
+        path.write_bytes(wav_bytes(15.1))
+        fake_ctx.pm.project_payload["characters"]["张三（值夜人）"]["reference_audio"] = reference
+    fake_ctx.pm.mirror_to_disk()
     path = rv_script_plan_path(fake_ctx)
     direction = {
         "arc": "从等不到人转为听见回应",
