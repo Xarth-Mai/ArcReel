@@ -431,6 +431,16 @@ def assert_shot_markers_preserved(label: str, script_plan_text: str, prompt_auth
         )
 
 
+def assert_shot_dialogue_preserved(label: str, plan: str, authored: str) -> None:
+    def bodies(text: str) -> list[str]:
+        markers = list(_SHOT_MARKER.finditer(text))
+        ends = [marker.start() for marker in markers[1:]] + [len(text)]
+        return [text[marker.end() : end] for marker, end in zip(markers, ends, strict=False)]
+
+    for number, (old, new) in enumerate(zip(bodies(plan), bodies(authored), strict=True), 1):
+        assert_dialogue_preserved(f"{label} 第 {number} 镜", old, new)
+
+
 def validate_director_shot_packing(director_shots: list[str], units: list[dict]) -> None:
     packed_shots: list[str] = []
     for unit in units:
@@ -475,6 +485,73 @@ def render_direction_coverage(direction: dict | None, text: str) -> str:
     return "\n".join(lines)
 
 
+def _split_voice_reference_budget(
+    unit: dict,
+    director_shots: list[str],
+    supported_durations: Collection[int],
+    reference_seconds: Mapping[str, float],
+    limit: float,
+    shot_source_lines: Mapping[int, int],
+) -> list[dict]:
+    shots = unit["shots"]
+    starts = [shot["start_ms"] for shot in shots]
+    end = unit["duration_seconds"] * 1000
+    if starts[0] != 0 or starts != sorted(set(starts)) or starts[-1] >= end:
+        raise ValueError("生成分组切点必须从零开始、严格递增且早于本段结束")
+
+    cuts = [0]
+    speakers: set[str] = set()
+    for index, shot in enumerate(shots):
+        number = shot["number"]
+        native = set(dialogue_speakers(director_shots[number - 1], native_only=True))
+        total = sum(reference_seconds.get(name, 0.0) for name in sorted(native))
+        if total > limit:
+            raise ValueError(f"导演镜头 D{number} 的参考音频合计 {total:.3f}s，超过 {limit:g}s。请调整该镜的发声安排。")
+        if sum(reference_seconds.get(name, 0.0) for name in sorted(speakers | native)) <= limit:
+            speakers.update(native)
+        else:
+            cuts.append(index)
+            speakers = native
+    if len(cuts) == 1:
+        return [unit]
+
+    boundaries = [*starts, end]
+    groups = []
+    for first, stop in zip(cuts, [*cuts[1:], len(shots)], strict=True):
+        start_ms = starts[first]
+        length_ms = boundaries[stop] - start_ms
+        duration = min((tier for tier in supported_durations if tier * 1000 >= length_ms), default=None)
+        if duration is None:
+            raise ValueError(f"导演镜头 D{shots[first]['number']} 起的分组没有可用的生成时长")
+        opening = shots[first]["number"]
+        closing = shots[stop - 1]["number"]
+        groups.append(
+            {
+                **unit,
+                "duration_seconds": duration,
+                "source_line": next(
+                    (shot_source_lines[n] for n in range(opening, closing + 1) if n in shot_source_lines),
+                    unit["source_line"],
+                )
+                if first
+                else unit["source_line"],
+                "setup": unit["setup"] if not first else f"按 D{opening} 的起始定格继承已确认的人物、空间及动作状态。",
+                "shots": [{**shot, "start_ms": shot["start_ms"] - start_ms} for shot in shots[first:stop]],
+                "handoff": (
+                    unit["handoff"]
+                    if stop == len(shots)
+                    else f"保留 D{closing} 结束状态，交接到 D{shots[stop]['number']}。"
+                ),
+                "boundary_reason": (
+                    unit.get("boundary_reason", "")
+                    if stop == len(shots)
+                    else f"沿既有切点拆分以满足参考音频 {limit:g}s 上限"
+                ),
+            }
+        )
+    return groups
+
+
 def project_director_shot_packing(
     director_shots: list[str],
     placements: list[dict],
@@ -485,10 +562,25 @@ def project_director_shot_packing(
     *,
     voice_reference_seconds: Mapping[str, float] | None = None,
     voice_reference_limit_seconds: float | None = None,
+    shot_source_lines: Mapping[int, int] | None = None,
 ) -> list[dict]:
     ordered = [shot["number"] for unit in placements for shot in unit["shots"]]
     if ordered != list(range(1, len(director_shots) + 1)):
         raise ValueError(f"生成分组改变了整集导演镜序：{ordered}")
+
+    if voice_reference_seconds and voice_reference_limit_seconds is not None:
+        placements = [
+            group
+            for unit in placements
+            for group in _split_voice_reference_budget(
+                unit,
+                director_shots,
+                supported_durations,
+                voice_reference_seconds,
+                voice_reference_limit_seconds,
+                shot_source_lines or {},
+            )
+        ]
 
     projected = []
     for unit in placements:
@@ -498,45 +590,41 @@ def project_director_shot_packing(
         lines = [unit["setup"]]
         shots = [dict(shot) for shot in unit["shots"]]
         duration = unit["duration_seconds"]
-        if voice_reference_seconds and voice_reference_limit_seconds is not None:
-            speakers = dialogue_speakers(
-                "\n".join(director_shots[shot["number"] - 1] for shot in shots), native_only=True
-            )
-            total = sum(voice_reference_seconds.get(speaker, 0.0) for speaker in speakers)
-            if total > voice_reference_limit_seconds:
-                first, last = shots[0]["number"], shots[-1]["number"]
-                raise ValueError(
-                    f"导演镜头 D{first}–D{last} 的参考音频已测合计 {total:.3f}s，"
-                    f"超过 {voice_reference_limit_seconds:g}s。请在既有切点分组，保留镜序和对白。"
+        speech_windows = []
+        for index, shot in enumerate(shots):
+            native_lines = [
+                text
+                for delivery, speaker, text in normative_lines(director_shots[shot["number"] - 1])
+                if speaker and delivery in {"dialogue", "native_inner_monologue"}
+            ]
+            if native_lines:
+                spoken = sum(
+                    estimate_spoken_seconds(text, source_language, speech_rate_override) for text in native_lines
                 )
-        speech_windows = [
-            (index, needed)
-            for index, shot in enumerate(shots)
-            if (
-                needed := dialogue_spoken_seconds(
-                    director_shots[shot["number"] - 1], source_language, speech_rate_override
-                )
-            )
-        ]
+                speech_windows.append((index, spoken + (len(native_lines) - 1) * _SPEECH_TAIL_SECONDS))
         next_speakers = [index for index, _ in speech_windows[1:]] + [len(shots)]
-        for (index, needed), next_index in zip(speech_windows, next_speakers, strict=False):
+        required_duration_ms = duration * 1000
+        last_deficit = None
+        for (index, spoken), next_index in zip(speech_windows, next_speakers, strict=False):
             start_ms = shots[index]["start_ms"]
-            end_ms = shots[next_index]["start_ms"] if next_index < len(shots) else duration * 1000
-            window_seconds = (end_ms - start_ms) / 1000
-            if needed > window_seconds * (1 + SPEECH_OVERFLOW_TOLERANCE):
-                missing_ms = ceil(needed * 1000) - (end_ms - start_ms)
-                new_duration = min(
-                    (tier for tier in supported_durations if tier * 1000 >= duration * 1000 + missing_ms),
-                    default=None,
-                )
-                if new_duration is None:
-                    number = shots[index]["number"]
-                    raise ValueError(
-                        f"导演镜头 D{number} 的原对白可用 {window_seconds:g} 秒，自然发声约需 {needed:.1f} 秒"
-                    )
+            end_ms = shots[next_index]["start_ms"] if next_index < len(shots) else required_duration_ms
+            needed = spoken + (_TAKE_END_SPEECH_TAIL_SECONDS if next_index == len(shots) else _SPEECH_TAIL_SECONDS)
+            if (missing_ms := start_ms + ceil(needed * 1000) - end_ms) > 0:
+                required_duration_ms += missing_ms
+                last_deficit = (shots[index]["number"], (end_ms - start_ms) / 1000, needed)
                 for later in shots[next_index:]:
                     later["start_ms"] += missing_ms
-                duration = new_duration
+        if last_deficit is not None:
+            new_duration = min(
+                (tier for tier in supported_durations if tier * 1000 >= required_duration_ms), default=None
+            )
+            if new_duration is None:
+                number, window_seconds, needed = last_deficit
+                raise ValueError(
+                    f"导演镜头 D{number} 的原对白可用 {window_seconds:g} 秒，自然发声约需 {needed:.1f} 秒。"
+                    f"本段合计至少需要 {required_duration_ms / 1000:g} 秒，请在既有切点分组。"
+                )
+            duration = new_duration
         for local_number, shot in enumerate(shots, start=1):
             number = shot["number"]
             planned = canonicalize_reference_plan_lines(director_shots[number - 1])
@@ -547,7 +635,9 @@ def project_director_shot_packing(
             lines.append(STORYBOARD_FRAME_LINE.sub("", planned).strip() if frame else planned)
             if references := shot.get("references"):
                 lines.append("本镜参考：" + "、".join(f"@[{name}]" for name in dict.fromkeys(references)))
-            still = frame[1].strip() if frame else shot["frame"]
+            still = frame[1].strip() if frame else shot.get("frame")
+            if not still:
+                raise ValueError(f"导演镜头 D{number} 缺少故事板定格，请补该镜的可见构图")
             lines.append(f"故事板定格：{still}")
         lines.append(f"段末交接：{unit['handoff']}")
         projected.append(
@@ -555,6 +645,8 @@ def project_director_shot_packing(
                 "text": "\n".join(lines),
                 "duration_seconds": duration,
                 "source_text": source_lines[source_line - 1],
+                "last_director_shot": shots[-1]["number"],
+                "boundary_reason": unit.get("boundary_reason", ""),
             }
         )
     validate_director_shot_packing(director_shots, projected)
@@ -668,6 +760,13 @@ def canonicalize_v3_shot_headings(plan: str, text: str) -> str:
     if not expected or [s[1] for s in expected] != [s[1] for s in actual]:
         return normalized
 
+    if not re.search(r"(?m)^[ \t]*SHOT EXECUTION\b", normalized):
+        scope = re.search(r"(?ms)^detailed_description[:：].*?(?=^Total duration and ending[:：])", normalized)
+        first = actual[0].start()
+        if scope and scope.start() < first < scope.end() and actual[-1].start() < scope.end():
+            normalized = normalized[:first] + "SHOT EXECUTION\n" + normalized[first:]
+            actual = list(_V3_SHOT_HEADING.finditer(normalized))
+
     edits = []
     shot_ends = [marker.start() for marker in expected[1:]] + [len(plan)]
     for marker, end, row in zip(expected, shot_ends, actual, strict=True):
@@ -749,6 +848,7 @@ __all__ = [
     "DraftViolation",
     "DraftViolations",
     "assert_dialogue_preserved",
+    "assert_shot_dialogue_preserved",
     "assert_shot_markers_preserved",
     "canonicalize_reference_plan_lines",
     "collect_violations",

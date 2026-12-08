@@ -20,7 +20,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.artifact_activation import ArtifactComparer, ArtifactCurrencyResolver, RegisteredArtifactResolver
 from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactManifestError, ArtifactStatus
+from lib.artifacts.rendered_artifact import read_render_record
 from lib.edit_timeline.errors import EditTimelineError
+from lib.edit_timeline.model import EditTimelineDocument
 from lib.edit_timeline.store import EditTimelineStore, episode_timeline_dir_index
 from lib.episode.episode_ledger import (
     SourceDoc,
@@ -36,6 +38,7 @@ from lib.episode.episode_sources import (
     stored_source_remaining,
     whole_source_files,
 )
+from lib.final_cut.basis import final_cut_artifact_path, final_cut_key, resolve_final_cut_variant
 from lib.infra.content_digest import prefixed_canonical_json_digest
 from lib.project.asset_derivatives import derivative_artifact_key, derivative_table, split_derivative_artifact_id
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key
@@ -157,6 +160,7 @@ class WorkflowActionType(StrEnum):
     REPAIR_VIDEO_UNITS = "repair_video_units"
     GENERATE_VIDEOS = "generate_videos"
     CREATE_EDIT_TIMELINE = "create_edit_timeline"
+    RENDER_FINAL_CUT = "render_final_cut"
 
     RETRY_PROJECT_MIGRATION = "retry_project_migration"
 
@@ -257,8 +261,8 @@ class WorkflowStatus(BaseModel):
 
 
 INVALID_EDIT_TIMELINES_CODE = "invalid_edit_timelines"
-EPISODE_COMPLETE_REASON = "episode has an edit timeline"
-ALL_EPISODES_COMPLETE_REASON = "every episode has an edit timeline"
+EPISODE_COMPLETE_REASON = "episode has a current final cut"
+ALL_EPISODES_COMPLETE_REASON = "every episode has a current final cut"
 
 
 def workflow_finished(status: WorkflowStatus) -> bool:
@@ -303,14 +307,14 @@ class ArtifactCount(BaseModel):
         return cls(total=total, available=len(collection["current_ids"]) + stale, stale=stale)
 
 
-def is_episode_complete(videos: ArtifactCount, *, has_edit_timeline: bool) -> bool:
-    """一集完成：视频齐全（可用 = current ∪ stale），且至少有一条剪辑时间线。
+def is_episode_complete(videos: ArtifactCount, *, has_current_final_cut: bool) -> bool:
+    """一集完成：视频齐全（可用 = current ∪ stale），且存在当前时间线对应的正式成片。
 
     这是「一集完成」唯一的判定，集进度、项目卡、制作状态的 ``episode_complete`` 与跨集选择都用它。
     分镜图、待编写条目、待重新规划的单元与资产图都不参与，它们只作为集内建议的下一步。
     """
 
-    return videos.total > 0 and videos.available >= videos.total and has_edit_timeline
+    return videos.total > 0 and videos.available >= videos.total and has_current_final_cut
 
 
 class EpisodeSummary(BaseModel):
@@ -398,7 +402,7 @@ class _EpisodeFacts:
     items: list[dict[str, Any]]
     kind: str | None
     videos: dict[str, Any]
-    timelines: list[str] | None
+    timelines: list[EditTimelineDocument] | None
     complete: bool
     script_issues: list[WorkflowBlocker] = field(default_factory=list)
     video_issues: list[WorkflowBlocker] = field(default_factory=list)
@@ -519,13 +523,13 @@ def _episode_production_status(
     storyboards: ArtifactCount,
     videos: ArtifactCount,
     *,
-    has_edit_timeline: bool,
+    has_current_final_cut: bool,
 ) -> EpisodeProductionStatus:
     """完成按 ``is_episode_complete`` 判定；分镜图或视频有任何一件可用即为制作中。"""
 
     if script_status != "generated":
         return "draft"
-    if is_episode_complete(videos, has_edit_timeline=has_edit_timeline):
+    if is_episode_complete(videos, has_current_final_cut=has_current_final_cut):
         return "completed"
     if storyboards.available + videos.available:
         return "in_production"
@@ -1228,7 +1232,17 @@ class WorkflowStateService:
             script_status,
             storyboards,
             videos,
-            has_edit_timeline=not workspace and store.has_documents(number),
+            has_current_final_cut=(
+                not workspace
+                and videos.total > 0
+                and videos.available >= videos.total
+                and self._has_current_final_cut(
+                    project_path,
+                    project,
+                    self._edit_timelines(project_name, number, [], timeline_store=store),
+                    resolver,
+                )
+            ),
         )
         if workspace and script is not None and items and not video_blocked and complete_available >= len(items):
             target = self._episode_target(number, entry, [])
@@ -1249,14 +1263,14 @@ class WorkflowStateService:
                         if workspace_ctx is not None and workspace_ctx.timeline_dirs is not None
                         else None
                     )
-                    timelines = self._edit_timeline_ids(
+                    timelines = self._edit_timelines(
                         project_name,
                         number,
                         [],
                         timeline_store=store,
                         episode_dirs=episode_dirs,
                     )
-                    if timelines:
+                    if self._has_current_final_cut(project_path, project, timelines, resolver):
                         status = "completed"
         return EpisodeSummary(
             episode=number,
@@ -1599,7 +1613,7 @@ class WorkflowStateService:
             next_alternatives=[_action(WorkflowActionType.CREATE_EPISODE, "an episode can also be created by hand")],
         )
 
-    def _edit_timeline_ids(
+    def _edit_timelines(
         self,
         project_name: str,
         episode: int,
@@ -1607,15 +1621,15 @@ class WorkflowStateService:
         *,
         timeline_store: EditTimelineStore | None = None,
         episode_dirs: Sequence[Path] | None = None,
-    ) -> list[str] | None:
-        """「剪辑」一步的完成判据：该集至少有一条剪辑时间线。
+    ) -> list[EditTimelineDocument] | None:
+        """读取该集剪辑时间线。
 
         目录读取失败或有时间线文件无法解析时记一条 issue 并返回 None。
         """
 
         store = EditTimelineStore(self.pm, project_name) if timeline_store is None else timeline_store
         try:
-            documents = store.list_documents(episode, strict=True, episode_dirs=episode_dirs)
+            return store.list_documents(episode, strict=True, episode_dirs=episode_dirs)
         except (OSError, EditTimelineError) as exc:
             issues.append(
                 WorkflowBlocker(
@@ -1623,7 +1637,34 @@ class WorkflowStateService:
                 )
             )
             return None
-        return [document.id for document in documents]
+
+    @classmethod
+    def _has_current_final_cut(
+        cls,
+        project_path: Path,
+        project: dict[str, Any],
+        timelines: list[EditTimelineDocument] | None,
+        resolver: ArtifactComparer | None,
+    ) -> bool:
+        if not timelines or resolver is None:
+            return False
+        if isinstance(resolver, _Availability):
+            resolver = resolver.currency
+        timeline = timelines[-1]
+        for subtitles in ("burned_subtitles", "no_subtitles"):
+            variant = resolve_final_cut_variant(project, subtitles=subtitles)
+            path = final_cut_artifact_path(timeline.episode, timeline.id, variant)
+            if read_render_record(project_path, path) is None:
+                continue
+            if isinstance(resolver, RegisteredArtifactResolver):
+                try:
+                    resolver = ArtifactCurrencyResolver(project_path, project=project)
+                except (ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError):
+                    return False
+            key = final_cut_key(timeline.episode, timeline.id, variant)
+            if cls._artifact_state(resolver, key, path, []) == ArtifactStatus.CURRENT:
+                return True
+        return False
 
     @staticmethod
     def _episode_target(number: int, entry: Mapping[str, Any], issues: list[WorkflowBlocker]) -> WorkflowTarget | None:
@@ -1847,8 +1888,19 @@ class WorkflowStateService:
             counts = ArtifactCount(total=len(items), available=available, stale=0)
         present = script["state"] in {"current", "stale"}
         timeline_issues: list[WorkflowBlocker] = []
-        timelines = self._edit_timeline_ids(project_name, number, timeline_issues) if present else []
-        complete = present and not video_issues and is_episode_complete(counts, has_edit_timeline=bool(timelines))
+        timelines = self._edit_timelines(project_name, number, timeline_issues) if present else []
+        complete = (
+            present
+            and not video_issues
+            and is_episode_complete(
+                counts,
+                has_current_final_cut=(
+                    counts.total > 0
+                    and counts.available >= counts.total
+                    and self._has_current_final_cut(project_path, project, timelines, resolver)
+                ),
+            )
+        )
         return _EpisodeFacts(
             target,
             stale,
@@ -2004,9 +2056,9 @@ class WorkflowStateService:
         content.pending_authoring_ids = pending_ids
         content.needs_replan_ids = replan_ids
         issues.extend(facts.timeline_issues)
-        timeline_ids = facts.timelines
+        timelines = facts.timelines
         if formal_present:
-            artifacts["edit_timelines"] = {"timeline_ids": timeline_ids or []}
+            artifacts["edit_timelines"] = {"timeline_ids": [timeline.id for timeline in timelines or []]}
         videos = artifacts["videos"]
         operations[WorkflowActionType.CREATE_EDIT_TIMELINE] = admit_edit_timeline(
             available_videos=len(videos.get("current_ids", [])) + len(videos.get("stale_ids", []))
@@ -2170,12 +2222,22 @@ class WorkflowStateService:
                     ids=artifacts["videos"]["missing_ids"],
                 ),
             )
-        if timeline_ids is None:
+        if timelines is None:
             return respond(target, _action(WorkflowActionType.NONE, "edit timelines cannot be read"))
-        if not timeline_ids:
+        if not timelines:
             return respond(
                 target,
                 _action(WorkflowActionType.CREATE_EDIT_TIMELINE, "episode has no edit timeline", args=episode_args),
+            )
+        if not facts.complete:
+            timeline = timelines[-1]
+            return respond(
+                target,
+                _action(
+                    WorkflowActionType.RENDER_FINAL_CUT,
+                    "episode has no current final cut",
+                    args={"timeline": timeline.id, "revision": timeline.latest.number},
+                ),
             )
         return respond(target, _action(WorkflowActionType.NONE, EPISODE_COMPLETE_REASON))
 

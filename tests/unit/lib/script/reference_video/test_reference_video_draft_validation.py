@@ -94,23 +94,83 @@ def test_dialogue_budget_extends_supported_tier_without_rewriting_shots_or_dialo
         [first, "@[乙]{走。}"], placements, ["一段原文"], "zh", 5.0, supported_durations=[2, 4]
     )[0]
     assert packed["duration_seconds"] == 4
-    assert "[Shot 2] At 00:02.200, [D2]" in packed["text"]
+    assert "[Shot 2] At 00:02.450, [D2]" in packed["text"]
     assert first in packed["text"]
     assert shots[1]["start_ms"] == 1000
 
 
-def test_packing_rejects_oversized_voice_references_before_authoring():
+def test_packing_rounds_duration_once_after_all_speech_cut_shifts():
+    director = [f"@[{speaker}]{{现在就走}}\n故事板定格：站在门口。" for speaker in ("甲", "乙", "丙")]
+    shots = [{"number": index + 1, "start_ms": index * 1150} for index in range(3)]
+    unit = {"source_line": 1, "duration_seconds": 10, "setup": "开场", "shots": shots, "handoff": "结束"}
+
+    [packed] = project_director_shot_packing(director, [unit], ["原文"], "zh", 4, supported_durations=[10, 11])
+
+    assert packed["duration_seconds"] == 11
+    assert "[Shot 2] At 00:01.250, [D2]" in packed["text"]
+    assert "[Shot 3] At 00:02.500, [D3]" in packed["text"]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "expected_duration"),
+    [("[Native inner monologue] ", 4), ("[Inner monologue] ", 3)],
+)
+def test_packing_reserves_native_take_end_without_charging_it_to_post_audio(prefix, expected_duration):
+    line = f"{prefix}@[甲]{{一二三四五六七八九十。}}"
+    placements = [
+        {
+            "source_line": 1,
+            "duration_seconds": 3,
+            "setup": "开场",
+            "shots": [{"number": 1, "start_ms": 0, "frame": "A"}],
+            "handoff": "结束",
+        }
+    ]
+    [packed] = project_director_shot_packing([line], placements, ["原文"], "zh", 5, supported_durations=[3, 4])
+    assert packed["duration_seconds"] == expected_duration
+    assert line in packed["text"]
+
+
+def test_packing_splits_voice_references_at_existing_shot_cuts():
     shots = [{"number": i, "start_ms": (i - 1) * 1500, "frame": "Still"} for i in range(1, 4)]
     unit = {"source_line": 1, "duration_seconds": 6, "setup": "开场", "shots": shots, "handoff": "结束"}
     director = ["@[甲/披风]{走。}", "@[甲]{慢点。}", "@[乙]{等等。}"]
-    budget = {"甲": 8.0, "乙": 7.1}
-    with pytest.raises(ValueError, match=r"D1–D3.*15\.100s"):
-        project_director_shot_packing(
-            director, [unit], ["原文"], voice_reference_seconds=budget, voice_reference_limit_seconds=15.0
-        )
-    assert project_director_shot_packing(
-        director, [unit], ["原文"], voice_reference_seconds={"甲": 8.0, "乙": 7.0}, voice_reference_limit_seconds=15.0
+    packed = project_director_shot_packing(
+        director,
+        [unit],
+        ["原文", "回应"],
+        supported_durations=[4, 6],
+        voice_reference_seconds={"甲": 8.0, "乙": 7.1},
+        voice_reference_limit_seconds=15.0,
+        shot_source_lines={3: 2},
     )
+    assert [(take["last_director_shot"], take["duration_seconds"]) for take in packed] == [(2, 4), (3, 4)]
+    assert packed[0]["text"].startswith("开场")
+    assert "D2 结束状态" in packed[0]["text"]
+    assert "[Shot 1] At 00:00.000, [D3]" in packed[1]["text"]
+    assert packed[1]["text"].endswith("段末交接：结束")
+    assert packed[1]["source_text"] == "回应"
+    assert shots[2]["start_ms"] == 3000
+    assert (
+        len(
+            project_director_shot_packing(
+                director,
+                [unit],
+                ["原文"],
+                voice_reference_seconds={"甲": 8.0, "乙": 7.0},
+                voice_reference_limit_seconds=15.0,
+            )
+        )
+        == 1
+    )
+    with pytest.raises(ValueError, match=r"D1.*15\.100s"):
+        project_director_shot_packing(
+            ["@[甲]{走。} @[乙]{等等。}", *director[1:]],
+            [unit],
+            ["原文"],
+            voice_reference_seconds={"甲": 8.0, "乙": 7.1},
+            voice_reference_limit_seconds=15.0,
+        )
 
 
 DERIVATIVE_PROJECT = {
@@ -496,3 +556,47 @@ class TestNeutralLayerReexport:
         assert draft_validation.collect_violations is draft_violation.collect_violations
         assert draft_validation.render_violation_report is draft_violation.render_violation_report
         assert draft_validation.violation_items is draft_violation.violation_items
+
+
+def test_locked_source_line_may_cross_shots_without_changing_owner_or_order():
+    from lib.script.reference_video.source_dialogue import trace_locked_dialogue
+
+    lock = ("dialogue", "阿青", "先等等，把门关上。", 2, "阻止离开")
+    parts = ["@[阿青]{先等等，}", "@[阿青]{把门关上。}"]
+    missing, coverage, extras = trace_locked_dialogue(parts, [lock])
+    assert missing == []
+    assert extras == []
+    assert coverage[0]["shots"] == [1, 2]
+    assert trace_locked_dialogue(parts[::-1], [lock])[0] == [lock]
+    assert trace_locked_dialogue([parts[0], parts[1].replace("阿青", "老吴")], [lock])[0] == [lock]
+    assert trace_locked_dialogue([parts[0], "[Inner monologue] " + parts[1]], [lock])[0] == [lock]
+    assert trace_locked_dialogue(parts * 2, [lock, lock])[2] == []
+    assert trace_locked_dialogue(parts * 2, [lock])[2] == [{"shots": [3, 4], "cue": "@[阿青]{先等等，把门关上。}"}]
+
+
+def test_h3_authoring_restores_execution_heading_and_checks_speech_in_original_shot():
+    from lib.script.reference_video.draft_validation import (
+        assert_shot_dialogue_preserved,
+        canonicalize_v3_shot_headings,
+    )
+
+    plan = "[Shot 1] At 00:00.000, [D1]\n@[甲]{门开了。}\n[Shot 2] At 00:02.000, [D2]"
+    draft = "detailed_description:\n[Shot 1] 门开\n[Shot 2] 发现来人\n@[甲]{门开了。}\nTotal duration and ending: 5s"
+    normalized = canonicalize_v3_shot_headings(plan, draft)
+    assert "detailed_description:\nSHOT EXECUTION\n[Shot 1] At 00:00.000, [D1]" in normalized
+    assert_dialogue_preserved("E1U01", plan, normalized)
+    with pytest.raises(DraftViolation, match="第 1 镜"):
+        assert_shot_dialogue_preserved("E1U01", plan, normalized)
+
+
+def test_dialogue_source_candidates_keep_unquoted_screenplay_body_and_line_number():
+    from lib.script.reference_video.source_dialogue import Quotation, source_quotations
+
+    source = "门口\n\n小满（画外）：快来。\n阿禾：“你在哪？”"
+    assert source_quotations(source, screenplay=True, characters={"小满": {}, "阿禾": {}}) == [
+        Quotation(2, "快来。", "小满"),
+        Quotation(3, "你在哪？", "阿禾"),
+    ]
+    assert source_quotations(source) == [Quotation(3, "你在哪？")]
+    ambiguous = {"甲": {"aliases": ["小满"]}, "乙": {"aliases": ["小满"]}}
+    assert source_quotations("小满：快来。", screenplay=True, characters=ambiguous) == [Quotation(1, "快来。")]

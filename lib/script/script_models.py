@@ -961,7 +961,7 @@ class DirectorShotPlacement(BaseModel):
 
     number: int = Field(ge=1, description="整集导演镜号 D 后的整数")
     start_ms: int = Field(ge=0, description="从该生成单元零点起算的镜头起点，单位毫秒")
-    frame: str = Field(min_length=1, description="该镜故事板定格的可见构图与证据")
+    frame: str | None = Field(default=None, min_length=1, description="仅在导演稿没有故事板定格时补写定格")
     references: list[Annotated[str, Field(pattern=r"^[^\]\r\n]+$")]] = Field(
         default_factory=list, description="该镜实际入画且需要绑定的资产名，不加引用符号"
     )

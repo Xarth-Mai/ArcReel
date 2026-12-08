@@ -31,6 +31,7 @@ export const WORKFLOW_ACTION_TYPES = [
   "repair_video_units",
   "generate_videos",
   "create_edit_timeline",
+  "render_final_cut",
   "retry_project_migration",
   "patch_episode_script",
   "retry",

@@ -308,7 +308,7 @@ async def test_split_reference_video_units_dry_run(fake_ctx: ToolHarness, video_
     assert "紧跟它所对应的那句动作" in prompt_text
 
 
-@pytest.mark.parametrize("failure", [None, "order", "speaker", "source_line", "reference_audio"])
+@pytest.mark.parametrize("failure", [None, "order", "speaker", "source_line", "reference_audio", "missing_still"])
 async def test_segment_drama_plans_scene_coverage_before_packing(
     fake_ctx: ToolHarness, monkeypatch, video_request_facts, set_video_request_facts, failure
 ) -> None:
@@ -350,13 +350,13 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
         ],
     }
     final_id = 1 if failure == "order" else 2
-    frame = "@[李四]{你来啦。}" if failure == "speaker" else "桥头在远处"
+    frame = {"speaker": "@[李四]{你来啦。}", "missing_still": None}.get(failure, "桥头在远处")
     units = [
         {
             "duration_seconds": 8,
             "source_line": 1,
             "setup": "@[张三（值夜人）]在@[村口]",
-            "shots": [{"number": 1, "start_ms": 0, "frame": "村外看向桥头"}],
+            "shots": [{"number": 1, "start_ms": 0}],
             "handoff": "仍面向桥头",
             "boundary_reason": "下一镜留作独立反打测试",
         },
@@ -390,7 +390,7 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
     first, second = (call.args[0] for call in generate.await_args_list)
     assert "从等不到人转为听见回应" not in first.prompt
     assert "从等不到人转为听见回应" in second.prompt
-    assert "[D2]（发声：现场台词，自然语速约" in second.prompt
+    assert "[D2]（发声：现场台词，按项目语速估算" in second.prompt
     assert f"L1: {_RV_NOVEL}" in first.prompt
     assert f"L1: {_RV_NOVEL}" in second.prompt
     assert "从桥头回看，@[张三（值夜人）]{你来啦。}" in second.prompt
@@ -400,6 +400,8 @@ async def test_segment_drama_plans_scene_coverage_before_packing(
         if failure == "reference_audio":
             assert "@[张三（值夜人）]=15.100s" in second.prompt
             assert "15.100s" in said(result)
+        if failure == "missing_still":
+            assert "D2 缺少故事板定格" in said(result)
     else:
         assert result.problem is None, result.problem
         saved = json.loads(path.read_text(encoding="utf-8"))
@@ -917,3 +919,84 @@ async def test_planning_speaker_limit_follows_unit_bucket(
         violations = out.value.blocking_issues
         assert [v["code"] for v in violations] == ["speakers_over_limit"]
         assert "说话人数 2 超过模型参考音频段数上限 1" in said(out)
+
+
+async def test_director_retries_truncation_and_repairs_only_affected_shots():
+    from lib.backends.text_backends.base import TextOutputTruncatedError
+    from server.text_generation import generate_scene_direction
+    from tests.fakes import FakeTextGenerator
+
+    first_shot = "镜头建立草堆的位置。\n故事板定格：门与草堆。"
+    bad_shot = "草堆动了。\n故事板定格：草梗之间。"
+    surviving_shot = "孩子从草堆钻出来。\n故事板定格：孩子露脸。"
+    wrong_speaker = "@[大人]{给我碗。}"
+    corrected_call = "先闻画外声音，再露出孩子。\n@[孩子]{大人。}\n故事板定格：只有草梗。"
+    corrected_reply = "@[奶奶]{给我碗。}"
+    source = "“啪”一声。\n“大人。”草堆后的孩子喊。\n奶奶说：“给我碗。”"
+    generator = FakeTextGenerator(
+        json.dumps(
+            {
+                "locked": [
+                    {"quote": 2, "speaker": "孩子", "delivery": "dialogue", "story_function": "先闻其声"},
+                    {"quote": 3, "speaker": "奶奶", "delivery": "dialogue", "story_function": "提出要求"},
+                ]
+            }
+        ),
+        TextOutputTruncatedError(provider="test", model="test", output_tokens=100),
+        json.dumps(
+            {
+                "arc": "a",
+                "scenes": [
+                    {"title": "屋内", "staging": "s", "shots": [first_shot, bad_shot, surviving_shot, wrong_speaker]}
+                ],
+            }
+        ),
+        json.dumps({"shots": [{"number": 2, "text": corrected_call}, {"number": 4, "text": corrected_reply}]}),
+    )
+    direction = await generate_scene_direction(
+        generator,
+        direction_prompt=f"<source>{source}</source>",
+        novel_text=source,
+        characters={"大人": {}, "孩子": {}, "奶奶": {}},
+        project_name="test",
+        revisions=None,
+    )
+    assert direction["scenes"][0]["shots"] == [first_shot, corrected_call, surviving_shot, corrected_reply]
+    assert "先闻其声" in generator.requests[1].prompt
+    assert direction["coverage"][0]["shots"] == [2]
+    assert direction["coverage"][0]["source_line"] == 2
+    assert "Complete the response" in generator.requests[2].prompt
+    assert all(generator.require_complete)
+
+
+@pytest.mark.parametrize("initial_cues", ["", "@[大人]{你醒啦。}\n@[孩子]{你醒啦。}"])
+async def test_screenplay_locks_attributed_line_and_repairs_missing_or_extra_copies(initial_cues):
+    from server.text_generation import generate_scene_direction
+    from tests.fakes import FakeTextGenerator
+
+    source = "小名：你醒啦。"
+    opening = "近景。\n故事板定格：孩子从桌边抬头。"
+    corrected = opening + "\n@[孩子]{你醒啦。}"
+    generator = FakeTextGenerator(
+        json.dumps(
+            {"arc": "a", "scenes": [{"title": "屋内", "staging": "s", "shots": [opening + "\n" + initial_cues]}]},
+        ),
+        json.dumps({"shots": [{"number": 1, "text": corrected}]}),
+    )
+
+    direction = await generate_scene_direction(
+        generator,
+        direction_prompt=f"<source>{source}</source>",
+        novel_text=source,
+        characters={"大人": {}, "孩子": {"aliases": ["小名"]}},
+        project_name="test",
+        revisions=None,
+        screenplay=True,
+    )
+
+    assert direction["scenes"][0]["shots"] == [corrected]
+    assert direction["coverage"][0]["evidence"] == "@[孩子]{你醒啦。}"
+    assert len(generator.requests) == 2
+    assert "Preserve scripted speech" in generator.requests[0].prompt
+    if initial_cues:
+        assert "@[大人]{你醒啦。}" in generator.requests[1].prompt.split("Current direction:")[0]

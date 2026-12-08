@@ -41,6 +41,31 @@ def test_next_episode_reads_previous_planned_handoff_without_replacing_its_sourc
     assert "scripts/episode_1.json#closing_state" in result.revisions()
 
 
+def test_shared_context_renders_speech_delivery_and_current_project_rate():
+    context = ContextBuilder(
+        EpisodePlanSource("原文", "source/episode_1.txt"),
+        None,
+        {
+            "arc": "Arc",
+            "scenes": [
+                {
+                    "title": "Room",
+                    "staging": "Fixed",
+                    "shots": [
+                        "[Native inner monologue] @[甲]{一二三四五六七八九十。}",
+                        "[Voice-over] @[甲]{一二三四五六七八九十。}",
+                    ],
+                }
+            ],
+        },
+        1,
+        {"source_language": "zh", "speech_rate_units_per_second": 4},
+    )
+    result = context.render()
+    assert "原生心声，按项目语速估算 2.8 秒" in result
+    assert "后期画外音，按项目语速估算 2.8 秒" in result
+
+
 @pytest.mark.parametrize("seconds", [None, 130])
 def test_episode_direction_gets_configured_timing_before_shot_design(seconds):
     prompt = build_episode_direction_prompt(
@@ -211,8 +236,9 @@ def test_build_reference_video_prompt_max_refs_none_skips_rule():
 def test_reference_authoring_uses_the_configured_final_request_budget():
     prompt = _prompt_authoring_prompt(max_prompt_chars=8123)
     assert "The compiled prompt limit is 8123 characters" in prompt
-    assert "Aim for 5279 authored characters" in prompt
-    assert "attachment definitions, voice and style" in prompt
+    assert "Target about 5279 characters" in prompt
+    assert "including headings and exact dialogue" in prompt
+    assert prompt.count("500 characters") == 1
     assert "The compiled prompt limit" not in _prompt_authoring_prompt()
 
 

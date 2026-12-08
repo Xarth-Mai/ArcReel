@@ -15,7 +15,7 @@ from lib.infra.content_digest import canonical_json_digest
 from lib.infra.path_safety import safe_join, try_safe_join
 from lib.material.work_files import material_file_present
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_relative_path
-from lib.references.reference_catalog import ReferenceCatalog
+from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.script.script_editor import resolve_items
 from lib.script.script_models import get_generated_assets
 from lib.script.script_skeleton import SKELETONS
@@ -114,29 +114,45 @@ def segment_storyboard_grid(shots: int, *, shot_aspect_ratio: str) -> tuple[int,
 
 
 def segment_storyboard_locations(
-    item: Mapping[str, Any], project: Mapping[str, Any], *, shot_index: int | None = None
+    item: Mapping[str, Any],
+    project: Mapping[str, Any],
+    *,
+    shot_index: int | None = None,
+    catalog: ReferenceCatalog | None = None,
 ) -> set[str]:
     from lib.script.reference_video.text_parser import derive_references_from_text
 
     text = segment_storyboard_plan_text(item)
-    shots = _SEGMENT_SHOT_LINE.split(text)[2::2]
+    if catalog is None:
+        catalog = build_reference_catalog(project)
+    panels = segment_storyboard_frame_text(text, catalog=catalog)
+    shots = _SEGMENT_SHOT_LINE.split(panels)[2::2]
     if shots:
-        text = shots[shot_index] if shot_index is not None else "\n".join(shots)
-    refs, _ = derive_references_from_text(text, dict(project))
+        panels = shots[shot_index] if shot_index is not None else "\n".join(shots)
+    refs, _ = derive_references_from_text(panels, dict(project), catalog=catalog)
     return {ref.name for ref in refs if ref.type == "scene"}
 
 
 def same_segment_storyboard_location(
-    previous: Mapping[str, Any], current: Mapping[str, Any], project: Mapping[str, Any]
+    previous: Mapping[str, Any],
+    current: Mapping[str, Any],
+    project: Mapping[str, Any],
+    *,
+    catalog: ReferenceCatalog | None = None,
 ) -> bool:
     """A narrative scene can cut away to a different physical set."""
-    outgoing = segment_storyboard_locations(previous, project, shot_index=-1)
-    incoming = segment_storyboard_locations(current, project, shot_index=0)
+    if catalog is None:
+        catalog = build_reference_catalog(project)
+    outgoing = segment_storyboard_locations(previous, project, shot_index=-1, catalog=catalog)
+    incoming = segment_storyboard_locations(current, project, shot_index=0, catalog=catalog)
     return not outgoing or not incoming or bool(outgoing & incoming)
 
 
 STORYBOARD_FRAME_LINE = re.compile(r"(?m)^[ \t]*故事板定格[:：][ \t]*(\S[^\r\n]*(?:\n[ \t]{2,}\S[^\r\n]*)*)")
-STORYBOARD_CAMERA_LINE = re.compile(r"(?m)^[ \t]*(?:摄影[:：]|\[Composite camera move\])[ \t]*(\S[^\r\n]*)")
+STORYBOARD_CAMERA_LINE = re.compile(
+    r"(?m)(?:^[ \t]*|(?<=[。；｜])[ \t]*)(?:摄影[:：]|\[Composite camera move\])[ \t]*"
+    r"([^\r\n]+?)(?=[。；｜][ \t]*(?:动作(?:与表演)?|(?:可见)?表演|声音|末态(?:与切点)?)[:：]|[\r\n]|\Z)"
+)
 _V3_BOARD_VISUAL_LINE = re.compile(
     r"(?m)^[ \t]*(?:本镜参考[:：]|\[Composite camera move\]|\[Action and performance\])[^\r\n]+"
 )

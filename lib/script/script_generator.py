@@ -32,7 +32,13 @@ from lib.artifacts.artifact_provenance import (
     project_ad_episode_script_inputs,
 )
 from lib.backends.providers import CallPurpose
-from lib.backends.text_backends.base import TextCapability, TextGenerationRequest, TextTaskType
+from lib.backends.text_backends.base import (
+    StructuredOutputExhaustedError,
+    TextCapability,
+    TextGenerationRequest,
+    TextOutputTruncatedError,
+    TextTaskType,
+)
 from lib.backends.text_generator import TextGenerator
 from lib.backends.video_frame_slots import validate_video_prompt_length
 from lib.config.resolver import ConfigResolver, VideoGenerationType, video_bucket_for_generation_mode
@@ -96,6 +102,7 @@ from lib.script.reference_video.draft_validation import (
     DraftViolation,
     DraftViolations,
     assert_dialogue_preserved,
+    assert_shot_dialogue_preserved,
     assert_shot_markers_preserved,
     canonicalize_v3_shot_headings,
     dialogue_speakers,
@@ -158,6 +165,7 @@ from lib.script.script_structure_validator import validate_script_structure
 from lib.script.storyboard_sequence import (
     segment_prompt_limit,
     segment_storyboard_plan_text,
+    segment_storyboard_shot_count,
     segment_storyboards_enabled,
 )
 from lib.speech.speech_composition import require_script_unit_admitted
@@ -1084,7 +1092,7 @@ class ScriptGenerator:
             context = await asyncio.to_thread(
                 ContextBuilder.build, self.project_path, self.project_json, episode, targets.script
             )
-            shared_context = context.render()
+            shared_context = context.render(include_director_shots=False)
         return self._build_reference_prompt_authoring_prompt(episode, targets, facts, instructions, shared_context)
 
     @property
@@ -1703,7 +1711,7 @@ class ScriptGenerator:
             if segment_board
             else None
         )
-        shared_text = shared_context.render() if shared_context else ""
+        shared_text = shared_context.render(include_director_shots=False) if shared_context else ""
         written: set[str] = set()
         reason = ""
         conflict = "formal_revision_conflict: 正式脚本已变化，已停止写回"
@@ -1736,7 +1744,10 @@ class ScriptGenerator:
             return self._reference_response_units(selected, response, facts)
 
         try:
-            for attempt in range(1 if segment_board else 2):
+            rounds = [(round_targets.entries, False)]
+            while rounds:
+                entries, retrying = rounds.pop(0)
+                round_targets = replace(round_targets, entries=entries)
                 if not await asyncio.to_thread(base_matches):
                     reason = conflict
                     break
@@ -1744,7 +1755,7 @@ class ScriptGenerator:
                 prompt = self._build_reference_prompt_authoring_prompt(
                     episode, round_targets, facts, instructions, shared_text
                 )
-                if attempt:
+                if retrying:
                     feedback = [failures[uid] for uid in round_targets.ids]
                     prompt += "\n请修正以下单元：" + json.dumps(feedback, ensure_ascii=False)
                 assert self.generator is not None
@@ -1770,15 +1781,33 @@ class ScriptGenerator:
                         )
                     elif segment_board:
                         prompt += "\n\n本次编写以已确认的文字分镜和定格为依据，未随文本请求上传实际故事板。"
-                    result = await self._generate_text(
-                        TextGenerationRequest(
-                            prompt=prompt,
-                            response_schema=ReferenceAuthoringResponse,
-                            images=images or None,
-                            context_revisions={**revisions, **visual_revisions} or None,
-                        ),
-                        require_complete=True,
-                    )
+                    try:
+                        result = await self._generate_text(
+                            TextGenerationRequest(
+                                prompt=prompt,
+                                response_schema=ReferenceAuthoringResponse,
+                                images=images or None,
+                                context_revisions={**revisions, **visual_revisions} or None,
+                                reasoning_effort=getattr(self.generator, "execution_reasoning_effort", None)
+                                if segment_board
+                                else None,
+                            ),
+                            require_complete=True,
+                        )
+                    except (TextOutputTruncatedError, StructuredOutputExhaustedError) as exc:
+                        if not segment_board:
+                            raise
+                        truncated = isinstance(exc, TextOutputTruncatedError)
+                        for uid in round_targets.ids:
+                            failures[uid] = {
+                                "unit_id": uid,
+                                "code": "text_output_truncated" if truncated else "invalid_response",
+                                "message": ("文本回复截断" if truncated else "文本回复未满足结构要求")
+                                + "；单独编写此单元，保留必要逐镜指令。",
+                            }
+                        if not retrying:
+                            rounds.extend(((entry,), True) for entry in entries)
+                        continue
 
                 if await run_noninterruptible_async(self._fetch_video_request_facts()) != facts:
                     raise PromptAuthoringTargetError(caps_changed)
@@ -1807,12 +1836,15 @@ class ScriptGenerator:
                     entry
                     for entry in round_targets.entries
                     if (failure := round_failures.get(entry["unit_id"]))
-                    and failure["code"] != "invalid_response"
+                    and (segment_board or failure["code"] != "invalid_response")
                     and "abort_reason" not in failure
                 )
-                if not retry_entries:
-                    break
-                round_targets = replace(round_targets, entries=retry_entries)
+                if not retrying and retry_entries:
+                    if segment_board:
+                        rounds.extend(((entry,), True) for entry in retry_entries)
+                    else:
+                        rounds.append((retry_entries, True))
+
         except ScriptWriteConflict:
             reason = conflict
         except Exception as exc:
@@ -1829,7 +1861,10 @@ class ScriptGenerator:
                     )
                     failure["abort_reason"] = reason
         for failure in failures.values():
-            failure["message"] += "；请用 entry_ids 点名重试（重写需重新认可覆盖），或用 patch_episode_script 修改"
+            if segment_board and failure["code"] == "video_prompt_too_long":
+                failure["message"] += "；局部编写仍超限时，请在原镜头切点调整本单元分组，保留镜序、摄影和原对白"
+            else:
+                failure["message"] += "；请用 entry_ids 点名重试（重写需重新认可覆盖），或用 patch_episode_script 修改"
         if written_ids is not None:
             written_ids[:] = [uid for uid in targets.ids if uid in written]
         remaining = [failures[uid] for uid in targets.ids if uid in failures]
@@ -1943,6 +1978,8 @@ class ScriptGenerator:
                 assert_dialogue_preserved(label, unit["text"], merged["text"])
                 assert_shot_markers_preserved(label, unit["text"], merged["text"])
                 if segment_board:
+                    if segment_storyboard_shot_count(unit["text"]) > 1:
+                        assert_shot_dialogue_preserved(label, unit["text"], merged["text"])
                     validate_v3_storyboard_prompt(
                         label, merged["text"], unit["duration_seconds"], project=project, require_speech_cues=True
                     )

@@ -195,6 +195,7 @@ _TASK_STEP: dict[str, str] = {
     "grid": "storyboard",
     "video": "video",
     "reference_video": "video",
+    "render_final_cut": "edit",
 }
 
 
@@ -222,6 +223,7 @@ _ACTION_STEP: dict[WorkflowActionType, str] = {
     WorkflowActionType.GENERATE_GRID: "storyboard",
     WorkflowActionType.GENERATE_VIDEOS: "video",
     WorkflowActionType.CREATE_EDIT_TIMELINE: "edit",
+    WorkflowActionType.RENDER_FINAL_CUT: "edit",
 }
 
 
@@ -278,7 +280,7 @@ def _step_done(step_id: str, status: WorkflowStatus) -> bool:
     if step_id == "video":
         return has_items and not artifacts.get("videos", {}).get("missing_ids")
     if step_id == "edit":
-        return has_items and bool(artifacts.get("edit_timelines", {}).get("timeline_ids"))
+        return content.episode_complete
     return False
 
 

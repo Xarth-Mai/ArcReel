@@ -617,6 +617,7 @@ def canonicalize_execution_asset_mentions(project: Mapping[str, Any], assets: li
         unit["setup"] = remap_mentions(unit["setup"], remap)
         unit["handoff"] = remap_mentions(unit["handoff"], remap)
         for shot in unit["shots"]:
-            shot["frame"] = remap_mentions(shot["frame"], remap)
+            if frame := shot.get("frame"):
+                shot["frame"] = remap_mentions(frame, remap)
             if "references" in shot:
                 shot["references"] = [aliases.get(asset_name_comparison_key(name), name) for name in shot["references"]]

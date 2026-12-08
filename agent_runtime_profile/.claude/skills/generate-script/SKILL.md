@@ -14,7 +14,7 @@ Use `generate_script_plan` and `patch_script_plan` for planning, `confirm_script
 
 - Scope the requested sequence, scene, shot, revision, or prompt. Finish the requested scope in one pass when the material is sufficient; ask together for any missing information that changes the result. Preserve the source events, relationships, reveal order, and outcomes. Examples in references are creative material.
 - For a complete sequence, deliver the scene-level audiovisual plan, shot overview, shot-by-shot direction, and continuity notes. List shot number, scene, estimated screen duration, purpose, framing, camera position and movement, action, and transition. For each shot include opening and ending states, performance, exact dialogue, sound source, and cut point. Deliver only the narrower format when the user requests one.
-- Identify missing evidence, creative additions, and unfinished scenes. Revise affected adjacent shots when a local change alters continuity. Keep estimated timing distinct from generated results and review evidence.
+- Ground character choices and hook payoffs in the source. Keep the audience's reveal order distinct from what each character knows. Identify missing evidence, creative additions, and unfinished scenes. Revise affected adjacent shots when a local change alters continuity. Keep estimated timing distinct from generated results and review evidence.
 - Stop at the requested deliverable. When authorized to continue with assets, boards, or video, follow [script to finished cut](../video-workflow/SKILL.md#script-to-finished-cut).
 
 ## Plan and confirm

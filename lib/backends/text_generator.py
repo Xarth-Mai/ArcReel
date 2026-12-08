@@ -21,6 +21,7 @@ from lib.backends.text_backends.base import (
     TextOutputTruncatedError,
     TextTaskType,
 )
+from lib.backends.text_backends.reasoning import text_endpoint_protocol
 from lib.backends.text_backends.streaming import current_text_task
 from lib.billing.ledger import Ledger
 from lib.catalog.query import find_entry
@@ -50,6 +51,7 @@ class TextGenerator:
         registered_max_output_tokens: int | None = None,
         custom_model: bool = False,
         reasoning_effort: ReasoningEffort | None = None,
+        execution_reasoning_effort: ReasoningEffort | None = None,
     ):
         require_provider_pair("text", backend, provider_id)
         self.backend = backend
@@ -62,6 +64,7 @@ class TextGenerator:
         )
         self._custom_model = custom_model
         self._reasoning_effort = reasoning_effort
+        self.execution_reasoning_effort = execution_reasoning_effort
 
     @property
     def model(self) -> str:
@@ -92,6 +95,12 @@ class TextGenerator:
         同一个 ``task_type`` 会服务多种来源（剧本生成与分集规划都走 SCRIPT）。
         """
         backend, target = await resolve_and_assemble_text(task_type, project_name)
+        efforts = target.snapshot.effective.get("reasoning_efforts") or ()
+        execution_effort = (
+            "off"
+            if "off" in efforts and "off" in text_endpoint_protocol(target.spec.endpoint).expressible_efforts
+            else None
+        )
         return cls(
             backend,
             Ledger(),
@@ -101,6 +110,7 @@ class TextGenerator:
             registered_max_output_tokens=target.max_output_tokens,
             custom_model=target.is_custom,
             reasoning_effort=target.reasoning_effort,
+            execution_reasoning_effort=execution_effort,
         )
 
     async def generate(

@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from dataclasses import field as dataclass_field
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -75,6 +75,13 @@ from lib.script.reference_video.draft_validation import (
 from lib.script.reference_video.prompt_render import resolve_reference_audio_paths
 from lib.script.reference_video.script_preview import (
     WARN_UNIT_WITHOUT_SCENE,
+)
+from lib.script.reference_video.source_dialogue import (
+    DirectorDialogueRepair,
+    SourceDialogue,
+    render_locked_dialogue,
+    source_quotations,
+    trace_locked_dialogue,
 )
 from lib.script.reference_video.text_parser import extract_mentions
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
@@ -1067,6 +1074,131 @@ def narration_script_plan_path(project_path: Path, episode: int) -> Path:
     return episode_drafts_dir(project_path, episode) / SCRIPT_PLAN_FILENAMES["narration"]
 
 
+async def _generate_complete_plan(
+    generator: TextGenerator,
+    request: BackendTextGenerationRequest,
+    schema: type[BaseModel],
+    *,
+    project_name: str,
+    label: str,
+    retry_hint: str = "",
+) -> dict:
+    async def generate_payload(current: BackendTextGenerationRequest) -> dict:
+        if retry_hint:
+            result = await generator.generate(current, project_name=project_name, require_complete=True)
+        else:
+            result = await generator.generate(current, project_name=project_name)
+        return await asyncio.to_thread(_parse_script_plan_json, result.text, schema, label=label, top_shape="JSON")
+
+    try:
+        return await generate_payload(request)
+    except (TextOutputTruncatedError, ValueError):
+        if not retry_hint:
+            raise
+    return await generate_payload(replace(request, prompt=request.prompt + retry_hint))
+
+
+async def generate_scene_direction(
+    generator: TextGenerator,
+    *,
+    direction_prompt: str,
+    novel_text: str,
+    characters: Mapping[str, Any],
+    project_name: str,
+    revisions: dict[str, str] | None,
+    screenplay: bool = False,
+) -> dict:
+    async def generate_direction(prompt: str, schema: type[BaseModel]) -> dict:
+        return await _generate_complete_plan(
+            generator,
+            BackendTextGenerationRequest(prompt=prompt, response_schema=schema, context_revisions=revisions),
+            schema,
+            project_name=project_name,
+            label="整集导演设计",
+            retry_hint="\nComplete the response in one valid JSON object. Use concise arc and staging prose. "
+            "Keep all source facts, speech, distinctive shot choices and acting.",
+        )
+
+    quotes = source_quotations(novel_text, screenplay=screenplay, characters=characters)
+    selected = []
+    quote_index = "\n".join(
+        f"Q{number} L{quote.line}: {quote.text}" for number, quote in enumerate(quotes, 1) if not quote.speaker
+    )
+    if quote_index:
+        lock_request = (
+            "Identify source-locked speech before filming. Read adjacent lines to establish the actual "
+            "speaker; a name called aloud is the addressee, not necessarily the speaker. Keep all spoken "
+            "script lines and novel lines that change what a character or audience knows, sees or does. "
+            "Keep calls heard before the speaker is visible. Exclude sound effects and ornamental quotes. "
+            "Use the registered role name when known. Off-screen scene speech is dialogue. For each lock "
+            "return its Q number, voice owner, delivery and dramatic function, in ascending Q order. "
+            "Quote text is filled by the program.\n\n"
+            + direction_prompt.split("<source>", 1)[0]
+            + "\n".join(f"L{n}: {line}" for n, line in enumerate(source_anchor_lines(novel_text), 1))
+            + "\n\n"
+            + quote_index
+        )
+        lock_data = SourceDialogue.model_validate(await generate_direction(lock_request, SourceDialogue))
+        selected = lock_data.locked
+    locks = render_locked_dialogue(quotes, selected)
+    if locks:
+        direction_prompt += (
+            "\n\nSource-locked speech (delivery, speaker, exact text, source line number and purpose):\n"
+        )
+        direction_prompt += json.dumps(locks, ensure_ascii=False)
+        direction_prompt += "\nStage each cue at the stated dramatic beat. Keep cues in source order."
+
+    direction = await generate_direction(direction_prompt, EpisodeDirection)
+    for scene in direction["scenes"]:
+        scene["shots"] = [canonicalize_registered_dialogue(shot, characters) for shot in scene["shots"]]
+    shots = [shot for scene in direction["scenes"] for shot in scene["shots"]]
+    missing, coverage, extras = trace_locked_dialogue(shots, locks)
+    if missing or extras:
+        corrections = DirectorDialogueRepair.model_validate(
+            await generate_direction(
+                direction_prompt
+                + "\n\nRepair only the affected shots. Return replacements indexed by global shot number "
+                "(1-based); preserve their camera, still and action unless the cue changes it. Keep "
+                "other already correct lines. Place audible reveals before the reaction they trigger."
+                + "\nMissing cues: "
+                + json.dumps(missing, ensure_ascii=False)
+                + "\nRemove extra or misassigned copies at these shots: "
+                + json.dumps(extras, ensure_ascii=False)
+                + "\nCurrent direction: "
+                + json.dumps(direction, ensure_ascii=False),
+                DirectorDialogueRepair,
+            )
+        )
+        changes = {item.number: canonicalize_registered_dialogue(item.text, characters) for item in corrections.shots}
+        if len(changes) != len(corrections.shots) or any(number > len(shots) for number in changes):
+            raise ValueError("对白定向返修引用了重复或不存在的镜号")
+        number = 0
+        for scene in direction["scenes"]:
+            for index, shot in enumerate(scene["shots"]):
+                number += 1
+                scene["shots"][index] = changes.get(number, shot)
+        repaired = [shot for scene in direction["scenes"] for shot in scene["shots"]]
+        missing, coverage, extras = trace_locked_dialogue(repaired, locks)
+        if missing or extras:
+            raise ValueError(f"整集导演设计与锁定对白不符：遗漏 {missing}，多出或归属错误 {extras}")
+    for beat in coverage:
+        confirmed = direction.setdefault("coverage", [])
+        prior = next(
+            (
+                item
+                for item in confirmed
+                if item["source_line"] == beat["source_line"] and item["evidence"] == beat["evidence"]
+            ),
+            None,
+        )
+        if prior is None:
+            confirmed.append(beat)
+        else:
+            prior["required"] = True
+            prior["shots"] = sorted(set(prior["shots"]).union(beat["shots"]))
+    return direction
+
+
 async def generate_reference_script_plan(
     request: TextGenerationRequest,
     *,
@@ -1104,7 +1236,8 @@ async def generate_reference_script_plan(
         formal_script_plan_path = script_review.official_reference_script_plan_path(project_path, episode)
         scene_first = project.get("content_mode") == "drama" and segment_storyboards_enabled(project)
         creative_context = (
-            ContextBuilder.build(
+            await asyncio.to_thread(
+                ContextBuilder.build,
                 project_path,
                 project,
                 episode,
@@ -1142,22 +1275,15 @@ async def generate_reference_script_plan(
             if generator is None:
                 director_plan = "实际运行时在此注入第一阶段整集导演设计及镜号"
             else:
-
-                async def generate_direction(client: TextGenerator, prompt: str, schema: type[BaseModel]) -> dict:
-                    response = await client.generate(
-                        BackendTextGenerationRequest(
-                            prompt=prompt,
-                            response_schema=schema,
-                            context_revisions=creative_context.revisions() if creative_context else None,
-                        ),
-                        project_name=project_name,
-                        require_complete=True,
-                    )
-                    return _parse_script_plan_json(response.text, schema, label="整集导演设计", top_shape="JSON")
-
-                direction = await generate_direction(generator, direction_prompt, EpisodeDirection)
-                for scene in direction["scenes"]:
-                    scene["shots"] = [canonicalize_registered_dialogue(shot, characters) for shot in scene["shots"]]
+                direction = await generate_scene_direction(
+                    generator,
+                    direction_prompt=direction_prompt,
+                    novel_text=novel_text,
+                    characters=characters,
+                    project_name=project_name,
+                    revisions=creative_context.revisions() if creative_context else None,
+                    screenplay=prompt_inputs["source_kind"] == "screenplay",
+                )
                 director_plan = render_episode_direction(
                     direction,
                     source_language=cast(str | None, prompt_inputs["source_language"]),
@@ -1233,33 +1359,42 @@ async def generate_reference_script_plan(
         schema = build_reference_units_script_plan_model(
             split_caps.durations, director_shot_count=len(director_shots) if direction else None
         )
-        result = await generator.generate(
-            BackendTextGenerationRequest(
-                prompt=prompt,
-                response_schema=schema,
-                context_revisions=(
-                    {
-                        **creative_context.revisions(),
-                        f"episode/{episode}/confirmed_direction": script_review.content_fingerprint_of_data(direction),
-                    }
-                    if creative_context and direction
-                    else None
-                ),
+        split_request = BackendTextGenerationRequest(
+            prompt=prompt,
+            response_schema=schema,
+            reasoning_effort=getattr(generator, "execution_reasoning_effort", None) if scene_first else None,
+            context_revisions=(
+                {
+                    **creative_context.revisions(),
+                    f"episode/{episode}/confirmed_direction": script_review.content_fingerprint_of_data(direction),
+                }
+                if creative_context and direction
+                else None
             ),
-            project_name=project_name,
         )
-        flat = await asyncio.to_thread(
-            _parse_script_plan_json, result.text, schema, label="script_plan 拆分内容", top_shape="{units}"
+        flat = await _generate_complete_plan(
+            generator,
+            split_request,
+            schema,
+            project_name=project_name,
+            label="script_plan 拆分内容",
+            retry_hint=(
+                "\nReturn compact, valid JSON. Keep the complete shot number sequence. Use short setup and "
+                "handoff fields; omit frame text when the director already supplies it."
+                if scene_first
+                else ""
+            ),
         )
         flat_units = flat["units"]
         new_assets = dedupe_new_assets(flat[NEW_ASSETS_FIELD])
         boundaries = ""
 
         if direction is not None:
-            boundaries = "\n分组边界：\n" + "\n".join(
-                f"- D{unit['shots'][-1]['number']} 后｜{unit['boundary_reason']}" for unit in flat_units
-            )
             canonicalize_execution_asset_mentions(project, new_assets, flat_units)
+            shot_source_lines: dict[int, int] = {}
+            for beat in direction["coverage"]:
+                for number in beat["shots"]:
+                    shot_source_lines.setdefault(number, beat["source_line"])
             flat_units = await asyncio.to_thread(
                 project_director_shot_packing,
                 director_shots,
@@ -1270,6 +1405,10 @@ async def generate_reference_script_plan(
                 supported_durations=split_caps.reference_durations,
                 voice_reference_seconds=voice_reference_seconds,
                 voice_reference_limit_seconds=audio_limit,
+                shot_source_lines=shot_source_lines,
+            )
+            boundaries = "\n分组边界：\n" + "\n".join(
+                f"- D{unit['last_director_shot']} 后｜{unit['boundary_reason']}" for unit in flat_units
             )
         raw_units = build_reference_units_from_flat(flat_units, unit_ids=[""] * len(flat_units))
         content = with_new_assets({"units": raw_units}, new_assets)

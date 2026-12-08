@@ -606,6 +606,7 @@ function ownerRow(facts: Facts, rows: StepRowView[], action: WorkflowNextAction)
     case "generate_videos":
       return "videos";
     case "create_edit_timeline":
+    case "render_final_cut":
       return "edit";
     case "wait_for_task":
       return rows.find((row) => row.steps.some((step) => step.state === "active"))?.key ?? null;
@@ -877,6 +878,18 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
           editTimelineCount(facts, ctx) > 0
             ? [openEditViewAct(ctx, "open-edit-view", t("workflow:act_open_edit_view"))]
             : [],
+      };
+    case "render_final_cut":
+      return {
+        ...base,
+        primary: [
+          openEditViewAct(
+            ctx,
+            "render-final-cut",
+            t("workflow:act_go_render"),
+            typeof action.args.timeline === "string" ? action.args.timeline : undefined,
+          ),
+        ],
       };
     case "wait_for_task":
       if (rowKey === "source") {

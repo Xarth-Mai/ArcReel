@@ -111,6 +111,15 @@ def test_segment_boards_inherit_scene_staging_and_only_the_same_scene_board(tmp_
     assert "East stair above the drain" in cutaway.semantics.image_prompt
     assert "South window" not in cutaway.semantics.image_prompt
 
+    script["direction"]["scenes"][0]["shots"].append("cutaway")
+    boards[0]["text"] = boards[0]["text"].replace("[Shot 1]", "[Shot 1] [D1]", 1)
+
+    boards[1]["text"] = "[Shot 1] [D2]\n故事板定格：@[Study] 手按住信。\n[Shot 2] [D3]\n故事板定格：@[Street] 空台阶。"
+    mixed = storyboard_image_input(project, script, episode=1, resource_id="E1U2", observation=observation)
+    assert "Shared scene staging for panels at @[Study] only." in mixed.semantics.image_prompt
+    assert "West window" in mixed.semantics.image_prompt
+    assert "East stair above the drain" in mixed.semantics.image_prompt
+
 
 def _project_with_derivative_product_and_previous(project_path):
     (project_path / "products" / "保温杯.png").write_bytes(b"product-sheet")

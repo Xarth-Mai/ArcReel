@@ -68,4 +68,6 @@ For `repair_video_units` or `patch_episode_script`, read the script or provided 
 
 At `create_edit_timeline`, fill missing TTS with `generate_narration_audio` if `plan.status.artifacts.audio.missing_ids` is nonempty. A TTS setting authorizes filling missing audio; specify `segment_ids` to redo stale audio. Create the timeline with `manage_timeline({"action": "create", "from": "script", "episode": target.episode, "name": "完整版"})`, then follow [edit-video](../edit-video/SKILL.md).
 
+For `render_final_cut`, follow [edit-video](../edit-video/SKILL.md) and export the approved current timeline revision with the native tool. Use the successful current export as the delivery result.
+
 Show material impacts before out-of-scope paid rework, destructive overwrites, or creative forks. Use `AskUserQuestion` in the embedded host for required choices. While a job is in flight, report its `task_id`, `status` and `provider_checkpoint` and recheck the same plan.

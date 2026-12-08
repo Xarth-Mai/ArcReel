@@ -345,6 +345,7 @@ export default {
   'action_generate_videos': 'сгенерируйте недостающие видео',
   'action_patch_episode_script': 'исправьте поля сценария, перечисленные ниже',
   'action_create_edit_timeline': 'создайте таймлайн монтажа и передайте его агенту',
+  'action_render_final_cut': 'отрендерите текущий монтаж',
   'action_retry_project_migration': 'исправьте указанные файлы проекта и повторите обновление данных',
 
   'problem_generation_unit_not_found': 'Этого фрагмента больше нет в сценарии.',

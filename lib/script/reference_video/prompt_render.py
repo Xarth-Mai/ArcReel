@@ -175,17 +175,15 @@ def render_unit_prompt(
             "product": "the approved product appearance",
         }
         image_lines = [
-            f"<{labels[ref.name]}> is {ref.name}; use @图片{i} as its reference for {reference_purposes[ref.type]}."
+            f"<{labels[ref.name]}> is {ref.name}. @图片{i} anchors {reference_purposes[ref.type]}."
             for i, ref in enumerate(references, 1)
             if ref.type != "storyboard"
         ]
         image_lines.append(
-            f"<Picture 1> is the complete storyboard in @图片{picture}. Use each panel as composition reference "
-            "for its matching shot in reading order. Use the corresponding Subject references for identity and appearance. "
-            "Follow the written blocking, eyelines, actions and speech cues. Worn and held props move with their "
-            "assigned body part until the specified removal, release or handoff. Film each shot in order as a single "
-            "full-frame moving image. Show one view at any moment. Keep the source images off screen: "
-            "no top/bottom or side-by-side split screens, inset images, grids, borders or collages."
+            f"<Picture 1> is the complete storyboard in @图片{picture}. Reframe its panels in reading order as "
+            "full-screen moving shots. Use Subject references for identity. Follow the written blocking, eyelines, "
+            "speech and prop handoffs. Keep worn or held props attached until release. Keep all source images, "
+            "top/bottom or side-by-side split screens, insets, grids, borders and collages off screen."
         )
         for name, label in labels.items():
             declarations = declarations.replace(f"<{name}>", f"<{label}>")

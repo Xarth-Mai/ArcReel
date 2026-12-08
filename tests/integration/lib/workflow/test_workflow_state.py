@@ -18,10 +18,12 @@ from lib.artifacts.artifact_activation import (
     register_current_resource_artifact,
 )
 from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor, ArtifactKey, ProjectArtifactManifestAdapter
+from lib.artifacts.rendered_artifact import commit_rendered_artifact
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
 from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints
 from lib.episode.episode_sources import discover_sources, source_remaining
+from lib.final_cut.basis import final_cut_artifact_path, final_cut_key, resolve_final_cut_variant
 from lib.infra.json_io import atomic_write_json
 from lib.project.episode_asset_references import episode_referenced_assets
 from lib.project.project_manager import ProjectManager
@@ -562,7 +564,12 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
     assert editing.content is not None
     assert not editing.content.episode_complete
 
-    timeline_id = _create_edit_timeline(pm)
+    timeline_id = _create_edit_timeline(pm, exported=False)
+    pending = service.get_status("demo")
+    assert pending.next_action.type == "render_final_cut"
+    assert pending.next_action.args == {"timeline": timeline_id, "revision": 1}
+    assert not workflow_finished(pending)
+    export = _export_final_cut(pm, 1, timeline_id)
     ready = service.get_status("demo")
     assert ready.next_action.type == "none"
     assert workflow_finished(ready)
@@ -571,6 +578,20 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
     assert ready.artifacts["edit_timelines"] == {"timeline_ids": [timeline_id]}
     assert ready.content is not None
     assert ready.content.episode_complete
+
+    timeline_path = project_path / f"edit_timelines/episode_1/{timeline_id}.json"
+    timeline = json.loads(timeline_path.read_text())
+    timeline["revisions"].append({**timeline["revisions"][-1], "number": 2, "parent": 1, "summary": "更新剪辑"})
+    atomic_write_json(timeline_path, timeline)
+    for currency in ("verified", "registered"):
+        summary = service.get_project_summary("demo", currency=currency)
+        assert summary.episodes[0].status == "in_production"
+    stale = service.get_status("demo")
+    assert stale.next_action.type == "render_final_cut"
+    assert stale.next_action.args == {"timeline": timeline_id, "revision": 2}
+    export.unlink()
+    assert not workflow_finished(service.get_status("demo"))
+    _export_final_cut(pm, 1, timeline_id)
 
     if os.geteuid() != 0:
         edit_root = project_path / "edit_timelines"
@@ -611,6 +632,8 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
     )
     atomic_write_json(script_path, script)
     _register_produced_artifacts(project_path)
+    assert service.get_status("demo").next_action.type == "render_final_cut"
+    _export_final_cut(pm, 1, timeline_id)
     still_ready = service.get_status("demo")
     assert workflow_finished(still_ready)
     assert still_ready.artifacts["audio"]["current_ids"] == ["E1S01"]
@@ -851,15 +874,45 @@ def test_edit_timelines_are_stated_before_the_videos_are_complete(tmp_path: Path
     assert not status.content.episode_complete
 
 
-def _create_edit_timeline(pm: ProjectManager, episode: int = 1) -> str:
-    """按脚本机械新建一条剪辑时间线，让该集走完「剪辑」一步。"""
+def _create_edit_timeline(pm: ProjectManager, episode: int = 1, *, exported: bool = True) -> str:
+    """按脚本创建时间线，并按需登记当前版本的成片测试产物。"""
 
     readout = asyncio.run(
         EditTimelineService(pm).create_from_script(
             "demo", episode=episode, name="完整版", author=RevisionAuthor(kind="creator", user_id="u1")
         )
     )
+    if exported:
+        _export_final_cut(pm, episode, readout.timeline.id)
     return readout.timeline.id
+
+
+def _export_final_cut(pm: ProjectManager, episode: int, timeline_id: str) -> Path:
+    project_path = pm.get_project_path("demo")
+    project = pm.load_project("demo")
+    variant = resolve_final_cut_variant(project, subtitles="no_subtitles")
+    key = final_cut_key(episode, timeline_id, variant)
+    path = final_cut_artifact_path(episode, timeline_id, variant)
+    basis = active_artifact_currency_resolver(project_path, project).resolve_basis(key)
+    assert basis is not None
+
+    async def render(output: Path, _workspace: Path) -> None:
+        await asyncio.to_thread(output.write_bytes, b"final cut")
+
+    async def accept(_output: Path) -> None:
+        pass
+
+    asyncio.run(
+        commit_rendered_artifact(
+            project_path,
+            key=key,
+            artifact_path=path,
+            basis=basis,
+            render=render,
+            accept=accept,
+        )
+    )
+    return project_path / path
 
 
 def _count_source_reads(monkeypatch: pytest.MonkeyPatch, project_path: Path) -> dict[str, int]:
@@ -2786,6 +2839,13 @@ def test_large_ledger_plans_only_returned_target_and_visible_unfinished_rows(
     atomic_write_json(manifest_path, manifest)
     pm.update_project("demo", lambda project: project.update(episodes=ledger))
 
+    # Supply the delivery fact for these synthetic rows. Their media history is not copied.
+    monkeypatch.setattr(
+        WorkflowStateService,
+        "_has_current_final_cut",
+        staticmethod(lambda _root, _project, timelines, _resolver: bool(timelines)),
+    )
+
     script_reads = []
     snapshot = ProjectArtifactManifestAdapter.inspect_artifact_snapshot
 
@@ -2881,7 +2941,7 @@ def test_window_completion_and_auto_target_agree_with_explicit_full_status(
     else:
         _one_complete_episode(pm, path)
     if case != "normal":
-        _create_edit_timeline(pm)
+        _create_edit_timeline(pm, exported=case != "needs_replan")
 
     if case == "unfinished_tail":
         pm.update_project(
@@ -2942,7 +3002,7 @@ def test_window_completion_and_auto_target_agree_with_explicit_full_status(
         assert row.next_action == (None if row.episode_complete else explicit.next_action)
     expected = service.get_status("demo", 2 if case == "unfinished_tail" else 1)
     assert expected.content is not None
-    if case in {"complete", "needs_replan", "ad", "stale"}:
+    if case in {"complete", "ad", "stale"}:
         assert expected.content.episode_complete
     if case in {"history", "unsafe_video", "unreadable_video"}:
         assert expected.artifacts["videos"].get("state") == "blocked"
@@ -2954,7 +3014,7 @@ def test_window_completion_and_auto_target_agree_with_explicit_full_status(
         expected.content.project_complete = case == "complete"
         expected.next_action = expected.next_action.model_copy(
             update={
-                "reason": "every episode has an edit timeline"
+                "reason": "every episode has a current final cut"
                 if case == "complete"
                 else "every episode awaits replanning"
             }

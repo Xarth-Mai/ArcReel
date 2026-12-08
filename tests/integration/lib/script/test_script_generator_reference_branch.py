@@ -823,6 +823,7 @@ async def test_director_context_survives_script_confirmation(plan_only_reference
     prompt = await ScriptGenerator(project).build_prompt(episode=1)
     assert direction["arc"] in prompt
     assert "门里门外由铜铃声相连" in prompt
+    assert "侧拍扶门" not in prompt
     assert "原文校对片段（只读，不输出）：\n原文" in prompt
 
 
@@ -1221,9 +1222,19 @@ async def test_segment_authoring_keeps_independent_unit_when_neighbor_is_over_re
 
 
 @pytest.mark.parametrize(
-    "defect", ["missing_sections", "summary_only", "over_budget", "workflow_budget", "source_changed", "refs_changed"]
+    "defect",
+    [
+        "missing_sections",
+        "summary_only",
+        "over_budget",
+        "workflow_budget",
+        "source_changed",
+        "refs_changed",
+        "truncate_then_recover",
+        "schema_exhausted_then_recover",
+    ],
 )
-async def test_segment_v3_authoring_uses_neighbor_context_without_automatic_repair(
+async def test_segment_v3_authoring_retries_failed_unit_with_neighbor_context(
     reference_project, set_video_request_facts, defect
 ):
     settings_path = reference_project / "project.json"
@@ -1289,6 +1300,24 @@ async def test_segment_v3_authoring_uses_neighbor_context_without_automatic_repa
             )
         first_text = _prompt_authoring_response(candidate)
     generator.generate.return_value = MagicMock(text=first_text)
+    if defect in {"truncate_then_recover", "schema_exhausted_then_recover"}:
+        from lib.backends.text_backends.base import StructuredOutputExhaustedError, TextOutputTruncatedError
+
+        truncated = defect == "truncate_then_recover"
+        generator.generate.side_effect = [
+            TextOutputTruncatedError(provider="test", model="test", output_tokens=100)
+            if truncated
+            else StructuredOutputExhaustedError(provider="test", model="test", reason="missing units"),
+            MagicMock(text=_prompt_authoring_response(v3)),
+        ]
+        await ScriptGenerator(reference_project, generator=generator).generate(1)
+        assert generator.generate.await_count == 2
+        assert ("text_output_truncated" if truncated else "invalid_response") in generator.generate.await_args.args[
+            0
+        ].prompt
+        assert not _formal_units(reference_project)["E1U01"].get("pending_authoring")
+        assert _formal_units(reference_project)["E1U02"]["text"] == "下段从扶住门把接起"
+        return
     if defect == "source_changed":
 
         async def change_source(*args, **kwargs):
@@ -1305,8 +1334,9 @@ async def test_segment_v3_authoring_uses_neighbor_context_without_automatic_repa
     expected_board_basis = board_basis()
     with pytest.raises(ReferenceAuthoringFailed, match="E1U01"):
         await ScriptGenerator(reference_project, generator=generator).generate(1)
-    assert generator.generate.await_count == 1
-    first = generator.generate.await_args.args[0]
+    assert generator.generate.await_count == 2
+    first = generator.generate.await_args_list[0].args[0]
+    assert "请修正以下单元" in generator.generate.await_args.args[0].prompt
     assert "Execution language: English." in first.prompt
     assert "registered asset name verbatim" in first.prompt
     assert "只读衔接参考（后段开场 E1U02" in first.prompt

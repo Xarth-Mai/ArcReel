@@ -168,9 +168,9 @@ async def test_timeline_creation_refreshes_project_events_and_completes_workflow
             assert payload["changes"][0]["entity_type"] == "episode"
             assert payload["changes"][0]["episode"] == 1
             after = await planner.get_plan("demo", request, queue=queue)
-            assert after.next_action.type == "none"
-            assert workflow_finished(after.status)
-            assert after.steps[-1].state == "completed"
+            assert after.next_action.type == "render_final_cut"
+            assert not workflow_finished(after.status)
+            assert after.steps[-1].state == "ready"
     finally:
         await service.shutdown()
 

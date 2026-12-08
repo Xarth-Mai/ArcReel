@@ -6,7 +6,7 @@ This reference applies when writing, previewing or repairing H3 video prompts. T
 
 - ArcReel's Segment storyboard route stores a V3 execution body. Keep its section names, planned Shot IDs and unit-relative cuts. The renderer derives subject, picture, voice and dialogue labels from the body and actual attachments. Preview the compiled request before submitting
 - For a task that explicitly calls for the provider's three-part writing format, use `integrated_multimodal_description`, `overall_soundscape` and `non_diegetic_music`, with ordered `[Shot N]` entries in the description
-- For an explicitly requested official Ref2VA rewrite, use `subject_definitions`, `summary`, `retention_analysis`, `detailed_description`, `overall_soundscape` and `non_diegetic_music`. Follow an expressly specified delivery template when the task calls for that template. Keep each format's headings and markers intact
+- For an explicitly requested official Ref2VA rewrite, use `subject_definitions`, `summary`, `retention_analysis`, `detailed_description`, `overall_soundscape` and `non_diegetic_music`. Follow an expressly specified delivery template when the task calls for that template. These headings belong to the writing format. Submit the compiled text and attachments using the selected adapter's existing request contract
 - Return only the requested artifact. Translate descriptive prose when needed and preserve field names, approved asset names and tags. Preserve the original language of spoken words and required visible text
 
 ## Prepare a self-contained unit

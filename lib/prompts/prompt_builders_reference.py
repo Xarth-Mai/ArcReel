@@ -80,9 +80,17 @@ def render_episode_direction(
                 speech = normative_lines(shot)
                 estimate = ""
                 if speech:
-                    modes = dict.fromkeys("现场台词" if speaker else "后期独白" for _, speaker, _ in speech)
+                    modes = dict.fromkeys(
+                        {
+                            "dialogue": "现场台词",
+                            "native_inner_monologue": "原生心声",
+                            "inner_monologue": "后期心声",
+                            "voiceover": "后期画外音",
+                        }[delivery]
+                        for delivery, _, _ in speech
+                    )
                     seconds = dialogue_spoken_seconds(shot, source_language, speech_rate_override)
-                    estimate = f"（发声：{'、'.join(modes)}，自然语速约 {seconds:.1f} 秒，另留不能并行的动作时间）"
+                    estimate = f"（发声：{'、'.join(modes)}，按项目语速估算 {seconds:.1f} 秒，另留表演余量）"
                 lines.append(f"[D{index}]{estimate} {shot}")
         number = end
     return "\n".join(lines)

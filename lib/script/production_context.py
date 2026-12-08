@@ -19,6 +19,7 @@ from lib.prompts.prompt_builders_reference import render_episode_direction
 from lib.script.script_plan_validation import EpisodePlanSource, read_episode_plan_source
 from lib.script.script_review import content_fingerprint_of_data
 from lib.script.storyboard_sequence import segment_storyboard_plan_text
+from lib.speech.speech_rate import SPEECH_RATE_FIELD, project_speech_rate_override
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +47,7 @@ class ContextBuilder:
         outline, _ = episode_outline_context(project, episode)
         details = {
             key: project[key]
-            for key in ("overview", "style", "style_description", "source_language")
+            for key in ("overview", "style", "style_description", "source_language", SPEECH_RATE_FIELD)
             if project.get(key)
         }
         previous_handoff = None
@@ -91,7 +92,12 @@ class ContextBuilder:
             blocks.append(previous)
         if self.direction:
             title = "已确认的整集导演设计与镜序" if include_director_shots else "已确认的整集叙事弧线、场次与镜号范围"
-            direction = render_episode_direction(self.direction, include_shots=include_director_shots)
+            direction = render_episode_direction(
+                self.direction,
+                include_shots=include_director_shots,
+                source_language=self.project_details.get("source_language"),
+                speech_rate_override=project_speech_rate_override(self.project_details),
+            )
             blocks.append(f"{title}：\n{direction}")
         if self.source.text:
             blocks.append(f"本集完整原文（{self.source.path}，只供剧情与动作校对）：\n{self.source.text}")

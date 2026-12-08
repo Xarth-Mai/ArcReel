@@ -388,15 +388,21 @@ def storyboard_image_input(
         if scene_index is not None:
             scene = script["direction"]["scenes"][scene_index]
             opening = items[scene_indices.index(scene_index)]
-            shared_set = segment_storyboard_locations(opening, project, shot_index=0)
-            panel_sets = segment_storyboard_locations(item, project)
+            shared_set = segment_storyboard_locations(opening, project, shot_index=0, catalog=catalog)
+            panel_sets = {ref.name for ref in refs if ref.type == "scene"}
+            mixed_sets = not panel_sets <= shared_set
             if (
                 isinstance(scene.get("staging"), str)
                 and scene["staging"].strip()
-                and (not shared_set or panel_sets <= shared_set)
+                and (not shared_set or not mixed_sets or (len(shared_set) == 1 and bool(panel_sets & shared_set)))
             ):
+                scope = (
+                    f"Shared scene staging for panels at @[{next(iter(shared_set))}] only. "
+                    if shared_set and mixed_sets
+                    else "Shared staging applies only to the physical set of each panel. "
+                )
                 staging = (
-                    "Shared staging applies only to the physical set of each panel. For a cutaway or flashback, "
+                    scope + "For a cutaway or flashback, "
                     "use the named location's geography and light. Each panel sets its visible action and prop state.\n"
                     + scene["staging"].strip()
                     + "\n"
@@ -405,7 +411,7 @@ def storyboard_image_input(
                 index > 0
                 and scene_indices[index - 1] == scene_index
                 and not item.get("segment_break")
-                and same_segment_storyboard_location(items[index - 1], item, project)
+                and same_segment_storyboard_location(items[index - 1], item, project, catalog=catalog)
             ):
                 assembly.add_previous_storyboard(items[index - 1], id_field=id_field, episode=episode)
                 if any(ref.visual.role == PREVIOUS_STORYBOARD_ROLE for ref in assembly.references):

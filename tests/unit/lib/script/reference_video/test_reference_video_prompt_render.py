@@ -114,14 +114,14 @@ def test_segment_board_reference_keeps_identity_with_actual_character_images():
         _SOFT,
     )
 
-    assert "<Subject 2> is 李四; use @图片2" in rendered.prompt
-    assert "<Subject 3> is 张三; use @图片3" in rendered.prompt
+    assert "<Subject 2> is 李四. @图片2 anchors identity" in rendered.prompt
+    assert "<Subject 3> is 张三. @图片3 anchors identity" in rendered.prompt
     assert "<Picture 1> is the complete storyboard in @图片4" in rendered.prompt
     assert "set geography, landmarks and practical light" in rendered.prompt
-    assert "Use the corresponding Subject references for identity and appearance" in rendered.prompt
+    assert "Use Subject references for identity" in rendered.prompt
     assert "non_diegetic_music: A quiet score enters on the cut." in rendered.prompt
     assert "Avoid: background music" not in rendered.prompt
-    assert "Show one view at any moment" in rendered.prompt
+    assert "full-screen moving shots" in rendered.prompt
     assert "top/bottom or side-by-side split screens" in rendered.prompt
     assert 'Seated <Subject 2> looks at <Subject 3>. The sign reads "请勿入内".' in rendered.prompt
     assert "<Subject 3> says {李四，你听我说。}" in rendered.prompt

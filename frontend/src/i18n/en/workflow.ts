@@ -269,6 +269,7 @@ export default {
   'action_generate_videos': 'generate the missing videos',
   'action_patch_episode_script': 'correct the script fields listed below',
   'action_create_edit_timeline': 'create an edit timeline and let the Agent edit it',
+  'action_render_final_cut': 'render the current final cut',
   'action_retry_project_migration': 'fix the reported project files, then retry the data upgrade',
 
   'problem_generation_unit_not_found': 'This unit is no longer in the script.',

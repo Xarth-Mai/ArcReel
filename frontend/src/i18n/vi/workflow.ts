@@ -271,6 +271,7 @@ export default {
   'action_generate_videos': 'tạo các video còn thiếu',
   'action_patch_episode_script': 'sửa các trường kịch bản được liệt kê bên dưới',
   'action_create_edit_timeline': 'tạo dòng thời gian dựng và giao cho Agent dựng',
+  'action_render_final_cut': 'xuất bản dựng hiện tại',
   'action_retry_project_migration': 'sửa các tệp dự án được báo cáo rồi thử lại việc nâng cấp dữ liệu',
 
   'problem_generation_unit_not_found': 'Đơn vị này không còn trong kịch bản.',

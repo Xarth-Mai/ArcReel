@@ -25,8 +25,8 @@ Read `image.i2i.max_reference_images` from `mcp__arcreel__get_model_capabilities
 ## Workflow
 
 1. Make sure the assets used in the shot are present and within the reference limit.
-2. Conventional boards use native adjacent-shot dependencies. Generate missing Segment boards in parallel and reuse valid boards. Only when a shared reference is known to be missing evidence or contradictory, verify the fix on one affected board while unrelated units proceed.
-3. Save each Segment board as a single image. Use the director’s still for each panel and bind its visible subjects. If a character stands behind the camera, show the on-screen character looking off-frame toward them. Keep that cast reference in panels where the character is actually seen. On the full production path, finish native V3 authoring before spending on boards.
+2. Generate missing boards through the native queue and reuse valid boards. Same-set continuity can use the preceding registered board. Separate sets can advance independently, including a cutaway within a dramatic scene. Verify a correction on the affected board while unrelated units proceed.
+3. Save each Segment board as a single image. Use the director’s still for each panel and bind its visible subjects. An opening frame holds the pre-action state, while a chosen contact or result panel shows that specific phase. For a panel in another location, use that location’s geography and lighting. On the full production path, finish native V3 authoring before spending on boards.
 
 ## Review images
 
