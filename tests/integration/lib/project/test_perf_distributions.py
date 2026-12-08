@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pytest
 
+from lib.edit_timeline.store import EditTimelineStore
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.workflow.workflow_state import WorkflowStateService
+from tests.factories import register_final_cut_fixture
 
 
 @pytest.mark.parametrize("distribution", ["complete", "tail", "stale"])
@@ -40,6 +42,8 @@ def test_perf_project_distribution(tmp_path: Path, distribution: str):
     project = json.loads((pm.get_project_path("demo") / "project.json").read_bytes())
     assert project["default_text_backend"] == "ark/doubao-seed-2-1-lite-260915"
     assert project["schema_version"] == CURRENT_PROJECT_SCHEMA_VERSION
+    for timeline in EditTimelineStore(pm, "demo").list_documents():
+        register_final_cut_fixture(pm, timeline.episode, timeline.id)
     service = WorkflowStateService(pm)
     first = service.get_status("demo", episode=1)
     second = service.get_status("demo", episode=2)

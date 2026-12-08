@@ -177,13 +177,20 @@ def read_timeline_document(
     if not is_timeline_id(timeline_id):
         return None
     path = project_dir / EDIT_TIMELINES_DIRNAME / f"episode_{episode}" / f"{timeline_id}.json"
-    if not path.is_file():
-        return None
-    try:
-        document = _parse_document(path, read_bytes)
-    except EditTimelineError:
-        return None
-    return document if document.episode == episode else None
+    candidates = (
+        (path,)
+        if path.is_file()
+        else (directory / path.name for _, directory in episode_timeline_dirs(project_dir, episode))
+    )
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        try:
+            document = _parse_document(candidate, read_bytes)
+        except EditTimelineError:
+            return None
+        return document if document.episode == episode else None
+    return None
 
 
 __all__ = [

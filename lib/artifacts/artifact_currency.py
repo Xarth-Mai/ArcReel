@@ -19,6 +19,7 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifest,
     ArtifactManifestEntry,
     ArtifactManifestError,
+    ArtifactManifestSnapshot,
     ArtifactObservation,
     ArtifactStatus,
     ProjectArtifactManifestAdapter,
@@ -114,7 +115,18 @@ class RegisteredArtifactResolver:
         if not project_schema_is_current(project):
             raise ProjectMigrationError("Artifact Manifest is not activated for this project schema")
         self._adapter = ProjectArtifactManifestAdapter(Path(project_dir).resolve(strict=True))
-        self._entries = self._adapter.snapshot_entries()
+        self._snapshot = self._adapter.read_snapshot()
+        self._project = project
+        self._project_dir = project_dir
+        self._verified: ArtifactCurrencyResolver | None = None
+
+    def verified(self) -> ArtifactCurrencyResolver:
+        """Verify a delivery artifact using the same Manifest snapshot as the availability scan."""
+        if self._verified is None:
+            self._verified = ArtifactCurrencyResolver(
+                self._project_dir, project=dict(self._project), manifest_snapshot=self._snapshot
+            )
+        return self._verified
 
     def batch_inspect(self) -> AbstractContextManager[None]:
         return self._adapter.batch_inspect()
@@ -129,7 +141,7 @@ class RegisteredArtifactResolver:
             )
         if not observation.present:
             return ArtifactComparison(status=ArtifactStatus.MISSING, artifact_path=observation.artifact_path)
-        entry = self._entries.get(key)
+        entry = self._snapshot.entries.get(key)
         if entry is None or entry.artifact_path != observation.artifact_path:
             return ArtifactComparison(status=ArtifactStatus.MISSING, artifact_path=observation.artifact_path)
         return ArtifactComparison(status=ArtifactStatus.CURRENT, artifact_path=observation.artifact_path)
@@ -143,7 +155,13 @@ class ArtifactCurrencyResolver:
     does not change this request's answers.
     """
 
-    def __init__(self, project_dir: Path, *, project: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        project_dir: Path,
+        *,
+        project: dict[str, Any] | None = None,
+        manifest_snapshot: ArtifactManifestSnapshot | None = None,
+    ) -> None:
         self._runtime = RuntimePlanningContext()
         self._project_dir = project_dir.resolve(strict=True)
         self._root: TargetStatePlanner | None = None
@@ -158,7 +176,7 @@ class ArtifactCurrencyResolver:
         self._project = project
         self._runtime.index_asset_names(project)
         self._adapter = ProjectArtifactManifestAdapter(self._project_dir, legacy_history=self._runtime.history)
-        self.manifest_snapshot = self._adapter.read_snapshot()
+        self.manifest_snapshot = manifest_snapshot if manifest_snapshot is not None else self._adapter.read_snapshot()
         if self._root is not None:
             self._root.manifest_snapshot = self.manifest_snapshot
             self._root.shared_observations = {}

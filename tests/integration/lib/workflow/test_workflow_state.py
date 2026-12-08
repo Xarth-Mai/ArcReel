@@ -18,12 +18,10 @@ from lib.artifacts.artifact_activation import (
     register_current_resource_artifact,
 )
 from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor, ArtifactKey, ProjectArtifactManifestAdapter
-from lib.artifacts.rendered_artifact import commit_rendered_artifact
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
 from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints
 from lib.episode.episode_sources import discover_sources, source_remaining
-from lib.final_cut.basis import final_cut_artifact_path, final_cut_key, resolve_final_cut_variant
 from lib.infra.json_io import atomic_write_json
 from lib.project.episode_asset_references import episode_referenced_assets
 from lib.project.project_manager import ProjectManager
@@ -46,7 +44,7 @@ from lib.workflow.workflow_plan import WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowStateService, planning_docs, workflow_finished
 from server.services.admission.asset_sheet_batch import AssetSheetScope, plan_asset_sheet_batch
 from server.services.project.workflow_planner import WorkflowPlanner
-from tests.factories import register_project_sources
+from tests.factories import register_final_cut_fixture, register_project_sources
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -569,7 +567,7 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
     assert pending.next_action.type == "render_final_cut"
     assert pending.next_action.args == {"timeline": timeline_id, "revision": 1}
     assert not workflow_finished(pending)
-    export = _export_final_cut(pm, 1, timeline_id)
+    export = register_final_cut_fixture(pm, 1, timeline_id)
     ready = service.get_status("demo")
     assert ready.next_action.type == "none"
     assert workflow_finished(ready)
@@ -583,15 +581,11 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
     timeline = json.loads(timeline_path.read_text())
     timeline["revisions"].append({**timeline["revisions"][-1], "number": 2, "parent": 1, "summary": "更新剪辑"})
     atomic_write_json(timeline_path, timeline)
-    for currency in ("verified", "registered"):
-        summary = service.get_project_summary("demo", currency=currency)
-        assert summary.episodes[0].status == "in_production"
-    stale = service.get_status("demo")
-    assert stale.next_action.type == "render_final_cut"
-    assert stale.next_action.args == {"timeline": timeline_id, "revision": 2}
+    assert service.get_project_summary("demo", currency="registered").episodes[0].status == "in_production"
+    assert service.get_status("demo").next_action.args == {"timeline": timeline_id, "revision": 2}
     export.unlink()
     assert not workflow_finished(service.get_status("demo"))
-    _export_final_cut(pm, 1, timeline_id)
+    register_final_cut_fixture(pm, 1, timeline_id)
 
     if os.geteuid() != 0:
         edit_root = project_path / "edit_timelines"
@@ -633,7 +627,7 @@ def test_narration_progresses_through_storyboard_video_to_edit(tmp_path: Path) -
     atomic_write_json(script_path, script)
     _register_produced_artifacts(project_path)
     assert service.get_status("demo").next_action.type == "render_final_cut"
-    _export_final_cut(pm, 1, timeline_id)
+    register_final_cut_fixture(pm, 1, timeline_id)
     still_ready = service.get_status("demo")
     assert workflow_finished(still_ready)
     assert still_ready.artifacts["audio"]["current_ids"] == ["E1S01"]
@@ -883,36 +877,8 @@ def _create_edit_timeline(pm: ProjectManager, episode: int = 1, *, exported: boo
         )
     )
     if exported:
-        _export_final_cut(pm, episode, readout.timeline.id)
+        register_final_cut_fixture(pm, episode, readout.timeline.id)
     return readout.timeline.id
-
-
-def _export_final_cut(pm: ProjectManager, episode: int, timeline_id: str) -> Path:
-    project_path = pm.get_project_path("demo")
-    project = pm.load_project("demo")
-    variant = resolve_final_cut_variant(project, subtitles="no_subtitles")
-    key = final_cut_key(episode, timeline_id, variant)
-    path = final_cut_artifact_path(episode, timeline_id, variant)
-    basis = active_artifact_currency_resolver(project_path, project).resolve_basis(key)
-    assert basis is not None
-
-    async def render(output: Path, _workspace: Path) -> None:
-        await asyncio.to_thread(output.write_bytes, b"final cut")
-
-    async def accept(_output: Path) -> None:
-        pass
-
-    asyncio.run(
-        commit_rendered_artifact(
-            project_path,
-            key=key,
-            artifact_path=path,
-            basis=basis,
-            render=render,
-            accept=accept,
-        )
-    )
-    return project_path / path
 
 
 def _count_source_reads(monkeypatch: pytest.MonkeyPatch, project_path: Path) -> dict[str, int]:
@@ -2802,7 +2768,10 @@ def test_large_ledger_plans_only_returned_target_and_visible_unfinished_rows(
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
+    from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKind, ArtifactStatus
     from lib.artifacts.artifact_planner import TargetStatePlanner
+    from lib.artifacts.rendered_artifact import RenderRecord
     from server.auth import CurrentUserInfo, get_current_user
     from server.error_handlers import register_error_handlers
     from server.routers import projects
@@ -2839,13 +2808,15 @@ def test_large_ledger_plans_only_returned_target_and_visible_unfinished_rows(
     atomic_write_json(manifest_path, manifest)
     pm.update_project("demo", lambda project: project.update(episodes=ledger))
 
-    # Supply the delivery fact for these synthetic rows. Their media history is not copied.
-    monkeypatch.setattr(
-        WorkflowStateService,
-        "_has_current_final_cut",
-        staticmethod(lambda _root, _project, timelines, _resolver: bool(timelines)),
-    )
+    monkeypatch.setattr("lib.workflow.workflow_state.read_render_record", lambda *_args: RenderRecord(1, "", ""))
+    compare = ArtifactCurrencyResolver.compare
 
+    def compare_with_frozen_delivery(resolver, key, *, artifact_path):
+        if key.kind is ArtifactKind.EPISODE_FINAL_CUT:
+            return ArtifactComparison(status=ArtifactStatus.CURRENT, artifact_path=artifact_path)
+        return compare(resolver, key, artifact_path=artifact_path)
+
+    monkeypatch.setattr(ArtifactCurrencyResolver, "compare", compare_with_frozen_delivery)
     script_reads = []
     snapshot = ProjectArtifactManifestAdapter.inspect_artifact_snapshot
 

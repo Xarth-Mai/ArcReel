@@ -95,12 +95,13 @@ class TextGenerator:
         同一个 ``task_type`` 会服务多种来源（剧本生成与分集规划都走 SCRIPT）。
         """
         backend, target = await resolve_and_assemble_text(task_type, project_name)
-        efforts = target.snapshot.effective.get("reasoning_efforts") or ()
-        execution_effort = (
-            "off"
-            if "off" in efforts and "off" in text_endpoint_protocol(target.spec.endpoint).expressible_efforts
-            else None
-        )
+        execution_effort = None
+        if (
+            task_type == TextTaskType.SCRIPT
+            and "off" in (target.snapshot.effective.get("reasoning_efforts") or ())
+            and "off" in text_endpoint_protocol(target.spec.endpoint).expressible_efforts
+        ):
+            execution_effort = "off"
         return cls(
             backend,
             Ledger(),

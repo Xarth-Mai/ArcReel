@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import struct
 import subprocess
@@ -15,6 +16,7 @@ from typing import Any
 from lib.db.repositories.display_names import build_display_names
 from lib.i18n.display_names import DisplayNames
 from lib.infra.ffmpeg import ffmpeg_executable
+from lib.project.project_manager import ProjectManager
 from server.agent_runtime.models import SessionMeta
 
 
@@ -562,3 +564,35 @@ def register_project_sources(
             register_whole_source_file(project, f"source/{filename}")
         episode_ids.extend(add_own_source_episode(project_dir, project, text, undo=undo) for text in own_episodes)
     return episode_ids
+
+
+def register_final_cut_fixture(pm: ProjectManager, episode: int, timeline_id: str) -> Path:
+    from lib.artifacts.artifact_currency import active_artifact_currency_resolver
+    from lib.artifacts.rendered_artifact import commit_rendered_artifact
+    from lib.final_cut.basis import final_cut_artifact_path, final_cut_key, resolve_final_cut_variant
+
+    project_path = pm.get_project_path("demo")
+    project = pm.load_project("demo")
+    variant = resolve_final_cut_variant(project, subtitles="no_subtitles")
+    key = final_cut_key(episode, timeline_id, variant)
+    path = final_cut_artifact_path(episode, timeline_id, variant)
+    basis = active_artifact_currency_resolver(project_path, project).resolve_basis(key)
+    assert basis is not None
+
+    async def render(output: Path, _workspace: Path) -> None:
+        await asyncio.to_thread(output.write_bytes, b"final cut")
+
+    async def accept(_output: Path) -> None:
+        pass
+
+    asyncio.run(
+        commit_rendered_artifact(
+            project_path,
+            key=key,
+            artifact_path=path,
+            basis=basis,
+            render=render,
+            accept=accept,
+        )
+    )
+    return project_path / path

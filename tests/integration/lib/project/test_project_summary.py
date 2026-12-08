@@ -40,7 +40,7 @@ from lib.project.source_revision import SourceRevisionResult, compute_source_rev
 from lib.script import script_review
 from lib.workflow.workflow_state import WorkflowStateService
 from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME, ProjectArchiveService
-from tests.factories import register_project_sources
+from tests.factories import register_final_cut_fixture, register_project_sources
 from tests.integration.lib.artifacts.test_content_digest_currency import _age, _count_content_reads
 from tests.integration.lib.content_read_support import observe_builtin_open
 from tests.integration.lib.episode_media_support import episodes_with_media
@@ -117,7 +117,7 @@ def _episode_with_media(
     )
     _register_produced_artifacts(project_path)
     if edit_timeline:
-        _create_edit_timeline(pm)
+        register_final_cut_fixture(pm, 1, _create_edit_timeline(pm, exported=False))
 
 
 def _count_artifact_opens(monkeypatch: pytest.MonkeyPatch, project_path: Path) -> dict[str, int]:

@@ -1658,7 +1658,7 @@ class WorkflowStateService:
                 continue
             if isinstance(resolver, RegisteredArtifactResolver):
                 try:
-                    resolver = ArtifactCurrencyResolver(project_path, project=project)
+                    resolver = resolver.verified()
                 except (ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError):
                     return False
             key = final_cut_key(timeline.episode, timeline.id, variant)

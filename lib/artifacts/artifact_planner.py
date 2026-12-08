@@ -1649,16 +1649,15 @@ class TargetStatePlanner:
         )
 
     def _timeline(self, episode: int, timeline_id: str):
-        from lib.edit_timeline.store import document_relpath, read_timeline_document
+        from lib.edit_timeline.store import read_timeline_document
 
-        relative = document_relpath(episode, timeline_id)
-        if self._safe_present_path(relative) is None:
-            return None
         return read_timeline_document(
             self.project_dir,
             episode,
             timeline_id,
-            read_bytes=lambda _: self._read_dependency(relative, "edit timeline"),
+            read_bytes=lambda path: self._read_dependency(
+                path.relative_to(self.project_dir).as_posix(), "edit timeline"
+            ),
         )
 
     def _plan_final_cut(self, key: ArtifactKey) -> None:
