@@ -31,6 +31,7 @@ PROJECT = {
     ("cue", "require_cues", "expected_error"),
     [
         ("At 00:03.200, ", True, "dialogue_window_overflow"),
+        ("At 00:01.800, ", True, "dialogue_window_overflow"),
         ("At 00:00.800, ", True, None),
         ("", True, "dialogue_cue_missing"),
         ("", False, None),
@@ -415,6 +416,10 @@ class TestDialoguePreserved:
     def test_speaker_change_rejected(self):
         with pytest.raises(DraftViolation, match="第 1 条台词被改写"):
             assert_dialogue_preserved("unit E1U01", self.SCRIPT_PLAN, "镜头1：@[李明] 推门\n@[王五]：{我来了。}")
+
+    def test_delivery_change_reports_what_changed_when_words_match(self):
+        with pytest.raises(DraftViolation, match=r"\[Native inner monologue\] @\[李明\]\{我来了。\}"):
+            assert_dialogue_preserved("unit E1U01", "[Native inner monologue] @[李明]{我来了。}", self.SCRIPT_PLAN)
 
     def test_added_dialogue_rejected(self):
         with pytest.raises(DraftViolation, match="台词条数被改动"):

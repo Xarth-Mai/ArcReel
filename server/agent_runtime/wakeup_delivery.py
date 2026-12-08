@@ -50,7 +50,13 @@ logger = logging.getLogger(__name__)
 WakeupDispatchOutcome = Literal["acknowledged", "queued_unconfirmed", "blocked", "unconfirmed"]
 
 _STRANDED_SUBMITTING_AGE_SECONDS = 60.0
-_ROLLING_MEDIA_OPERATIONS = {"generate_storyboards", "generate_grid", "generate_videos", "generate_narration_audio"}
+_ROLLING_MEDIA_OPERATIONS = {
+    "generate_assets",
+    "generate_storyboards",
+    "generate_grid",
+    "generate_videos",
+    "generate_narration_audio",
+}
 
 
 class WakeupBlockedError(RuntimeError):
@@ -311,6 +317,13 @@ class WakeupDeliveryCoordinator:
                 "task_id": member.task_id,
                 "done": False,
             }
+            if batch.operation == "generate_storyboards":
+                payload["review"] = {
+                    "tool": "inspect_images",
+                    "args": {"resource_type": "storyboard", "ids": [member.unit_id]},
+                }
+            elif batch.operation == "generate_videos":
+                payload["review"] = {"tool": "inspect_video_units", "args": {"unit_ids": [member.unit_id]}}
             async with self._session_locks.lock_for(parent.origin_session_id), self._session_factory() as db:
                 repo = WakeupDeliveryRepository(db)
                 current_parent = await repo.get(parent.delivery_id)

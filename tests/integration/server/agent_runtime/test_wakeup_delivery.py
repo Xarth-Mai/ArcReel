@@ -268,6 +268,10 @@ async def test_storyboard_wakeup_respects_batch_progress_and_recovery(db_factory
         assert progress.batch_id == batch.batch_id
         assert progress.terminal_payload["unit_id"] == first["resource_id"]
         assert progress.terminal_payload["done"] is False
+        assert progress.terminal_payload["review"] == {
+            "tool": "inspect_images",
+            "args": {"resource_type": "storyboard", "ids": [first["resource_id"]]},
+        }
         await coordinator.reconcile_on_startup()
         assert dispatcher.envelopes == [progress]
 

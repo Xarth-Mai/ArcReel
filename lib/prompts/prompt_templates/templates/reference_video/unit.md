@@ -30,7 +30,7 @@ subject_definitions:
 
 {{ partial("shared/media_style") }}
 {% if segment_storyboards %}
-Avoid: unrequested subtitles, watermarks and added logos{% if co_present_characters %}, unintended lookalikes in identical clothes{% endif %}.
+Deliver clean footage for the edit: keep subtitles, captions, production notes, watermarks and added logos out of the image. Preserve story-required text on physical objects.{% if co_present_characters %} Keep each visible performer distinct and present only once in the frame unless the shot explicitly calls for a duplicate.{% endif %}
 {% if products %}
 
 Preserve the appearance, proportions, material, packaging, text and logos of {{ products | join(", ") }} exactly as shown in their product references. Apply the project style to the rest of the image.

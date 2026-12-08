@@ -46,12 +46,14 @@ Treat each unit as a standalone take. Carry forward approved identity, costume, 
 
 - `units` 数组与 script_plan_units 一一对应，每项原样返回对应的 `unit_id`：不合并、不拆分、不增删 unit。
 - 每镜从独立的镜头标题行开始。逐字复制定稿中已标出的 `[Shot N] At MM:SS.mmm,` 前缀，随后补写镜尾时间、镜长与画面意图。保留镜号、顺序、切点、转镜方式和 Clip 原定时长。
-- 每个 unit 的**台词与画外音逐字保留**：不改词、不增删、不重排、不换说话人。
+- 每个 unit 的**台词与画外音逐字保留**：不改词、不增删、不重排、不换说话人或发声方式。 Start each cue on its own line with its locked delivery label and, for H3 speech, the in-shot onset. Leave at least one second after the estimated finish of the final native line. Use picture cuts over uninterrupted speech where planned.
   台词配不上你想要的画面时，请按台词写画面——**不要**改台词。
 - 保留定稿的事件、人物关系、揭示顺序和动作结果。沿用明确指定的摄影、声音和参考素材约束，补写与定稿相容的可拍细节。
 {% if segment_storyboards %}
-- Give worn props one owner, attachment point and invariant silhouette. Describe a plot-required physical change in its own shot. Keep diffuse red print, a reflected highlight, flushed skin and emitted light distinct. Attribute light to its actual source and confine any required effect to its scheduled subject and moment.
+- Give worn props one owner, attachment point and invariant silhouette. For a physical transfer, name both surfaces, the one-way path at contact and each resulting state. Keep diffuse red print, a reflected highlight, flushed skin and emitted light distinct. Attribute light to its actual source and confine any required effect to its scheduled subject and moment.
 - Preserve the approved visual bindings in the shots that show those assets. A Segment attachment is available across its shots and does not put that subject in every frame. For a reverse angle, describe only the visible foreground, subject and background in the camera and action blocks. Express a behind-camera participant through the on-screen subject's off-screen eyeline or through their actual off-screen speech, without adding a visible reaction for them. Resolve a conflicting shot binding or board in the source plan before authoring.
+- Bind each recognizable on-screen performer using their registered character or costume variant in `[Action and performance]`. A speaker tag alone binds voice. When the visual reference budget is tight, keep the visible cast and return an over-budget unit to the confirmed plan for regrouping.
+- For an off-screen line, state in the sound block which established performer is speaking, where the voice comes from and whose lips remain still. The line keeps that performer's voice reference; an addressee or a listener in frame does not speak it.
 {% else %}
 - 正文里新出现的 `@[名称]` 必须是候选表中的登记名（script_plan 没引用过的资产也可以引用，但必须已登记）。
 {% endif %}

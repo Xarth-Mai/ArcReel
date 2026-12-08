@@ -334,7 +334,8 @@ async def test_reference_plan_selects_targets_from_the_real_artifact_manifest(
     rolling = await workflow_planner.WorkflowPlanner(pm).get_plan(
         "demo", WorkflowPlanRequest(rolling=True), queue=queue, config_resolver=ConfigResolver(db_factory)
     )
-    assert rolling.next_action.type == "wait_for_task"
+    assert rolling.next_action.type == "generate_videos"
+    assert rolling.next_action.requested_ids == ["E1U1"]
     assert [(a.type, a.requested_ids) for a in rolling.ready_actions] == [("generate_videos", ["E1U1"])]
     assert rolling.ready_actions[0].args["ready_only"] is True
 

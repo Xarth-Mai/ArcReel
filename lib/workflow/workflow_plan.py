@@ -477,6 +477,8 @@ def build_workflow_plan(
         next_action = status.next_action
 
     ready = [] if status.blockers else list(rolling_actions or [])
+    if ready:
+        next_action = next((action for action in ready if action.type == WorkflowActionType.GENERATE_VIDEOS), ready[0])
     for action in ready:
         step = by_id.get(_ACTION_STEP.get(action.type, ""))
         if step is not None:

@@ -11,7 +11,7 @@ import hashlib
 import json
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1463,7 +1463,10 @@ class ScriptGenerator:
                     duration_seconds=duration,
                     tiers=tiers,
                 )
-        self._assert_reference_unit_text_valid(units, max_refs=self._resolve_max_refs(facts))
+        max_refs = self._resolve_max_refs(facts)
+        if segment_board and max_refs is not None:
+            max_refs = max(0, max_refs - 1)
+        self._assert_reference_unit_text_valid(units, max_refs=max_refs)
 
     def _unit_rejection(
         self, targets: PromptAuthoringTargets, exc: DraftViolation
@@ -1596,25 +1599,49 @@ class ScriptGenerator:
         return {str(unit["unit_id"]): int(unit["duration_seconds"]) for unit in targets.entries}
 
     @staticmethod
-    def _same_reference_authoring_input(before: dict, current: dict | None) -> bool:
+    def _same_reference_authoring_input(before: dict, current: dict | None, target_ids: Collection[str]) -> bool:
         if current is None:
             return False
 
-        def without_media(document: dict) -> dict:
-            units = document.get("video_units")
-            if not isinstance(units, list):
-                return document
-            return {
-                **document,
-                "video_units": [
-                    {key: value for key, value in unit.items() if key != "generated_assets"}
-                    if isinstance(unit, dict)
-                    else unit
-                    for unit in units
-                ],
-            }
+        old_units = before.get("video_units")
+        new_units = current.get("video_units")
+        if not isinstance(old_units, list) or not isinstance(new_units, list) or len(old_units) != len(new_units):
+            return False
 
-        return without_media(before) == without_media(current)
+        neighboring_promotion = False
+        for old, new in zip(old_units, new_units, strict=True):
+            if not isinstance(old, dict) or not isinstance(new, dict):
+                return False
+            original = {key: value for key, value in old.items() if key != "generated_assets"}
+            updated = {key: value for key, value in new.items() if key != "generated_assets"}
+            if original == updated:
+                continue
+            plan = segment_storyboard_plan_text(new)
+            if (
+                old.get("unit_id") != new.get("unit_id")
+                or new.get("unit_id") in target_ids
+                or plan == new.get("text")
+                or plan != segment_storyboard_plan_text(old)
+                or "pending_authoring" in new
+                or "needs_replan" in new
+            ):
+                return False
+            for unit in (original, updated):
+                unit["text"] = plan
+                for key in ("storyboard_plan", "pending_authoring", "needs_replan"):
+                    unit.pop(key, None)
+            if original != updated:
+                return False
+            neighboring_promotion = True
+
+        original = {key: value for key, value in before.items() if key != "video_units"}
+        updated = {key: value for key, value in current.items() if key != "video_units"}
+        if neighboring_promotion:
+            for document in (original, updated):
+                document["metadata"] = {
+                    key: value for key, value in (document.get("metadata") or {}).items() if key != "generator"
+                }
+        return original == updated
 
     async def _author_reference_units(
         self,
@@ -1631,8 +1658,9 @@ class ScriptGenerator:
         capability_inputs = plan_capability_inputs(self.project_json)
         units = list(targets.entries)
         path = self.project_path / "scripts" / filename
+        segment_board = segment_storyboards_enabled(self.project_json)
 
-        def preflight() -> None:
+        def preflight() -> dict[str, dict[str, str]]:
             ProjectManager.require_filename_episode_consistency(targets.script, filename)
             structure = validate_script_structure(targets.script)
             if not structure.valid:
@@ -1642,21 +1670,34 @@ class ScriptGenerator:
                 not uid.startswith(f"E{episode}U") or item_id_number(uid, episode) is None for uid in ids
             ):
                 raise PromptAuthoringTargetError("正式脚本的 unit_id 重复或格式错误")
-            try:
-                self._assert_reference_units_authorable(units, facts=facts)
-            except DraftViolation as exc:
-                rejection = self._unit_rejection(targets, exc)
-                if rejection is None:
-                    raise
-                raise rejection from exc
-            except UnitDurationOffTier as exc:
-                rejection = self._duration_rejection(targets, exc)
-                if rejection is None:
-                    raise
-                raise rejection from exc
+            rejected: dict[str, dict[str, str]] = {}
+            for selection in [[unit] for unit in units] if segment_board else [units]:
+                try:
+                    self._assert_reference_units_authorable(selection, facts=facts)
+                except (DraftViolation, UnitDurationOffTier) as exc:
+                    rejection = (
+                        self._unit_rejection(targets, exc)
+                        if isinstance(exc, DraftViolation)
+                        else self._duration_rejection(targets, exc)
+                    )
+                    if rejection is None:
+                        raise
+                    if not segment_board or len(units) == 1:
+                        raise rejection from exc
+                    uid = str(rejection.params["unit_id"])
+                    code = violation_items(exc)[0].code if isinstance(exc, DraftViolation) else rejection.code
+                    rejected[uid] = {"unit_id": uid, "code": code, "message": str(rejection)}
+            return rejected
 
-        await asyncio.to_thread(preflight)
-        segment_board = segment_storyboards_enabled(self.project_json)
+        failures = await asyncio.to_thread(preflight)
+        round_targets = replace(
+            targets, entries=tuple(unit for unit in targets.entries if unit["unit_id"] not in failures)
+        )
+        if not round_targets.entries:
+            rejected = list(failures.values())
+            if failed_units is not None:
+                failed_units[:] = rejected
+            raise ReferenceAuthoringFailed(rejected)
         shared_context = (
             await asyncio.to_thread(ContextBuilder.build, self.project_path, self.project_json, episode, targets.script)
             if segment_board
@@ -1664,8 +1705,6 @@ class ScriptGenerator:
         )
         shared_text = shared_context.render() if shared_context else ""
         written: set[str] = set()
-        failures: dict[str, dict[str, str]] = {}
-        round_targets = targets
         reason = ""
         conflict = "formal_revision_conflict: 正式脚本已变化，已停止写回"
         caps_changed = "视频模型配置已变化，已停止写回，请重新发起编写"
@@ -1677,7 +1716,9 @@ class ScriptGenerator:
                 current = json.loads(path.read_text(encoding="utf-8"))
             except (FileNotFoundError, ValueError):
                 return False
-            return isinstance(current, dict) and self._same_reference_authoring_input(round_targets.script, current)
+            return isinstance(current, dict) and self._same_reference_authoring_input(
+                round_targets.script, current, round_targets.ids
+            )
 
         def require_current_capabilities(project: dict[str, Any]) -> None:
             if plan_capability_inputs(project) != capability_inputs:
@@ -1828,14 +1869,19 @@ class ScriptGenerator:
             }
 
         script = merged_script(targets.script)
-        try:
-            self._save_script(script, filename, expected_fingerprint=baseline, project_update=check_project)
-        except ScriptWriteConflict as exc:
-            current = exc.current_content
-            if current is None or not self._same_reference_authoring_input(targets.script, current):
-                raise
-            script = merged_script(current)
-            self._save_script(script, filename, expected_fingerprint=exc.actual, project_update=check_project)
+        for attempt in range(3):
+            try:
+                self._save_script(script, filename, expected_fingerprint=baseline, project_update=check_project)
+                break
+            except ScriptWriteConflict as exc:
+                if (
+                    attempt == 2
+                    or exc.current_content is None
+                    or not self._same_reference_authoring_input(targets.script, exc.current_content, targets.ids)
+                ):
+                    raise
+                script = merged_script(exc.current_content)
+                baseline = exc.actual
         self._quality_probe(script, episode)
         return script, content_fingerprint_of_data(script)
 

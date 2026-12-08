@@ -195,4 +195,4 @@ def test_rewritten_voiceover_keeps_script_syntax_in_web_params():
     with pytest.raises(DraftViolation) as caught:
         assert_dialogue_preserved("unit E1U01", "门开了\n{旧旁白}", "门开了\n@[张三]{新台词}")
     assert caught.value.params == {"label": "unit E1U01", "index": 1, "before": "{旧旁白}", "after": "@[张三]{新台词}"}
-    assert "原：画外音「旧旁白」" in str(caught.value)
+    assert "原：{旧旁白}，现：@[张三]{新台词}" in str(caught.value)

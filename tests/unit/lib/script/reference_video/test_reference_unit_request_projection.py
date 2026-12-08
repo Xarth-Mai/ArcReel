@@ -19,6 +19,7 @@ from lib.script.reference_video.request_projection import (
     resolve_reference_assets,
     unit_reference_declarations,
 )
+from lib.script.reference_video.text_parser import derive_references_from_text
 from lib.script.reference_video.unit_capabilities import evaluate_reference_unit_capabilities
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_models import ReferenceResource
@@ -157,6 +158,17 @@ async def test_segment_board_stays_whole_and_is_required_for_prism(tmp_path):
     late_line = await projector.project_current(project=project, script=script, unit=unit, resolved_assets=assets)
     assert [p.code for p in late_line.blocking_problems] == ["draft_violation_dialogue_window_overflow"]
 
+    unit["text"] = before_cue.replace(
+        "[Spoken dialogue] ",
+        "[Spoken dialogue] None on set. Native inner monologue from 00:05.200 to 00:07.500: [Native inner monologue] ",
+    )
+    mixed_cue = await projector.project_current(project=project, script=script, unit=unit, resolved_assets=assets)
+    assert [p.code for p in mixed_cue.blocking_problems] == ["draft_violation_dialogue_cue_missing"]
+
+    unit["text"] = before_cue.replace("[Spoken dialogue] ", "[Native inner monologue] At 00:05.200, ")
+    native_cue = await projector.project_current(project=project, script=script, unit=unit, resolved_assets=assets)
+    assert not native_cue.blocking_problems
+
 
 def _asset(kind: str, name: str, path: str, *, image_kind: str = "asset") -> ResolvedReferenceAsset:
     return ResolvedReferenceAsset(
@@ -173,8 +185,12 @@ def test_prism_segment_request_preserves_subject_picture_and_voice_slots():
         "character_voice_binding": "reference_audio",
         "characters": {"甲": {"reference_audio": "characters/refs_audio/甲.wav"}},
     }
-    unit = {"text": "summary: @[甲] 翻过卡片。\n[Spoken dialogue] @[甲]{我在。}"}
-    refs = [ReferenceResource(type="character", name="甲"), ReferenceResource(type="storyboard", name="E1U01")]
+    text = "summary: A hand turns the card.\n本镜参考：@[甲]\n[Spoken dialogue] @[甲]{我在。}"
+    unit = {"text": text}
+    refs, missing = derive_references_from_text(text, project)
+    assert not missing
+    assert [(ref.type, ref.name) for ref in refs] == [("character", "甲")]
+    refs.append(ReferenceResource(type="storyboard", name="E1U01"))
     rendered = render_video_unit_prompt(
         unit,
         project,
@@ -185,6 +201,7 @@ def test_prism_segment_request_preserves_subject_picture_and_voice_slots():
     assert "<Subject 1>: Use @音频1 for voice only" in rendered.prompt
     assert "<Subject 1> says {我在。}" in rendered.prompt
     assert "<Picture 1> is the complete storyboard in @图片2" in rendered.prompt
+    assert "本镜参考" not in rendered.prompt
     assert render_video_unit_prompt(unit, project, VoiceRenderSettings(), request_references=refs).unbound_audio == (
         "甲",
     )

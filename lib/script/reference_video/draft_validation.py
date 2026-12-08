@@ -62,6 +62,7 @@ _V3_SHOT_FIELDS = ("Composite camera move", "Action and performance", "Environme
 _V3_SPOKEN_LINE = re.compile(r"^[ \t]*\[(?:Spoken dialogue|Native inner monologue)\]", re.MULTILINE)
 _V3_SPEECH_CUE = re.compile(r"\bAt\s+([0-9]{2}):([0-5][0-9])\.([0-9]{3})[,，]?\s*$", re.IGNORECASE)
 _SPEECH_TAIL_SECONDS = 0.25
+_TAKE_END_SPEECH_TAIL_SECONDS = 1.0
 _V3_SHOT_HEADING = re.compile(
     r"^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?\[?Shot[ \t]+([1-9][0-9]*)\]?(?:\*\*)?([^\r\n]*)",
     re.MULTILINE | re.IGNORECASE,
@@ -604,7 +605,7 @@ def validate_v3_storyboard_prompt(
             )
         for line in body.splitlines():
             spoken_line = _V3_SPOKEN_LINE.match(line)
-            if not spoken_line and not require_speech_cues:
+            if not spoken_line and not require_speech_cues and "[native inner monologue]" not in line.lower():
                 continue
             prefix = ""
             for part in split_speech_line(line):
@@ -612,7 +613,9 @@ def validate_v3_storyboard_prompt(
                     prefix = part
                     continue
                 if part.speaker and not part.post_production:
-                    cue = _V3_SPEECH_CUE.search(prefix) if spoken_line else None
+                    native = part.delivery == "native_inner_monologue"
+                    has_native_label = "[native inner monologue]" in prefix.lower()
+                    cue = _V3_SPEECH_CUE.search(prefix) if spoken_line and native == has_native_label else None
                     if cue:
                         minutes, seconds, millis = map(int, cue.groups())
                         start_ms = (minutes * 60 + seconds) * 1000 + millis
@@ -626,10 +629,10 @@ def validate_v3_storyboard_prompt(
                                 params={"label": label, "number": shot[1], "start": start_ms / 1000},
                             )
                         cues.append((int(shot[1]), start_ms / 1000, part.text))
-                    elif require_speech_cues:
+                    elif require_speech_cues or has_native_label or native:
                         raise DraftViolation(
-                            f"{label} 第 {shot[1]} 镜请在 [Spoken dialogue] 中为 {part.text!r} "
-                            "标注段内开口时间 At MM:SS.mmm",
+                            f"{label} 第 {shot[1]} 镜请为 {part.text!r} 单独写发声行，"
+                            "用 [Spoken dialogue] 或 [Native inner monologue] 开头，并标注段内开口时间 At MM:SS.mmm",
                             code="dialogue_cue_missing",
                             label=label,
                             params={"label": label, "number": shot[1]},
@@ -640,7 +643,8 @@ def validate_v3_storyboard_prompt(
     rate = project_speech_rate_override(project)
     for (number, start, line), end in zip(cues, [*(cue[1] for cue in cues[1:]), duration_seconds], strict=False):
         deadline = min(end, duration_seconds)
-        needed = estimate_spoken_seconds(line, language, rate) + _SPEECH_TAIL_SECONDS
+        tail = _TAKE_END_SPEECH_TAIL_SECONDS if deadline == duration_seconds else _SPEECH_TAIL_SECONDS
+        needed = estimate_spoken_seconds(line, language, rate) + tail
         if deadline - start < needed:
             raise DraftViolation(
                 f"{label} 第 {number} 镜台词 {line!r} 在 {start:.3f}s 开口，"
@@ -691,8 +695,15 @@ def canonicalize_v3_shot_headings(plan: str, text: str) -> str:
 
 
 def format_dialogue_line(line: tuple[str, str, str]) -> str:
-    _, speaker, spoken = line
-    return f"@[{speaker}]{{{spoken}}}" if speaker else f"{{{spoken}}}"
+    delivery, speaker, spoken = line
+    if not speaker:
+        return f"{{{spoken}}}"
+    prefix = {
+        "inner_monologue": "[Inner monologue] ",
+        "native_inner_monologue": "[Native inner monologue] ",
+        "voiceover": "[Voice-over] ",
+    }.get(delivery, "")
+    return f"{prefix}@[{speaker}]{{{spoken}}}"
 
 
 def assert_dialogue_preserved(label: str, script_plan_text: str, prompt_authoring_text: str) -> None:
@@ -717,16 +728,18 @@ def assert_dialogue_preserved(label: str, script_plan_text: str, prompt_authorin
         )
     for index, (old, new) in enumerate(zip(before, after, strict=True), start=1):
         if old != new:
+            before_line = format_dialogue_line(old)
+            after_line = format_dialogue_line(new)
             raise DraftViolation(
-                f"{label} 第 {index} 条台词被改写（原：{old[1] or '画外音'}「{old[2]}」，"
-                f"现：{new[1] or '画外音'}「{new[2]}」）；prompt_authoring 只做提示词编写，台词须逐字保留",
+                f"{label} 第 {index} 条台词被改写（原：{before_line}，现：{after_line}）；"
+                "prompt_authoring 只做提示词编写，台词和发声方式须保留",
                 code="dialogue_rewritten",
                 label=label,
                 params={
                     "label": label,
                     "index": index,
-                    "before": format_dialogue_line(old),
-                    "after": format_dialogue_line(new),
+                    "before": before_line,
+                    "after": after_line,
                 },
             )
 

@@ -16,6 +16,6 @@ status: accepted
 
 工作流契约 v3（`WorkflowStatus` 与 `WorkflowPlan` 的 `schema_version=3`）将 `artifacts.asset_sheets`、引用资产统计及规划器观察的资产任务收窄为目标集直接引用的资产；为判断衍生图准入而读取的未引用本体不混入 `artifacts.asset_sheets`。全项目资产图状态由 `GET /projects/{project_name}/asset-sheets/status` 单独提供。
 
-制作计划可显式传入 `rolling: true`，仍保留原交互 `next_action`，同时提供该集 `ready_actions` 与 `ready_narration_ids`。视频逐单元使用实际请求预检，分镜图复用现有参考图装配及依赖准入，TTS 复用旁白归属和音色判定。已知在途目标从新提交候选排除。TTS 和分镜图点名补缺可显式传 `reuse_existing: true`，复用执行时已可用的产物。技术就绪不会替代导演对实拍末态、分镜成品和局部接缝的选择。跨集生产仍逐个明确集 ID，沿用共享资产和原队列调度。
+默认制作计划保留交互 `next_action`。显式传入 `rolling: true` 后，服务端从该集 `ready_actions` 优先返回已通过技术预检的视频候选，其他操作仍可并行。资产、故事板和视频按产物唤醒；故事板和视频通知携带点名审片入口，完成一个单元即可检查它。视频复用原生请求预检，故事板复用现有参考图与依赖准入，TTS 复用旁白归属和音色判定。已知在途目标从新提交候选排除。TTS 和分镜图点名补缺可传 `reuse_existing: true`，复用执行时可用的产物。技术就绪不会替代导演对实拍末态、分镜成品和局部接缝的选择。跨集生产逐个明确集 ID，沿用共享资产和原队列调度。
 
 整板滚动补缺遇到按场次应继承的前一张故事板仍在其他批次生成时，只挂起该后继板。已终结的批次以终态回执为准，恢复时抑制已由终态覆盖的待投递唤醒

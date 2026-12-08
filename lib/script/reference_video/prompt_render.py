@@ -401,7 +401,7 @@ def _render_segment_two(
     lines: list[str] = []
     speech = " says" if english else "说"
     for line in text.splitlines():
-        if line.lstrip().lower().startswith(("[inner monologue]", "[voice-over]")):
+        if line.lstrip().lower().startswith(("[inner monologue]", "[voice-over]", "本镜参考：", "本镜参考:")):
             continue
         pieces: list[str | None] = []
         for part in split_speech_line(line):

@@ -291,7 +291,7 @@ class WorkflowPlanner:
                 add(
                     WorkflowActionType.GENERATE_VIDEOS,
                     video_ids,
-                    "Video inputs passed request preflight.",
+                    "Video inputs passed request preflight. Submit the reviewed units only.",
                     ready_only=True,
                 )
         edit = status.operations.get(WorkflowActionType.CREATE_EDIT_TIMELINE)

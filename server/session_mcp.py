@@ -80,8 +80,8 @@ SESSION_TOKEN_PREFIX = "arcreel-sess-"
 _MAX_REQUEST_BODY_BYTES = SourceLoader.DEFAULT_MAX_BYTES * 6 + 1024 * 1024
 _SESSION_ASYNC_TASK_NOTE = (
     "\n\n异步长任务提交：本工具提交后立即返回持久化批次句柄 generation_batch（不会长时间阻塞）；"
-    "批次全部完成后服务端将经持久化 wakeup_delivery 自动唤醒当前会话并交付按 operation 强类型化的终态载荷，"
-    "期间也可随时调用 get_generation_batch 查询进度或 cancel_generation_batch 取消排队任务。"
+    "服务端会交付逐产物就绪通知及批次终态。直接使用通知中的单元与评审入口推进；当没有可执行操作时结束当前轮次，"
+    "等待唤醒。用 get_generation_batch 恢复缺失状态，用 cancel_generation_batch 取消排队任务。"
 )
 _DELEGATE_TASK_DESCRIPTION = (
     "派发单层托管子会话处理视觉评审或独立子任务（子会话禁止再调用 delegate_task）："

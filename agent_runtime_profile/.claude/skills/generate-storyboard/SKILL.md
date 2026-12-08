@@ -30,6 +30,10 @@ Read `image.i2i.max_reference_images` from `mcp__arcreel__get_model_capabilities
 
 ## Review images
 
+Before submitting a Segment board to H3, compare each recognizable face and body with its bound character or costume sheet. Check age and proportions as well as clothes, especially when family members or similarly dressed performers share the unit. If a panel substitutes one performer for another, correct that panel before submission. Continue unrelated units.
+
+For a panel showing a transfer at contact, compare the donor surface and receiving surface with the planned starting state. A still can establish where the material begins and where contact occurs. Check the direction and result of the transfer in footage.
+
 Review saved conventional boards after any grid is split. Embedded hosts use the existing read-only `review-images` agent in adjacent groups of at most 20, with the script path, IDs, type `storyboard`, and user's concerns. External hosts use `mcp__arcreel__inspect_images` as described in the [image review guide](../generate-assets/references/image-review.md). Use direct inspection for a small follow-up. Fix evidence-backed defects within the current authorization, preserve approved panels, and check affected seams. Use `AskUserQuestion` for a requested review or decisions outside the authorized scope.
 
 ## Edit or regenerate

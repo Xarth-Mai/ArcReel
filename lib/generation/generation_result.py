@@ -147,6 +147,7 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "reference_asset_unregistered": GenerationAction.GENERATE_DEPENDENCY,
     "asset_original_missing": GenerationAction.FIX_INPUT,
     "script_prompt_pending": GenerationAction.FIX_INPUT,
+    "draft_violation_dialogue_cue_missing": GenerationAction.FIX_INPUT,
     "draft_violation_dialogue_window_overflow": GenerationAction.FIX_INPUT,
     "draft_violation_dialogue_cue_outside_shot": GenerationAction.FIX_INPUT,
     "asset_description_required": GenerationAction.FIX_INPUT,

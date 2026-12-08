@@ -1154,6 +1154,72 @@ async def test_reference_authoring_retries_when_a_planned_shot_is_dropped(refere
     assert _formal_units(reference_project)["E1U01"]["text"] == authored
 
 
+def test_reference_authoring_rebases_only_unchanged_neighboring_director_plans():
+    own = {**SCRIPT_PLAN_UNIT, "pending_authoring": True}
+    neighbor = {**own, "unit_id": "E1U02"}
+    text = "New execution instructions for the same shot"
+    promoted = {
+        "unit_id": neighbor["unit_id"],
+        "text": text,
+        "duration_seconds": neighbor["duration_seconds"],
+        "storyboard_plan": {
+            "text": neighbor["text"],
+            "authored_text_digest": script_review.content_fingerprint_of_data(text),
+        },
+        "generated_assets": {"storyboard_image": "storyboards/E1U02.png"},
+    }
+    start = {"video_units": [own, neighbor]}
+    current = {"video_units": [own, promoted], "metadata": {"generator": "model"}}
+    same = ScriptGenerator._same_reference_authoring_input
+    assert same(start, current, ("E1U01",))
+    assert not same(start, current, ("E1U01", "E1U02"))
+    assert not same(start, {**current, "video_units": [own, {**promoted, "text": "Manual edit"}]}, ("E1U01",))
+    assert not same(start, {**current, "video_units": [{**own, "duration_seconds": 8}, promoted]}, ("E1U01",))
+
+
+async def test_segment_authoring_reserves_board_slot_before_model_call(reference_project, set_video_request_facts):
+    settings = reference_project / "project.json"
+    settings.write_text(_json.dumps({**_json.loads(settings.read_text()), "grid_storyboard": True}))
+    set_video_request_facts(
+        make_video_request_facts(route="reference_video", generation_type="r2v", max_reference_images=2)
+    )
+    generator = _idle_generator()
+    with pytest.raises(PromptAuthoringUnitRejected, match="参考图数 2 超过模型上限 1"):
+        await ScriptGenerator(reference_project, generator=generator).generate(1)
+    generator.generate.assert_not_awaited()
+
+
+async def test_segment_authoring_keeps_independent_unit_when_neighbor_is_over_reference_budget(
+    reference_project, set_video_request_facts
+):
+    settings = reference_project / "project.json"
+    settings.write_text(_json.dumps({**_json.loads(settings.read_text()), "grid_storyboard": True}))
+    set_video_request_facts(
+        make_video_request_facts(route="reference_video", generation_type="r2v", max_reference_images=2)
+    )
+    healthy = "[Shot 1] At 00:00.000, @[酒馆] 外的街道。"
+    _write_formal_units(
+        reference_project, [SCRIPT_PLAN_UNIT, {**SCRIPT_PLAN_UNIT, "unit_id": "E1U02", "text": healthy}]
+    )
+    authored = (
+        "summary: Establish the street.\nretention_analysis: Same doorway.\neyeline_lock: None.\n"
+        "dialogue_lock: None.\ndetailed_description: Evening.\nSHOT EXECUTION\n"
+        "[Shot 1] At 00:00.000, wide.\n[Composite camera move] Fixed.\n"
+        "[Action and performance] The street outside @[酒馆] stays empty.\n"
+        "[Environmental response and sound] Wind.\nTotal duration and ending: 4 seconds.\n"
+        "Negative prompt: No captions.\noverall_soundscape: Wind.\nnon_diegetic_music: None."
+    )
+    generator = _fake_prompt_authoring_generator(authored, first_id="E1U02")
+    written, failures = [], []
+    await ScriptGenerator(reference_project, generator=generator).generate(
+        1, rewritten_entry_ids=written, failed_units=failures
+    )
+    assert written == ["E1U02"]
+    assert [(item["unit_id"], item["code"]) for item in failures] == [("E1U01", "refs_over_limit")]
+    assert _formal_units(reference_project)["E1U01"]["text"] == SCRIPT_PLAN_UNIT["text"]
+    generator.generate.assert_awaited_once()
+
+
 @pytest.mark.parametrize(
     "defect", ["missing_sections", "summary_only", "over_budget", "workflow_budget", "source_changed", "refs_changed"]
 )
