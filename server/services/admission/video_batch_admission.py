@@ -20,6 +20,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
+from arcreel_market_core.video_backend_contract import VideoCapabilityError
 from lib.artifacts.artifact_activation import (
     ArtifactCurrencyResolver,
     active_artifact_currency_resolver,
@@ -27,6 +28,7 @@ from lib.artifacts.artifact_activation import (
 )
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.generation_input import PROMPT_PENDING_CODE
+from lib.backends.video_frame_slots import gate_video_request, snapshot_request_capabilities, video_request_conditions
 from lib.config.resolver import ConfigResolver, video_bucket_for_generation_mode
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
@@ -76,6 +78,7 @@ from lib.script.reference_video.request_projection import (
 )
 from lib.script.script_models import get_generated_assets, is_pending_authoring
 from lib.script.storyboard_sequence import StoryboardImageUnavailable, segment_storyboards_enabled
+from lib.speech.audio_utils import probe_reference_audio_total_seconds
 from lib.speech.speech_composition import SpeechAdmission, SpeechAdmissionError, require_script_unit_admitted
 from lib.video_runtime.resolution import read_video_facts_pair, read_video_request_facts
 from server.services.admission.cost_estimation import quote_video_request
@@ -620,6 +623,7 @@ async def admit_reference_video_batch(
     tickets: list[UnitAdmissionTicket] = list(extra_tickets)
     seen_ids: set[str] = set()
     expansion = None
+    reference_audio_durations: dict[tuple[Path, ...], float | None] = {}
 
     @functools.cache
     def shared_assets() -> MemoizedReferenceAssets:
@@ -722,6 +726,44 @@ async def admit_reference_video_batch(
                     )
                 )
                 continue
+            facts = projection.request_facts
+            audio_files = preview["reference_audio_files"]
+            if audio_files and facts is not None and facts.request_snapshot is not None:
+                images = [asset.path for asset in projection.request_assets]
+                conditions = video_request_conditions(
+                    resolution=facts.resolution,
+                    service_tier=facts.service_tier,
+                    has_reference_images=bool(images),
+                    has_reference_audio=True,
+                )
+                try:
+                    caps = snapshot_request_capabilities(facts.request_snapshot, conditions, model=facts.model_id)
+                    audio_key = tuple(audio_files)
+                    if (
+                        caps.max_reference_audio_total_seconds is not None
+                        and audio_key not in reference_audio_durations
+                    ):
+                        reference_audio_durations[audio_key] = await probe_reference_audio_total_seconds(audio_files)
+                    gate_video_request(
+                        caps=caps,
+                        provider=facts.provider_id,
+                        model=facts.model_id,
+                        has_image=bool(images),
+                        reference_images=images,
+                        reference_audio_files=audio_files,
+                        reference_audio_total_seconds=reference_audio_durations.get(audio_key),
+                    )
+                except VideoCapabilityError as exc:
+                    tickets.append(
+                        refused_ticket(
+                            unit_id,
+                            code=exc.code,
+                            detail=exc.code,
+                            action=GenerationAction.FIX_INPUT,
+                            params=exc.params,
+                        )
+                    )
+                    continue
         tickets.append(await _reference_ticket(projection))
 
     return BatchAdmission(

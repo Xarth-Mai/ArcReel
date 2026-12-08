@@ -13,6 +13,7 @@ from typing import Any, Literal, NamedTuple
 
 from lib.episode.episode_paths import episode_source_path, episode_source_relpath
 from lib.episode.episode_sources import SourceOrigin, episode_entry, episode_source_origin
+from lib.episode.episode_target_duration import project_episode_target_duration
 from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.i18n import _ as translate
 from lib.infra.path_safety import PathTraversalError, safe_join
@@ -674,6 +675,17 @@ def validate_script_plan(
                 episode=episode,
                 voice=caps.voice,
                 unit_ids=ids,
+            )
+        target = project_episode_target_duration(project)
+        generated = sum(item["duration_seconds"] for item in entries)
+        if target is not None and generated > target:
+            soft.append(
+                SoftViolation(
+                    "ref_warn_episode_generation_over_target",
+                    {"generated": generated, "target": target, "minimum_trim": generated - target},
+                    -1,
+                    f"episode-{episode}",
+                )
             )
     elif kind == "narration":
         issues.extend(

@@ -36,6 +36,7 @@ protected: false
 
 {% if segment_storyboards %}
 **Execution language: English.** Write all camera, action, performance, sound, continuity, and negative instructions in English, including instructions adapted from the source. Copy every spoken line, voice-over line, required on-screen text, and registered asset name verbatim in its original language. Do not add a translated duplicate.
+Treat each unit as a standalone take. Carry forward approved identity, costume, set geometry, prop state, style and opening state. Reuse approved visual anchor descriptions; follow the locked plan and approved reference roles; resolve conflicting source bindings before using this authoring stage. Keep spatially present people in their established positions even when the camera crops or occludes them.
 {% else %}
 **输出语言**：按附加指令明确指定的画面语言编写各小节新增描述，未指定时使用 {{ target_language }}。台词、画外音和资产名原样保留，V3 小节标题和 JSON 键名保留英文。
 {% endif %}
@@ -55,7 +56,7 @@ protected: false
 - 正文里新出现的 `@[名称]` 必须是候选表中的登记名（script_plan 没引用过的资产也可以引用，但必须已登记）。
 {% endif %}
 {% if max_refs %}
-- 单个 unit 的**画面描述里** `@` 引用的资产名（去重后）不超过 {{ max_refs }} 个（模型上限）；台词记号 `@[角色]{台词}` 的说话人不计入——它不生成参考图，只驱动音色声明。超出时把次要角色合并到背景描述，不用 `@` 引用。
+- 单个 unit 的**画面描述里** `@` 引用的资产名（去重后）不超过 {{ max_refs }} 个（模型上限）；仅用于台词记号 `@[角色]{台词}` 的说话人只驱动音色声明。若定稿关键资产超过可用附件数，回到上游调整这个单元的绑定或分组。
 {% endif %}
 {% if max_prompt_chars %}
 - The compiled prompt limit is {{ max_prompt_chars }} characters. Aim for {{ max_prompt_chars * 65 // 100 }} authored characters, including exact dialogue, to leave room for attachment definitions, voice and style. Give the budget to each shot's visible action, cause and effect, cuts and speech timing. Use a short sentence per shared section where possible. Remove duplicated action summaries and generic style wording before cutting any shot instruction.
@@ -91,20 +92,19 @@ protected: false
 
 按以下顺序写入每个 unit 的 `text`。使用给定的小节标题和上面的输出语言要求。段号和已确认的 segment 顺序来自当前单元，段内时间从零起算；整集规划时间由 ArcReel 从正式镜序和时长累计，仅供核稿。用 summary 归纳按时间排列的关键拍点，把原文锚留给核稿，台词标记仅在其实际发声的镜头出现一次。实际图片和音频编号由 ArcReel 从附件顺序生成。
 
-1. `summary:` 写本段时长、项目画幅、剧情节拍和成片要求。只有项目明确提供的分辨率、帧率和画风才写入。ArcReel 按实际送出的图和音频自动生成 `subject_definitions`，正文使用 `@[名称]` 引用，不手写图号、音频号或供应商角色标签。
+1. `summary:` 写本段时长、画面目标和剧情节拍。分辨率、帧率和画幅由生成参数指定；正文描述观众看见的构图效果和已确认的画风。ArcReel 按实际送出的图和音频自动生成 `subject_definitions`，正文使用 `@[名称]` 引用，不手写图号、音频号或供应商角色标签。
 2. `retention_analysis:` 交代需要跨镜保持的空间地标、站位、人物状态和光源。角色图负责身份和造型，场景图负责地理关系，整板提供按时间依次重拍的构图。每个时刻只有一个全幅运动画面。把整板中每格的构图译为各镜机位与表演，资产图排版、格数、画格方位、接缝、边框等制作指令留在出图环节。需要拍清佩戴或持握时优先用已附着的状态图；状态图已清楚给出外形且本段无需独立展示该物件时，省去重复的独立道具引用。
    In an establishing shot, carry the location's visible structure and its connection to the route into the camera block. For example, frame the walls and roof around an entrance with the path leading to it, then keep that entrance as the shared landmark when cutting inside.
 3. `eyeline_lock:` 写人物实际看向的对象及视线转移时机。正面机位也保持角色看向定稿指定的目标。
-4. `dialogue_lock:` 沿用定稿语言与发声归属。按逐镜时间窗锁定实际说话者和开口顺序；当前说话者只在自己的发声窗内做说话口型，其他可见人物嘴唇自然合拢，用视线、表情、呼吸和身体动作回应。无现场对白时写明本镜可见人物保持闭口。旁白、内心独白和画外音注明实际声源或归属，画内非说话者保持闭口。
+4. `dialogue_lock:` State the original language, speaker order and on-screen or off-screen delivery. Place the exact words once, in the corresponding `[Spoken dialogue]` line. Only the active on-screen speaker articulates. Give listeners a visible reaction with naturally closed lips; identify the owner of voice-over, inner speech and off-screen sound without moving a listener's lips.
 5. `detailed_description:` 先交代本段起幅，再以 `SHOT EXECUTION` 开始逐镜时间轴。写 `[Shot N]`、从零起算的段内起止时间、镜头目的和景别机位。沿用已标出的切点，单镜单元只写一镜。直接在所属区块写完整执行指令；扩写时用可拍细节替换原来的概述，不在概述后同义重述。同段通用约束写一次，各镜只写局部差异和接续所需的状态。各镜用以下标签组织：
    - `[Composite camera move]` 写定稿的景别、机位、构图、焦点和运镜。多人同框时先把 `@[角色]` 与画内位置、身体朝向及可见部分对应起来，例如「从坐着的 @[听者] 右肩外侧拍，焦点在对面站着的 @[说者] 面部」。区分机身移动、变焦和移焦。换机位沿用世界空间中的地标和光源，过轴有可见依据。
    - `[Action and performance]` 按初态、触发、接触或受力、结果和反应写连续的画面内容。多人交互中，开口、转头、伸手、受力等关键动作使用与对白同一套 `@[角色]` 引用，写明作用对象及接触点。佩戴物随身体运动，用肢体作动作主语，例如「右前臂搭膝，手镯仍戴在右腕」；只有分镜明确安排摘下、松开或交接时才改变物件状态。短促动作给明确的完成时刻，以即时反应、下一句对白或切镜接住结果。按照自然语速和走位安排同时发生的表演，换镜续接已发生的相位。切入本镜时写清当前声源和听者反应，必要时在发声前自然移开手，除非定稿要求遮挡。
      Preserve the director's object state across opening, shot action and ending: count, holder, source and visibility. Describe one directional path from the established source to the settled result. Use the current hand after an earlier pickup. Keep an extraordinary trigger, its effect, residual cues and nearby ordinary actions distinct by time and place. Let a new cue interrupt the previous gesture and change gaze, hands and expression at that instant.
      For an impulsive impact, let the reach or wind-up flow directly into contact. If contact is split across angles, cut on motion and carry the impact sound or response into the next beat.
      Once the action lands, show the weight settle at the planned point of support. Keep hands and props in their final positions. Use breathing, an eyeline or the listener's reaction to sustain the beat.
-   - `[Spoken dialogue]` 该镜开始发声时才写。先写发声窗口和实际声源，再用 `@[角色]{原话}` 或 `{原画外音}` 逐字保留定稿发声。同一句跨镜时，后一镜只描述声源延续、可见人物口型与听者反应。
-     Start the line with enough lead time for a natural reading. Give the last syllable a clear finish before the unit ends. For a cutaway during speech, carry the same uninterrupted voice and show the listener's response.
-   - `[Environmental response and sound]` 写现场底声、动作音、呼吸和道具音的来源。画外声交代方位及人物能否听见，跨切声桥交代提前进入、延续和收止的时机。按现场状态保留应有的底声和动作音。
+   - `[Spoken dialogue]`: Write each new in-unit utterance as `[Spoken dialogue] At MM:SS.mmm, @[speaker]{exact original line}`. Use the unit clock and put the opening time inside the shot where the line begins. Allow breath, punctuation and a clear finish before the next utterance or unit end. Across a picture cut, keep the uninterrupted voice and show the listener; write the words once at onset. When the approved plan divides a long line into consecutive phrases, preserve each exact phrase and its order. Describe externally placed voice-over at its source and keep the original `{voice-over}` marker.
+   - `[Environmental response and sound]` 写现场底声、呼吸和必要拟音，拟音跟随实际接触点，只响一次。交代画外声的方向、远近和人物能否听见，以及声桥的进入、延续和退出。对白时底声让出人声；无对白时交代仍能听到什么。
 6. `Total duration and ending:` 复核镜头覆盖本段时长、末句有足够的发声时间，并交代最后一帧的动作进度、朝向和物件状态。片尾原定有静默余量时保留。
 7. `Negative prompt:` 写与本段有关且与定稿相容的风险。除非定稿安排对镜表演，否则锁定世界空间视线。保护剧情要求的实体表面文字，字幕、标题、精确 UI 和字卡按项目交付策略处理；可用朝向、虚焦或留白保护后期合成。限制背景人物擅自开口。`overall_soundscape:` 写贯穿本段的声场，各个同步音已写在所属镜头。`non_diegetic_music:` 沿用项目对配乐的要求，区分场内音乐、画外配乐及后期配乐。若配乐交给时间线，保留现场声并明确视频仅出原声；需要随画生成时，写入场、退场、强度和对白避让。
 

@@ -53,6 +53,24 @@ def test_empty_plan_is_persistable_and_blocks_confirmation(tmp_path: Path, kind,
     assert not result.soft_violations
 
 
+def test_episode_budget_reports_full_take_overage_without_rejecting_the_plan(tmp_path: Path):
+    project = {"schema_version": CURRENT_PROJECT_SCHEMA_VERSION, "episode_target_duration": 75}
+    units = [{"unit_id": f"E4U{i}", "text": "人物面对面说话。", "duration_seconds": 29} for i in range(1, 5)]
+    result = validate_script_plan(
+        "reference_video",
+        {"units": units},
+        project=project,
+        project_path=tmp_path,
+        episode=4,
+        source=EpisodePlanSource(),
+        capabilities=None,
+    )
+    assert not result.blocking_issues
+    (warning,) = result.soft_violations
+    assert warning.code == "ref_warn_episode_generation_over_target"
+    assert warning.params == {"generated": 116, "target": 75, "minimum_trim": 41}
+
+
 def test_storyboard_recheck_preserves_asset_and_coverage_diagnostics(tmp_path: Path):
     project = {"characters": {"甲": {"description": "主角"}}}
     assets = [{"type": "character", "name": "乙", "decision": "merge", "target": "甲", "reason": "同一人物"}]

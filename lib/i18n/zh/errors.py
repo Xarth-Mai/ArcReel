@@ -538,6 +538,10 @@ MESSAGES = {
     "ref_warn_speaker_audio_needs_image": "角色「{name}」没有参考图（纯画外）：当前视频模型要求参考音频逐段挂在参考图上，该角色的台词声音将由模型自行决定",
     "ref_warn_unit_without_scene": "本单元未引用场景，画面地点将由模型自由决定",
     "ref_warn_silent_model": "当前视频模型「{model}」不会生成有声视频，台词仅用于提示词参考",
+    "ref_warn_episode_generation_over_target": (
+        "全段入片为 {generated} 秒，成片目标 {target} 秒。请核对是否有 {minimum_trim} 秒可用余量；"
+        "若关键表演实际超出目标，在拍摄前重新分集或调整镜头覆盖。"
+    ),
     "ref_warn_silent_episode": "本集已关闭参考音频：不会上传参考音频，声音一致性不生效，台词仅用于提示词参考；成片是否有声音由所选模型决定",
     "storyboard_warn_mention_unbound": "分镜 {unit_id} 的画面描述引用了 @[{name}]，但它未登记为资产或不在该分镜的引用字段里：不会编号为图N，将按名字原样发送",
     "episode_not_found": "集（id={episode}）不存在或尚无脚本文件",

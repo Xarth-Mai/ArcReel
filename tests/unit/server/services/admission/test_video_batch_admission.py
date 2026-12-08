@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from arcreel_market_core.video_backend_contract import ReferenceAudioMode, VideoCapabilities
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifest, ProjectArtifactManifestAdapter
 from lib.generation.batch_admission import BatchAdmissionDecision
 from lib.generation.generation_result import GenerationAction, GenerationProblemCode, GenerationSelectionMode
@@ -342,6 +344,71 @@ async def test_segment_admission_uses_compiled_length_with_storyboard_declaratio
     problem = result.tickets[1].problems[0]
     assert problem.code == "video_prompt_too_long"
     assert problem.params["count"] > problem.params["limit"] == 7000
+
+
+async def test_segment_admission_blocks_reference_voice_duration_before_enqueue(monkeypatch, tmp_path: Path):
+    _stub_state(monkeypatch)
+    board = ReferenceResource(type="storyboard", name="E4U23")
+    asset = ResolvedReferenceAsset(reference=board, path=tmp_path / "board.png")
+    audio = [tmp_path / f"{i}.wav" for i in range(3)]
+    facts = make_video_request_facts(
+        route="reference_video",
+        generation_type="r2v",
+        request_snapshot=SimpleNamespace(effective={}),
+    )
+
+    async def project(**kwargs):
+        return ReferenceUnitRequestProjection(
+            unit_id=kwargs["unit"]["unit_id"],
+            declared_references=(board,),
+            available_assets=(asset,),
+            request_assets=(asset,),
+            declared_generation_type="r2v",
+            hydrated_generation_type="r2v",
+            request_facts=facts,
+            planned_duration=20,
+            duration_input=20,
+            request_duration=None,
+            cost=None,
+            problems=(),
+        )
+
+    async def probe(paths):
+        assert paths == audio
+        return 18.367
+
+    use_reference_projection(monkeypatch, project)
+    monkeypatch.setattr(
+        admission_mod,
+        "reference_prompt_preview_facts",
+        lambda **_: {"unavailable": None, "reference_audio_files": audio},
+    )
+    monkeypatch.setattr(admission_mod, "probe_reference_audio_total_seconds", probe)
+    monkeypatch.setattr(
+        admission_mod,
+        "snapshot_request_capabilities",
+        lambda *_args, **_kwargs: VideoCapabilities(
+            max_reference_images=8,
+            reference_audio_mode=ReferenceAudioMode.DIRECT,
+            max_reference_audio_count=3,
+            max_reference_audio_total_seconds=15,
+        ),
+    )
+    units = [{"unit_id": "E4U23", "text": "An exterior wide shot."}]
+    result = await admit_reference_video_batch(
+        project_name="demo",
+        project={"generation_mode": "reference_video", "grid_storyboard": True},
+        project_path=tmp_path,
+        script={"video_units": units},
+        script_file="episode_4.json",
+        units=units,
+        request_options=ReferenceRequestOptions(),
+        operation="generate_videos",
+        selection=GenerationSelectionMode.EXPLICIT,
+    )
+    (problem,) = result.tickets[0].problems
+    assert problem.code == "video_reference_audio_duration_exceeded"
+    assert (problem.params["total"], problem.params["limit"]) == (18.367, 15)
 
 
 def _activated_project_with_unclaimed_sheet(tmp_path: Path) -> dict[str, Any]:

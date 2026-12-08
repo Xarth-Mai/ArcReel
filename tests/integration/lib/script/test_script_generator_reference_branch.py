@@ -1180,7 +1180,7 @@ async def test_segment_v3_authoring_uses_neighbor_context_without_automatic_repa
         "dialogue_lock: 保留原话。\ndetailed_description: 延续原动作。\nSHOT EXECUTION\n"
         "[Shot 1] At 00:00.000, to 00:15.000 | 15 s\n"
         "[Composite camera move] 从门内侧取中景。\n"
-        "[Action and performance] @[主角] 扶着 @[酒馆] 的门。\n[Spoken dialogue] @[主角]{门开了。}\n"
+        "[Action and performance] @[主角] 扶着 @[酒馆] 的门。\n[Spoken dialogue] At 00:00.100, @[主角]{门开了。}\n"
         "[Environmental response and sound] 门轴轻响。\nTotal duration and ending: 15s，手仍扶门。\n"
         "Negative prompt: 无字幕。\noverall_soundscape: 木门回声。\nnon_diegetic_music: None."
     )

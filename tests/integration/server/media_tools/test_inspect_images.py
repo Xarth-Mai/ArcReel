@@ -101,6 +101,21 @@ async def test_naming_a_version_shows_that_storyboard_from_any_episode(tmp_path:
     assert _picture(envelope.images[0].data)[0] == "green"
 
 
+async def test_inspect_images_accepts_a_reference_video_unit_board(tmp_path: Path) -> None:
+    ctx = _harness(tmp_path)
+    ctx.pm.save_script(
+        "demo",
+        {"episode": 4, "title": "E4", "content_mode": "drama", "video_units": [{"unit_id": "E4U27", "text": "反应镜"}]},
+        "episode_4.json",
+        validate=False,
+    )
+    _install(ctx, "storyboards", "E4U27", "blue")
+    outcome, envelope = await _inspect(ctx, {"resource_type": "storyboard", "ids": ["E4U27"]})
+    assert outcome.problem is None
+    assert envelope.structured["inspect_images"]["images"][0]["status"] == "ok"
+    assert _picture(envelope.images[0].data)[0] == "blue"
+
+
 async def test_derivative_sheets_are_addressed_by_owner_and_derivative_name(tmp_path: Path) -> None:
     ctx = _harness(tmp_path)
     _install(ctx, "character_derivatives", "阿岚/战斗装", "blue")

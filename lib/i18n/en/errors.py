@@ -587,6 +587,10 @@ MESSAGES = {
     "ref_warn_silent_model": (
         "The current video model '{model}' generates no audio; dialogue is used only as prompt context"
     ),
+    "ref_warn_episode_generation_over_target": (
+        "Using every take in full gives {generated}s against a {target}s edit target. "
+        "Check for {minimum_trim}s of usable editing handles, or revisit the episode boundary or coverage before shooting."
+    ),
     "ref_warn_silent_episode": (
         "Reference audio is disabled for this episode: no reference audio is uploaded and voice "
         "consistency does not apply; dialogue is used only as prompt context. Whether the rendered "

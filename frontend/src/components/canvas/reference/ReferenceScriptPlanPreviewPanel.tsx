@@ -590,6 +590,11 @@ export function ReferenceScriptPlanPreviewPanel({
       />
 
       {videoModelBlocked && <VideoModelUnresolvedNotice projectName={projectName} />}
+      {softByUnit.get(-1)?.map((warning) => (
+        <p key={warning.code} className="rounded-md border border-warn/40 bg-warn/10 p-3 text-sm text-subtle-foreground">
+          {warning.message}
+        </p>
+      ))}
       {firstUnknownProblem && (
         <p role="alert" className="rounded-md border border-warn/40 bg-warn/10 p-3 text-sm text-subtle-foreground">
           {firstUnknownProblem.hint}

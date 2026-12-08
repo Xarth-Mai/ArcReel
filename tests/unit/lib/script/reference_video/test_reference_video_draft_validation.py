@@ -17,6 +17,7 @@ from lib.script.reference_video.draft_validation import (
     validate_shot_timeline,
     validate_source_text_anchor,
     validate_unit_text,
+    validate_v3_storyboard_prompt,
 )
 
 PROJECT = {
@@ -24,6 +25,64 @@ PROJECT = {
     "scenes": {"酒馆": {}},
     "props": {"长剑": {}},
 }
+
+
+@pytest.mark.parametrize(
+    ("cue", "require_cues", "expected_error"),
+    [
+        ("At 00:03.200, ", True, "dialogue_window_overflow"),
+        ("At 00:00.800, ", True, None),
+        ("", True, "dialogue_cue_missing"),
+        ("", False, None),
+    ],
+)
+def test_v3_spoken_cue_budgets_actual_take_end(cue, require_cues, expected_error):
+    text = (
+        "summary: Whisper.\nretention_analysis: Interior.\neyeline_lock: Mother.\n"
+        "dialogue_lock: One speaker.\ndetailed_description: Present time.\nSHOT EXECUTION\n"
+        "[Shot 1] At 00:00.000,\n[Composite camera move] Fixed.\n"
+        "[Action and performance] Turns to her mother.\n"
+        f"[Spoken dialogue] {cue}@[昭昭]{{娘，我是不是说错了话。}}\n"
+        "[Environmental response and sound] Room tone.\n"
+        "Total duration and ending: 4 seconds.\nNegative prompt: None.\n"
+        "overall_soundscape: Room tone.\nnon_diegetic_music: None."
+    )
+
+    def validate():
+        validate_v3_storyboard_prompt(
+            "E4U27", text, 4, project={"source_language": "zh"}, require_speech_cues=require_cues
+        )
+
+    if expected_error:
+        with pytest.raises(DraftViolation) as caught:
+            validate()
+        assert caught.value.code == expected_error
+    else:
+        validate()
+
+
+@pytest.mark.parametrize(("onset", "valid"), [("00:01.250", True), ("00:02.000", False), ("00:02.250", False)])
+def test_v3_speech_can_cross_cut_but_must_begin_in_its_shot(onset, valid):
+    shot_body = (
+        "[Composite camera move] Fixed.\n"
+        "[Action and performance] Holds.\n"
+        "[Environmental response and sound] Room tone.\n"
+    )
+    text = (
+        "summary: Question.\nretention_analysis: Interior.\neyeline_lock: Mother.\n"
+        "dialogue_lock: One speaker.\ndetailed_description: Present time.\nSHOT EXECUTION\n"
+        f"[Shot 1] At 00:00.000,\n{shot_body}"
+        f"[Spoken dialogue] At {onset}, @[昭昭]{{娘，我是不是说错了话。}}\n"
+        f"[Shot 2] At 00:02.000,\n{shot_body}"
+        "Total duration and ending: 6 seconds.\nNegative prompt: None.\n"
+        "overall_soundscape: Room tone.\nnon_diegetic_music: None."
+    )
+    if valid:
+        validate_v3_storyboard_prompt("E4U27", text, 6, project={"source_language": "zh"}, require_speech_cues=True)
+    else:
+        with pytest.raises(DraftViolation) as caught:
+            validate_v3_storyboard_prompt("E4U27", text, 6, project={"source_language": "zh"}, require_speech_cues=True)
+        assert caught.value.code == "dialogue_cue_outside_shot"
 
 
 def test_dialogue_budget_extends_supported_tier_without_rewriting_shots_or_dialogue():

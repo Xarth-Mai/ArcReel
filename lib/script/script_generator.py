@@ -1897,7 +1897,9 @@ class ScriptGenerator:
                 assert_dialogue_preserved(label, unit["text"], merged["text"])
                 assert_shot_markers_preserved(label, unit["text"], merged["text"])
                 if segment_board:
-                    validate_v3_storyboard_prompt(label, merged["text"], unit["duration_seconds"])
+                    validate_v3_storyboard_prompt(
+                        label, merged["text"], unit["duration_seconds"], project=project, require_speech_cues=True
+                    )
                     plan_text = segment_storyboard_plan_text(unit)
                     planned_refs = {
                         (ref.type, ref.name) for ref in unit_reference_declarations(project, {"text": plan_text})

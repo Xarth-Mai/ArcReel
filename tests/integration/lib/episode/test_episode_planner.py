@@ -58,7 +58,11 @@ _TARGET_VOLUME_UNSET_LINE = "- 每集目标体量：未设置，请按短视频�
 
 
 def _expected_planning_prompt(
-    target_volume_line: str, *, content_mode: str = "narration", source_kind: str = "novel"
+    target_volume_line: str,
+    *,
+    content_mode: str = "narration",
+    source_kind: str = "novel",
+    target_seconds: int | None = None,
 ) -> str:
     """完整锁住目标体量三种来源之外的既有 planning prompt。"""
     screenplay = source_kind == "screenplay"
@@ -128,6 +132,13 @@ def _expected_planning_prompt(
         SOURCE,
         "---",
     ]
+    if not screenplay and content_mode == "drama" and target_seconds is not None:
+        lines.insert(
+            lines.index("- 各集按顺序排列，end_anchor 位置必须严格递增（范围连续、不重叠、不留空洞）。"),
+            f"- Use spoken time and indispensable visible actions to choose a climax or decision that fits about "
+            f"{target_seconds} seconds of finished drama. If the next beat requires rushed dialogue or a missing "
+            "consequence, end at an earlier dramatic change and keep the source ranges contiguous.",
+        )
     return "\n".join(lines)
 
 
@@ -1475,6 +1486,7 @@ class TestPlan:
         assert fake.requests[0].prompt == _expected_planning_prompt(
             "- 每集目标体量：约 450 字（按单集目标时长 90 秒、口播语速约 5 字/秒粗略折算，允许为剧情完整性上下浮动）",
             content_mode="drama",
+            target_seconds=90,
         )
 
     async def test_plan_prompt_target_volume_line_absent_when_neither_setting_is_present(self, tmp_path: Path):

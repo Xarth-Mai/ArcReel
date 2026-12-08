@@ -58,7 +58,7 @@ class InspectImagesRequest(BaseModel):
     ids: list[str] = Field(
         min_length=1,
         description=(
-            "要看的 ID 列表：资产为资产名称；storyboard 为分镜 ID（segment_id / scene_id，如 E1S05）；"
+            "要看的 ID 列表：资产为资产名称；storyboard 为分镜或视频单元 ID（如 E1S05 / E1U05）；"
             "character_derivative 为「本体名/衍生名」"
         ),
     )
@@ -109,12 +109,12 @@ class InspectImagesResult:
 
 
 def _storyboard_images(services: Services, project_name: str) -> dict[str, str | None]:
-    """项目全部剧本里的分镜 ID 与登记的当前图；参考生视频的剧本没有分镜。"""
+    """项目剧本里的分镜或整板单元 ID 与登记的当前图。"""
     found: dict[str, str | None] = {}
     for script_name in sorted(services.projects.list_scripts(project_name)):
         try:
             script = services.projects.load_script_readonly(project_name, script_name)
-            items, id_field, *_ = get_storyboard_items(script)
+            items, id_field, *_ = get_storyboard_items(script, include_reference=True)
         except (ScriptEditError, ValueError, OSError):
             logger.warning("查找分镜时跳过无法读取的剧本: %s", script_name, exc_info=True)
             continue

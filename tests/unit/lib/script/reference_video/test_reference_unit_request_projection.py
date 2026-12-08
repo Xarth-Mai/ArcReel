@@ -149,6 +149,13 @@ async def test_segment_board_stays_whole_and_is_required_for_prism(tmp_path):
     )
     refused = await wrong_model.project_current(project=project, script=script, unit=unit, resolved_assets=assets)
     assert [p.code for p in refused.blocking_problems] == ["segment_storyboard_requires_prism"]
+    before_cue = unit["text"]
+    unit["text"] = before_cue.replace("[Spoken dialogue] ", "[Spoken dialogue] At 00:04.990, ")
+    wrong_shot = await projector.project_current(project=project, script=script, unit=unit, resolved_assets=assets)
+    assert [p.code for p in wrong_shot.blocking_problems] == ["draft_violation_dialogue_cue_outside_shot"]
+    unit["text"] = before_cue.replace("[Spoken dialogue] ", "[Spoken dialogue] At 00:07.950, ")
+    late_line = await projector.project_current(project=project, script=script, unit=unit, resolved_assets=assets)
+    assert [p.code for p in late_line.blocking_problems] == ["draft_violation_dialogue_window_overflow"]
 
 
 def _asset(kind: str, name: str, path: str, *, image_kind: str = "asset") -> ResolvedReferenceAsset:

@@ -32,7 +32,7 @@ from lib.script.reference_video.text_parser import (
 from lib.script.script_models import ReferenceResource
 from lib.script.storyboard_sequence import STORYBOARD_FRAME_LINE
 from lib.speech.speech_composition import admit_script_unit
-from lib.speech.speech_rate import estimate_spoken_seconds
+from lib.speech.speech_rate import estimate_spoken_seconds, project_speech_rate_override
 
 SPEECH_OVERFLOW_TOLERANCE = 0.20
 _SHOT_MARKER = re.compile(
@@ -59,6 +59,9 @@ _V3_SECTIONS = (
     "non_diegetic_music",
 )
 _V3_SHOT_FIELDS = ("Composite camera move", "Action and performance", "Environmental response and sound")
+_V3_SPOKEN_LINE = re.compile(r"^[ \t]*\[Spoken dialogue\]", re.MULTILINE)
+_V3_SPEECH_CUE = re.compile(r"\bAt\s+([0-9]{2}):([0-5][0-9])\.([0-9]{3})[,，]?\s*$", re.IGNORECASE)
+_SPEECH_TAIL_SECONDS = 0.25
 _V3_SHOT_HEADING = re.compile(
     r"^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?\[?Shot[ \t]+([1-9][0-9]*)\]?(?:\*\*)?([^\r\n]*)",
     re.MULTILINE | re.IGNORECASE,
@@ -379,6 +382,11 @@ def canonicalize_registered_dialogue(text: str, names: Iterable[str]) -> str:
     return re.sub(r"@([^\s@\[\]{}，。；：！？:]+)(?=\{)", r"@[\1]", text)
 
 
+def _shot_cut_ms(cut: str) -> int:
+    minutes, seconds, milliseconds = map(int, re.split(r"[:.]", cut))
+    return (minutes * 60 + seconds) * 1000 + milliseconds
+
+
 def validate_shot_timeline(label: str, text: str, duration_seconds: int) -> None:
     markers = list(_SHOT_MARKER.finditer(text))
     if not any(marker[2] for marker in markers):
@@ -388,9 +396,8 @@ def validate_shot_timeline(label: str, text: str, duration_seconds: int) -> None
     for number, marker in enumerate(markers, start=1):
         cut = marker[2]
         if cut:
-            minutes, seconds, milliseconds = map(int, re.split(r"[:.]", cut))
-            start = (minutes * 60 + seconds) * 1000 + milliseconds
-            valid_start = seconds < 60 and previous_start < start < duration_seconds * 1000
+            start = _shot_cut_ms(cut)
+            valid_start = int(cut[3:5]) < 60 and previous_start < start < duration_seconds * 1000
             valid_start = valid_start and (start == 0 if number == 1 else start > 0)
             if valid_start and int(marker[1]) == number:
                 previous_start = start
@@ -539,7 +546,14 @@ def project_director_shot_packing(
     return projected
 
 
-def validate_v3_storyboard_prompt(label: str, text: str, duration_seconds: int) -> None:
+def validate_v3_storyboard_prompt(
+    label: str,
+    text: str,
+    duration_seconds: int,
+    *,
+    project: dict | None = None,
+    require_speech_cues: bool = False,
+) -> None:
     pattern = "|".join(map(re.escape, _V3_SECTIONS))
     sections = list(re.finditer(rf"^[ \t]*({pattern})(?=[:：]|\s+—|\s*$)", text, re.MULTILINE))
     if tuple(section[1] for section in sections) != _V3_SECTIONS:
@@ -560,7 +574,11 @@ def validate_v3_storyboard_prompt(label: str, text: str, duration_seconds: int) 
         )
     validate_shot_timeline(label, execution, duration_seconds)
     ends = [shot.start() for shot in shots[1:]] + [len(execution)]
-    for shot, end in zip(shots, ends, strict=True):
+    cut_times = [_shot_cut_ms(shot[2]) if shot[2] else None for shot in shots]
+    cut_times[0] = 0
+    next_cuts = [*cut_times[1:], duration_seconds * 1000]
+    cues = []
+    for shot, end, shot_start, next_cut in zip(shots, ends, cut_times, next_cuts, strict=True):
         body = execution[shot.end() : end]
         missing = [field for field in _V3_SHOT_FIELDS if not re.search(rf"(?m)^[ \t]*\[{field}\]", body)]
         if missing:
@@ -569,6 +587,54 @@ def validate_v3_storyboard_prompt(label: str, text: str, duration_seconds: int) 
                 code="v3_shot_fields_missing",
                 label=label,
                 params={"label": label, "number": shot[1], "fields": "、".join(missing)},
+            )
+        for line in body.splitlines():
+            spoken_line = _V3_SPOKEN_LINE.match(line)
+            if not spoken_line and not require_speech_cues:
+                continue
+            prefix = ""
+            for part in split_speech_line(line):
+                if isinstance(part, str):
+                    prefix = part
+                    continue
+                if part.speaker:
+                    cue = _V3_SPEECH_CUE.search(prefix) if spoken_line else None
+                    if cue:
+                        minutes, seconds, millis = map(int, cue.groups())
+                        start_ms = (minutes * 60 + seconds) * 1000 + millis
+                        if (shot_start is not None and start_ms < shot_start) or (
+                            next_cut is not None and start_ms >= next_cut
+                        ):
+                            raise DraftViolation(
+                                f"{label} 第 {shot[1]} 镜的开口点 {start_ms / 1000:.3f}s 不在本镜时段内",
+                                code="dialogue_cue_outside_shot",
+                                label=label,
+                                params={"label": label, "number": shot[1], "start": start_ms / 1000},
+                            )
+                        cues.append((int(shot[1]), start_ms / 1000, part.text))
+                    elif require_speech_cues:
+                        raise DraftViolation(
+                            f"{label} 第 {shot[1]} 镜请在 [Spoken dialogue] 中为 {part.text!r} "
+                            "标注段内开口时间 At MM:SS.mmm",
+                            code="dialogue_cue_missing",
+                            label=label,
+                            params={"label": label, "number": shot[1]},
+                        )
+                prefix = ""
+
+    language = (project or {}).get("source_language")
+    rate = project_speech_rate_override(project)
+    for (number, start, line), end in zip(cues, [*(cue[1] for cue in cues[1:]), duration_seconds], strict=False):
+        deadline = min(end, duration_seconds)
+        needed = estimate_spoken_seconds(line, language, rate) + _SPEECH_TAIL_SECONDS
+        if deadline - start < needed:
+            raise DraftViolation(
+                f"{label} 第 {number} 镜台词 {line!r} 在 {start:.3f}s 开口，"
+                f"距下一句或段末仅 {max(0, deadline - start):.2f}s，需约 {needed:.2f}s（含句尾余量）；"
+                "请提前开口或回到正式分镜调整段落，保留原句",
+                code="dialogue_window_overflow",
+                label=label,
+                params={"label": label, "number": number, "start": start, "end": deadline, "needed": needed},
             )
 
 

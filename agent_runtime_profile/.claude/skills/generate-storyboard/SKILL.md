@@ -36,6 +36,8 @@ Review saved conventional boards after any grid is split. Embedded hosts use the
 
 For a local correction within an otherwise approved composition, use `edit_images`. An edit does not change `image_prompt`, so later generation from the original prompt will omit it. For a different composition or staging, update the prompt or approved shot text with `patch_episode_script` before generating the named board again.
 
+In the Segment route, reauthoring H3 can preserve the earlier still plan. Before buying another board, read the storyboard image prompt in `get_prompt_preview` and verify the corrected pose, landmark or prop state is in the affected panel. If the image prompt still carries the old decision, patch the source shot or edit the specific panel in the saved board.
+
 Conventional board references are ordered as product images, character/scene/prop sheets, and the previous storyboard when permitted. Typed asset fields determine these references. Segment boards use the assets cited in the unit's approved text. Keep registered asset names and derivative identifiers intact.
 
 ## Handle failures

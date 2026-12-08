@@ -61,7 +61,7 @@ def test_episode_direction_gets_configured_timing_before_shot_design(seconds):
         speech_rate_override=4.5,
     )
 
-    assert ("本集成片目标约 130 秒" in prompt) is (seconds is not None)
+    assert ("The target edit is about 130 seconds." in prompt) is (seconds is not None)
     assert "完整原文" in prompt
     assert "Treat the supplied screenplay as the production script" in prompt
     assert "North stair beside the retaining wall" in prompt

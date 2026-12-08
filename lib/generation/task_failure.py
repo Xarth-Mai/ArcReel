@@ -82,6 +82,8 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
 
 REFERENCE_PROJECTION_FAILURE_CODES: frozenset[str] = frozenset(
     {
+        "draft_violation_dialogue_window_overflow",
+        "draft_violation_dialogue_cue_outside_shot",
         "reference_asset_missing",
         "reference_asset_unregistered",
         "reference_capability_changed",

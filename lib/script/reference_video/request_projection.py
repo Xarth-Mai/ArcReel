@@ -403,6 +403,8 @@ _PROBLEM_PRESENTATION: dict[str, tuple[str, tuple[tuple[str | int, ...], ...]]] 
     "reference_asset_missing": ("repair_reference_assets", (("text",),)),
     "segment_storyboard_requires_prism": ("configure_video_model", ()),
     "script_prompt_pending": ("patch_episode_script", (("text",),)),
+    "draft_violation_dialogue_window_overflow": ("patch_episode_script", (("text",), ("duration_seconds",))),
+    "draft_violation_dialogue_cue_outside_shot": ("patch_episode_script", (("text",),)),
     UNREGISTERED_REFERENCE_CODE: ("repair_reference_assets", (("text",),)),
     "reference_capability_changed": ("repair_reference_assets", (("text",),)),
     "video_reference_images_exceeded": ("review_reference_selection", (("text",),)),
@@ -513,9 +515,12 @@ class ReferenceUnitRequestProjector:
         if segment_storyboards_enabled(project):
             unit_id = str(unit.get("unit_id") or "")
             try:
-                validate_v3_storyboard_prompt(unit_id, _unit_text(unit), planned_duration)
-            except DraftViolation:
-                problems.append(_problem("script_prompt_pending", blocking=True, segment_id=unit_id))
+                validate_v3_storyboard_prompt(unit_id, _unit_text(unit), planned_duration, project=project)
+            except DraftViolation as exc:
+                if exc.code in {"dialogue_window_overflow", "dialogue_cue_outside_shot"}:
+                    problems.append(_problem(f"draft_violation_{exc.code}", blocking=True, **(exc.params or {})))
+                else:
+                    problems.append(_problem("script_prompt_pending", blocking=True, segment_id=unit_id))
 
         facts: VideoRequestFacts | None = None
         try:

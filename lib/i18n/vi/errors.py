@@ -588,6 +588,10 @@ MESSAGES = {
     "ref_warn_silent_model": (
         "Mô hình video hiện tại '{model}' không tạo âm thanh, lời thoại chỉ dùng làm gợi ý cho prompt"
     ),
+    "ref_warn_episode_generation_over_target": (
+        "Nếu dùng trọn các đoạn, bản dựng sẽ dài {generated} giây so với mục tiêu {target} giây. "
+        "Hãy xác định {minimum_trim} giây có thể cắt, hoặc xem lại điểm chia tập và cách phân cảnh trước khi quay."
+    ),
     "ref_warn_silent_episode": (
         "Tập này đã tắt âm thanh tham chiếu: không tải lên âm thanh tham chiếu, tính nhất quán giọng nói "
         "không có hiệu lực, lời thoại chỉ dùng làm gợi ý cho prompt; video hoàn chỉnh có tiếng hay không "

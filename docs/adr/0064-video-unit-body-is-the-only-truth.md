@@ -10,6 +10,10 @@ status: accepted
 
 整板路线的提示词编写另留一份写词前的文字分镜作为视觉依据，并记下编写结果的指纹。写词结果还原为完整的画面引用，后续修改正文时重新以当前正文评估整板。故事板从逐镜定格及该镜参考派生独立的出图附件，存量无定格镜沿用镜头正文。视频供应商请求仍从视频单元当前正文派生发声与附件。
 
+整板执行稿的角色台词在发声镜头写开口点 `[Spoken dialogue] At MM:SS.mmm, @[角色]{台词}`，使用单元时钟。编写和生成请求校验开口点是否在对应镜头内，并核对句子能否在下一句或段尾前以项目语速说完，给句尾留出余量。对白持续时允许切到别的画面。已有稿件可保留旧标注，明确给出该格式的开口点仍参与校验。外部放置的画外音沿用时间线的发声检查。
+
+脚本规划以全段入片时长和单集成片目标生成提示，实际剪辑时长以时间线为准。整板视频报价使用实际选取的参考音频和执行期的同一能力校验，提前报告供应商的参考音频总时长限制。
+
 后端 [text_parser.py](../../lib/script/reference_video/text_parser.py) 与前端 [reference-mentions.ts](../../frontend/src/utils/reference-mentions.ts) 的解析入口在扫描前统一去除全部 `U+FEFF`（BOM）并收敛为 Unicode NFC，使两端在跨行粘贴或 NFD/NFC 编码差异下保持同一派生口径，并与 [ADR 0057](0057-asset-name-as-identity-cascade-rename.md) 的资产名比对坐标系对齐。编辑器实时高亮分词器（[useUnitPromptHighlight.ts](../../frontend/src/hooks/useUnitPromptHighlight.ts) 的 `tokenizePrompt`）因需覆盖在 `<textarea>` 上保持逐字符光标坐标对齐，不在入口改写源文本，而是直接切分原文、仅对提取出的提及名称执行同等归一。因此包裹形 `@[名称]` 内混入 `U+FEFF` 或 NFD 组合字符时，提取出的资产名在两侧归一结果一致；但若 `U+FEFF` 落在提及左边界前（如紧邻 `@` 前的分隔位）或裸提及内部，编辑器按原文边界切分的结果可能与入口先去 BOM 后的派生侧不同，参考图派生始终以入口归一后的全文为准。
 
 旧 `shots[*].text` 随项目迁移按顺序拼接为 `text`，保留作者写下的「镜头 N」等文本和已有重规划标记，移除独立引用列表与镜头结构。损坏的脚本规划草稿原样保留，迁移阻断范围见 [ADR 0098](0098-backfill-keeps-existing-content-gaps-only-gate-generation.md)。画外音不随视觉提示词发送，发声归属与产物时效的边界见 [ADR 0089](0089-single-speech-owner-per-video-unit-narration-delivery-per-project.md)。

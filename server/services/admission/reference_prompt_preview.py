@@ -32,6 +32,7 @@ def reference_prompt_preview_facts(
         "unavailable_params": {},
         "is_text_form": True,
         "references": [],
+        "reference_audio_files": [],
         "warnings": [],
     }
     blockers = [problem for problem in projection.blocking_problems if problem.code != DURATION_CONFIRMATION_CODE]
@@ -52,12 +53,11 @@ def reference_prompt_preview_facts(
         result["unavailable"] = "reference_prompt_preview_missing"
         return result
 
+    audio_paths = resolve_reference_audio_paths(project, project_path)
     rendered = render_video_unit_prompt(
         unit,
         project,
-        VoiceRenderSettings.from_request_facts(
-            request_facts, audio_ready=resolve_reference_audio_paths(project, project_path)
-        ),
+        VoiceRenderSettings.from_request_facts(request_facts, audio_ready=audio_paths),
         request_references=[asset.reference for asset in projection.request_assets],
     )
     if rendered.unbound_audio:
@@ -80,6 +80,7 @@ def reference_prompt_preview_facts(
         result["unavailable_params"] = exc.params
         return result
     result["text"] = rendered.prompt
+    result["reference_audio_files"] = [audio_paths[name] for name in rendered.audio_speakers]
     result["references"] = [
         {
             "type": asset.reference.type,
@@ -112,6 +113,7 @@ def render_reference_prompt_preview(
         projection=projection,
     )
     params = result.pop("unavailable_params")
+    result.pop("reference_audio_files")
     if result["unavailable"] is not None:
         code = result["unavailable"]
         result["unavailable_code"] = code

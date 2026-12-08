@@ -569,6 +569,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
       ],
       soft_violations: [
         { code: "ref_warn_speaker_without_audio", params: {}, item_index: 0, item_id: "E1U01", message: "阿离未设置参考音频" },
+        { code: "ref_warn_episode_generation_over_target", params: {}, item_index: -1, item_id: "episode-1", message: "全段入片超出目标" },
       ],
     });
     const afterIntermediateSave = blockedUnitsState({
@@ -630,6 +631,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     expect(screen.getByText("视频单元 1 使用了全角花括号")).toBeInTheDocument();
     expect(screen.getByText("降级提示")).toBeInTheDocument();
     expect(screen.getByText("阿离未设置参考音频")).toBeInTheDocument();
+    expect(screen.getByText("全段入片超出目标")).toBeInTheDocument();
     expect(screen.queryByText("待修复草稿")).not.toBeInTheDocument();
     expect(screen.queryByText("Agent 有一份未完成的修改")).not.toBeInTheDocument();
     expect(screen.getByRole("article")).toHaveClass("border-destructive/45");
