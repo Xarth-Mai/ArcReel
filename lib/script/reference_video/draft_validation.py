@@ -765,8 +765,12 @@ def validate_v3_storyboard_prompt(
             )
 
 
+_PLANNED_CAMERA_MOTION = re.compile(r"(?m)^[ \t]*Camera movement:[ \t]*(\S[^\r\n]*)")
+_AUTHORED_CAMERA_LINE = re.compile(r"(?m)^[ \t]*\[Composite camera move\][ \t]*")
+
+
 def canonicalize_v3_shot_headings(plan: str, text: str) -> str:
-    """恢复 V3 换行并带入定稿镜号、时码与绑定。"""
+    """恢复 V3 换行并带入定稿镜号、时码、绑定与明确运镜。"""
     normalized = _V3_INLINE_MARKER.sub(
         lambda m: "\n" + m[1] if m[1] and m.start() and text[m.start() - 1] not in "\r\n" else m[0], text
     )
@@ -786,7 +790,8 @@ def canonicalize_v3_shot_headings(plan: str, text: str) -> str:
 
     edits = []
     shot_ends = [marker.start() for marker in expected[1:]] + [len(plan)]
-    for marker, end, row in zip(expected, shot_ends, actual, strict=True):
+    authored_ends = [row.start() for row in actual[1:]] + [len(normalized)]
+    for marker, end, row, authored_end in zip(expected, shot_ends, actual, authored_ends, strict=True):
         number, cut = marker.groups()
         tail = row[2]
         start = _V3_SHOT_START.match(tail)
@@ -805,6 +810,12 @@ def canonicalize_v3_shot_headings(plan: str, text: str) -> str:
         if refs := _PLANNED_SHOT_REFS.search(plan, marker.end(), end):
             header += "\n" + refs[0].strip()
         edits.append((row.start(), row.end(), header))
+        motion = _PLANNED_CAMERA_MOTION.search(plan, marker.end(), end)
+        camera = _AUTHORED_CAMERA_LINE.search(normalized, row.end(), authored_end)
+        if motion and camera:
+            instruction = motion[1].strip()
+            if not normalized[camera.end() : authored_end].startswith(instruction):
+                edits.append((camera.end(), camera.end(), instruction + " "))
     for start, end, item in reversed(edits):
         normalized = normalized[:start] + item + normalized[end:]
     return normalized

@@ -30,7 +30,7 @@ Read `image.i2i.max_reference_images` from `mcp__arcreel__get_model_capabilities
 
 ## Review images
 
-Before submitting a Segment board to H3, compare each recognizable face and body with its bound character or costume sheet. Check age and proportions as well as clothes, especially when family members or similarly dressed performers share the unit. If a panel substitutes one performer for another, correct that panel before submission. Continue unrelated units.
+Before submitting a Segment board to H3, compare each recognizable face and body with its bound character or costume sheet. Check age and proportions as well as clothes, especially when family members or similarly dressed performers share the unit. Use the approved shot as the source for the current wardrobe and state. Check the actual reference images and the saved panel against it, including the adjoining panel when the look carries across units. Use a matching approved derivative. If a base portrait supplies identity, verify that the panel itself still shows the approved look. When an input or panel conflicts with the shot, correct the affected input or panel before H3 and continue unrelated units.
 
 Compare neighboring panels of a plot-critical action against the planned phases. Verify who acts and reacts, the object count, anatomical side, contact point and receiving surface where visible. An extra copy, a swapped performer or a return to a completed phase changes the action. Resolve it in the affected still before H3. Check motion and the transfer result in footage.
 

@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -192,12 +193,17 @@ def render_unit_prompt(
         for name, label in labels.items():
             declarations = declarations.replace(f"<{name}>", f"<{label}>")
         declarations = "\n".join([*image_lines, declarations]).rstrip()
+    body = _render_segment_two(text, subjects, characters, catalog, labels=labels, english=picture is not None)
+    sound = ""
+    if picture is not None:
+        body, sound = _ref2va_body(body)
     prompt = builtin_templates.render(
         "reference_video/unit",
         v3_format=picture is not None or text.lstrip().startswith("summary:"),
         segment_storyboards=picture is not None,
         declarations=declarations,
-        body=_render_segment_two(text, subjects, characters, catalog, labels=labels, english=picture is not None),
+        body=body,
+        sound=sound,
         style=normalize_style_value(project.get("style")),
         style_description=normalize_style_value(project.get("style_description")),
         co_present_characters=co_present_characters if len(co_present_characters) >= 2 else [],
@@ -210,6 +216,23 @@ def render_unit_prompt(
         warnings=warnings,
         unbound_audio=unbound_audio,
     )
+
+
+_REF2VA_EDITORIAL_HEADINGS = re.compile(
+    r"(?m)^([ \t]*)(eyeline_lock|dialogue_lock|Total duration and ending|Negative prompt)[:：]"
+)
+
+
+def _ref2va_body(body: str) -> tuple[str, str]:
+    if not body.lstrip().startswith("summary:") or "\nnon_diegetic_music:" not in body:
+        return body, ""
+    picture, separator, sound = body.partition("\noverall_soundscape:")
+    if not separator:
+        return body, ""
+    return _REF2VA_EDITORIAL_HEADINGS.sub(
+        lambda line: f"{line[1]}- {line[2].replace('_', ' ').capitalize()}:",
+        picture,
+    ).rstrip(), (separator.lstrip() + sound).lstrip()
 
 
 def render_video_unit_prompt(

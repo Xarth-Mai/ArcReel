@@ -49,6 +49,7 @@
           "v3_format": "正文采用 V3 结构时为 true，主体声明使用 subject_definitions 标题",
           "segment_storyboards": "整板参考路径使用英文的送模约束",
           "body": "第二段：单元正文，mention 已换成主体记号，台词记号已重组，旁白记号已丢弃",
+          "sound": "整板 Ref2VA 的段级声场与配乐小节，置于画面约束之后",
           "style": "项目画风",
           "style_description": "项目风格描述",
           "co_present_characters": "同框的不同角色，本体与衍生合并计一个；不足两个时为空",

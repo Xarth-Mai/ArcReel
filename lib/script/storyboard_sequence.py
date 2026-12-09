@@ -150,10 +150,6 @@ def same_segment_storyboard_location(
 
 
 STORYBOARD_FRAME_LINE = re.compile(r"(?m)^[ \t]*故事板定格[:：][ \t]*(\S[^\r\n]*(?:\n[ \t]{2,}\S[^\r\n]*)*)")
-STORYBOARD_CAMERA_LINE = re.compile(
-    r"(?m)(?:^[ \t]*|(?<=[。；｜])[ \t]*)(?:摄影[:：]|\[Composite camera move\])[ \t]*"
-    r"([^\r\n]+?)(?=[。；｜][ \t]*(?:动作(?:与表演)?|(?:可见)?表演|声音|末态(?:与切点)?)[:：]|[\r\n]|\Z)"
-)
 _V3_BOARD_VISUAL_LINE = re.compile(
     r"(?m)^[ \t]*(?:本镜参考[:：]|\[Composite camera move\]|\[Action and performance\])[^\r\n]+"
 )
@@ -179,11 +175,6 @@ def segment_storyboard_frame_text(text: str, *, catalog: ReferenceCatalog | None
             heading = shot.split("]", 1)[0].strip() + "]"
             references = re.search(r"(?m)^[ \t]*本镜参考[:：][^\r\n]+", body)
             lines = [heading, frame[0].strip()]
-            if (camera := STORYBOARD_CAMERA_LINE.search(body)) and "\n" not in frame[1]:
-                lines.append(
-                    "Camera position and framing; use the still for the focal instant — "
-                    + render_mentions(camera[1], str)
-                )
             visible = extract_mentions(frame[1])
             if references:
                 if not visible:

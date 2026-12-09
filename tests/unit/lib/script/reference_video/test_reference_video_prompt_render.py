@@ -790,3 +790,22 @@ def test_native_inner_voice_keeps_reference_but_external_voice_does_not_enter_re
     assert "lips closed: {我得等下去。}" in rendered.prompt
     assert "次日我们又见面。" not in rendered.prompt
     assert "[Voice-over]" not in rendered.prompt
+
+
+def test_ref2va_wire_sections_preserve_editorial_constraints_and_sound():
+    from lib.script.reference_video.prompt_render import _ref2va_body
+
+    picture, sound = _ref2va_body(
+        "summary: Reveal the letter.\n"
+        "retention_analysis: Keep her seated.\n"
+        "eyeline_lock: Eyes toward the door.\n"
+        "dialogue_lock: Cantonese.\n"
+        "detailed_description:\n[Shot 1] Locked off.\n"
+        "Total duration and ending: Hold the letter.\n"
+        "Negative prompt: Keep captions out.\n"
+        "overall_soundscape: Room tone.\n"
+        "non_diegetic_music: No music."
+    )
+    assert "retention_analysis: Keep her seated.\n- Eyeline lock: Eyes toward the door." in picture
+    assert "detailed_description:\n[Shot 1] Locked off.\n- Total duration and ending:" in picture
+    assert sound == "overall_soundscape: Room tone.\nnon_diegetic_music: No music."

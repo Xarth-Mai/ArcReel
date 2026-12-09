@@ -589,6 +589,24 @@ def test_h3_authoring_restores_execution_heading_and_checks_speech_in_original_s
         assert_shot_dialogue_preserved("E1U01", plan, normalized)
 
 
+def test_h3_authoring_carries_locked_and_compound_camera_moves_into_their_shots():
+    from lib.script.reference_video.draft_validation import canonicalize_v3_shot_headings
+
+    plan = (
+        "[Shot 1] At 00:00.000, [D8]\nCamera movement: Camera remains locked off.\n"
+        "[Shot 2] At 00:02.000, [D9]\n"
+        "Camera movement: Truck left slowly beside the courier, then tilt down to her hand."
+    )
+    draft = (
+        "[Shot 1] Listen\n[Composite camera move] Over-shoulder, focus on the eyes.\n"
+        "[Shot 2] Reveal\n[Composite camera move] Low near the table."
+    )
+    text = canonicalize_v3_shot_headings(plan, draft)
+    assert "[Composite camera move] Camera remains locked off. Over-shoulder" in text
+    assert "[Composite camera move] Truck left slowly beside the courier, then tilt down to her hand. Low" in text
+    assert canonicalize_v3_shot_headings(plan, text) == text
+
+
 def test_dialogue_source_candidates_keep_unquoted_screenplay_body_and_line_number():
     from lib.script.reference_video.source_dialogue import Quotation, source_quotations
 

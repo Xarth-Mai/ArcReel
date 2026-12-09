@@ -13,6 +13,7 @@ slots:
   v3_format: 正文采用 V3 结构时为 true，主体声明使用 subject_definitions 标题
   segment_storyboards: 整板参考路径使用英文的送模约束
   body: 第二段：单元正文，mention 已换成主体记号，台词记号已重组，旁白记号已丢弃
+  sound: 整板 Ref2VA 的段级声场与配乐小节，置于画面约束之后
   style: 项目画风
   style_description: 项目风格描述
   co_present_characters: 同框的不同角色，本体与衍生合并计一个；不足两个时为空
@@ -41,4 +42,8 @@ Preserve the appearance, proportions, material, packaging, text and logos of {{ 
 
 商品高保真还原（最高优先级，优先于前述文字/Logo 禁止项）：画面中的商品{{ partial("reference_video/unit/lists/products") }}必须与商品参考图完全一致——{{ partial("shared/product_fidelity") }}，不得重新设计或美化商品本身；前述文字/Logo 禁止项仅指画面中不得凭空新增文字或 Logo，商品参考图自带的文字与 Logo须原样保留；项目画风只作用于商品以外的画面元素。
 {% endif %}
+{% endif %}
+{% if sound %}
+
+{{ sound }}
 {% endif %}

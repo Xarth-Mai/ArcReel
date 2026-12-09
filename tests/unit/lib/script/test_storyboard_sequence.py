@@ -63,16 +63,19 @@ class TestStoryboardSequence:
         assert not same_segment_storyboard_location(previous, {"text": "[Shot 1]\n@[Hall]"}, project)
         assert same_segment_storyboard_location(previous, {"text": "[Shot 1]\n@[Cave]"}, project)
 
-    def test_storyboard_inherits_inline_camera_without_later_performance_or_sound(self):
+    @pytest.mark.parametrize("continuation", [" ", "\n  "])
+    def test_only_the_selected_still_drives_storyboard_composition(self, continuation):
         plan = (
             "[Shot 1] At 00:00.000, [D2]\n"
-            "起幅：孩子仍跪着。摄影：孙守义右肩作前景，破纸窗斜光落到瓶身。可见表演：孩子随后起身。声音：瓶底触地。\n"
-            "故事板定格：孩子跪在干草里，两瓶水停在脚边。"
+            "摄影：从窗边缓慢横移到桌角。表演：孩子随后起身。声音：瓶底触地。\n"
+            "Camera movement: Truck left toward the table.\n"
+            "故事板定格：孙守义右肩作前景，窗光落到瓶身。"
+            f"{continuation}孩子跪在干草里，两瓶水停在脚边。"
         )
         panel = segment_storyboard_frame_text(plan)
-        assert "孙守义右肩作前景，破纸窗斜光落到瓶身" in panel
-        assert "孩子随后起身" not in panel
-        assert "瓶底触地" not in panel
+        assert "孙守义右肩作前景，窗光落到瓶身" in panel
+        assert "两瓶水停在脚边" in panel
+        assert all(instruction not in panel for instruction in ("横移", "Truck left", "起身", "触地"))
 
     def test_v3_edit_without_saved_stills_projects_only_per_shot_visuals(self):
         v3 = """summary: Later, the cup breaks.
