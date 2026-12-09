@@ -180,7 +180,9 @@ class SubmittedVideoLaneRequest:
 
 @dataclass(frozen=True)
 class AudioLaneRequest:
-    """声明当前任务需要 audio lane（旁白配音）。"""
+    """Select the existing audio lane and an optional pinned design model."""
+
+    voice_design_backend: str | None = None
 
 
 @dataclass(frozen=True)
@@ -403,7 +405,12 @@ async def resolve_generation_context(
             )
 
         if audio is not None:
-            audio_target = await AudioRuntime(r, capture_generation=lambda: generation).resolve(project, payload)
+            audio_runtime = AudioRuntime(r, capture_generation=lambda: generation)
+            audio_target = (
+                await audio_runtime.resolve_voice_design(pinned=audio.voice_design_backend)
+                if audio.voice_design_backend is not None
+                else await audio_runtime.resolve(project, payload)
+            )
             audio_backend = await _audio_backend_for_target(audio_target)
             audio_result = AudioLaneResult(
                 provider_model=ProviderModel(audio_target.provider_id, audio_target.model_id),

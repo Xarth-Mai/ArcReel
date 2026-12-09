@@ -22,6 +22,12 @@ VALID_CHARACTER_VOICE_BINDINGS: frozenset[str] = frozenset(get_args(CharacterVoi
 PROJECT_FIELD = "character_voice_binding"
 
 
+def uses_native_drama_audio(project: Mapping[str, object] | None) -> bool:
+    return bool(
+        project and project.get("content_mode") == "drama" and project.get("generation_mode") == "reference_video"
+    )
+
+
 def character_voice_binding(project: Mapping[str, object] | None) -> CharacterVoiceBinding | None:
     """项目声明的角色声音绑定方式；无项目上下文返回 None。
 
@@ -33,6 +39,8 @@ def character_voice_binding(project: Mapping[str, object] | None) -> CharacterVo
     """
     if project is None:
         return None
+    if uses_native_drama_audio(project):
+        return "reference_audio"
     raw = project.get(PROJECT_FIELD)
     if isinstance(raw, str) and raw in VALID_CHARACTER_VOICE_BINDINGS:
         return cast(CharacterVoiceBinding, raw)

@@ -92,6 +92,7 @@ interface CharacterVoiceFieldProps {
   onVoiceStyleChange: (value: string) => void;
   referenceAudio: string | undefined;
   voiceBinding: CharacterVoiceBinding;
+  designVoice?: boolean;
   readOnly?: boolean;
   busy?: boolean;
 }
@@ -103,6 +104,7 @@ export function CharacterVoiceField({
   onVoiceStyleChange,
   referenceAudio,
   voiceBinding,
+  designVoice = false,
   readOnly = false,
   busy = false,
 }: CharacterVoiceFieldProps) {
@@ -219,6 +221,7 @@ export function CharacterVoiceField({
               projectName={projectName}
               characterName={name}
               busy={localBusy}
+              initialDesignDescription={designVoice ? voiceStyle : undefined}
               onSaved={refresh}
             />
           </div>

@@ -119,6 +119,7 @@ from lib.speech.audio_utils import (
     probe_audio_duration_seconds,
     probe_existing_audio_duration_seconds,
 )
+from lib.speech.character_voice import uses_native_drama_audio
 from lib.speech.narration_config import (
     USE_TTS,
     NarrationConfigError,
@@ -950,15 +951,30 @@ async def execute_character_voice_sample_task(
     """
     character_name = validate_asset_name(resource_id)
     text = payload.get("prompt")
-    voice = payload.get("voice")
+    voice = payload.get("voice", "")
+    design = payload.get("voice_design_prompt")
+    design_backend = payload.get("voice_design_backend")
     if not isinstance(text, str) or not text.strip():
         raise ValueError("voice sample 任务需要非空 payload.prompt（待合成文本）")
-    if not isinstance(voice, str) or not voice.strip():
+    if design is not None:
+        if (
+            voice
+            or not isinstance(design, str)
+            or not design.strip()
+            or len(design) > 2000
+            or not isinstance(design_backend, str)
+            or not design_backend
+            or len(text.strip()) > 500
+        ):
+            raise ValueError("invalid Voice Design candidate request")
+    elif not isinstance(voice, str) or not voice.strip() or design_backend is not None:
         raise ValueError("voice sample 任务需要 payload.voice（音色 id）")
     if not task_id:
         raise ValueError("voice sample 任务需要 task_id")
 
     project = await asyncio.to_thread(get_project_manager().load_project, project_name)
+    if uses_native_drama_audio(project) and design is None:
+        raise NarrationConfigError("native_drama_tts_disabled")
     if resolve_asset_key(project.get("characters"), character_name) is None:
         raise ValueError(f"character not found: {character_name}")
     ctx = await resolve_generation_context(
@@ -966,10 +982,21 @@ async def execute_character_voice_sample_task(
         payload,
         project=project,
         user_id=user_id,
-        audio=AudioLaneRequest(),
+        audio=AudioLaneRequest(voice_design_backend=design_backend),
     )
     ensure_dispatch_provider(claimed_provider_id, ctx.audio.provider_model.provider_id)
     generator = ctx.generator
+
+    duration: float | None = None
+
+    async def check_design_candidate(path: Path) -> None:
+        nonlocal duration
+        if (await asyncio.to_thread(path.stat)).st_size > AUDIO_REFERENCE_MAX_BYTES:
+            raise ValueError("Voice Design sample exceeds the reference-audio size limit")
+        seconds = await probe_audio_duration_seconds(await asyncio.to_thread(path.read_bytes), ".wav")
+        if seconds is None or not AUDIO_REFERENCE_MIN_SECONDS <= seconds <= AUDIO_REFERENCE_MAX_SECONDS:
+            raise ValueError("Voice Design sample must be a valid 2–10 second recording")
+        duration = seconds
 
     sample_id = voice_sample_resource_id(character_name, task_id)
     _, version = await generator.generate_audio_async(
@@ -979,23 +1006,34 @@ async def execute_character_voice_sample_task(
         speed=None,
         task_id=task_id,
         target_resource=("characters", character_name),
+        **(
+            {
+                "voice_design_prompt": design,
+                "before_commit": check_design_candidate,
+                "voice_design_model": design_backend,
+            }
+            if design is not None
+            else {}
+        ),
     )
 
     audio_rel = resource_relative_path("audio", sample_id)
 
-    def _read_bytes() -> bytes:
-        return (get_project_manager().get_project_path(project_name) / audio_rel).read_bytes()
+    if design is None:
 
-    content = await asyncio.to_thread(_read_bytes)
-    if len(content) > AUDIO_REFERENCE_MAX_BYTES:
-        raise ValueError(f"生成的语音样本超过 {AUDIO_REFERENCE_MAX_BYTES // (1024 * 1024)}MB 限制")
+        def _read_bytes() -> bytes:
+            return (get_project_manager().get_project_path(project_name) / audio_rel).read_bytes()
 
-    duration = await probe_audio_duration_seconds(content, Path(audio_rel).suffix)
-    if duration is not None and not (AUDIO_REFERENCE_MIN_SECONDS <= duration <= AUDIO_REFERENCE_MAX_SECONDS):
-        raise ValueError(
-            f"生成的语音样本时长 {duration:.1f}s 超出 "
-            f"{AUDIO_REFERENCE_MIN_SECONDS:.0f}-{AUDIO_REFERENCE_MAX_SECONDS:.0f} 秒范围"
-        )
+        content = await asyncio.to_thread(_read_bytes)
+        if len(content) > AUDIO_REFERENCE_MAX_BYTES:
+            raise ValueError(f"生成的语音样本超过 {AUDIO_REFERENCE_MAX_BYTES // (1024 * 1024)}MB 限制")
+
+        duration = await probe_audio_duration_seconds(content, Path(audio_rel).suffix)
+        if duration is not None and not (AUDIO_REFERENCE_MIN_SECONDS <= duration <= AUDIO_REFERENCE_MAX_SECONDS):
+            raise ValueError(
+                f"生成的语音样本时长 {duration:.1f}s 超出 "
+                f"{AUDIO_REFERENCE_MIN_SECONDS:.0f}-{AUDIO_REFERENCE_MAX_SECONDS:.0f} 秒范围"
+            )
 
     return {
         "version": version,

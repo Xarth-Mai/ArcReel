@@ -84,7 +84,8 @@ from lib.script.reference_video.units import reference_video_bucket
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_editor import ScriptEditError
 from lib.script.script_models import is_pending_authoring
-from lib.speech.audio_utils import VOICE_CLONE_CONFIRMATION, confirmed_voice_clone, resolve_audio_ref_path
+from lib.speech.audio_utils import probe_reference_audio_total_seconds, resolve_audio_ref_path
+from lib.speech.character_voice import uses_native_drama_audio
 from lib.speech.speech_artifact_provenance import build_video_duration_basis
 from lib.speech.speech_composition import admit_script_unit, video_unit_replan_problems
 from server.services.currency.video_artifact_currency import (
@@ -327,7 +328,7 @@ async def execute_reference_video_task(
     if duration_warning is not None:
         warnings.append(duration_warning)
 
-    audio_paths = await asyncio.to_thread(resolve_reference_audio_paths, project, project_path, confirmed_only=True)
+    audio_paths = await asyncio.to_thread(resolve_reference_audio_paths, project, project_path)
     voice_settings = VoiceRenderSettings.from_request_facts(request_facts, audio_ready=audio_paths)
     rendered = render_video_unit_prompt(
         unit,
@@ -346,6 +347,12 @@ async def execute_reference_video_task(
     audio_bindings = _reference_audio_bindings(rendered, per_image=voice_settings.requires_reference_image)
     audio_names = [name for name, _ in audio_bindings]
     reference_audio_files = [audio_paths[name] for name in audio_names]
+    if (
+        uses_native_drama_audio(project)
+        and reference_audio_files
+        and (await probe_reference_audio_total_seconds(reference_audio_files, require_valid_samples=True)) is None
+    ):
+        raise VideoCapabilityError("segment_storyboard_audio_unbound", names="、".join(audio_names))
     reference_audio_targets = (
         [target for _, target in audio_bindings if target is not None]
         if voice_settings.requires_reference_image
@@ -353,7 +360,10 @@ async def execute_reference_video_task(
     )
 
     cast = normalize_asset_bucket(project.get("characters"))
-    frozen_bindings = {name: cast[name][VOICE_CLONE_CONFIRMATION] for name in audio_names}
+    frozen_bindings = {name: cast[name]["reference_audio"] for name in audio_names}
+    audio_digests = await asyncio.to_thread(
+        lambda: {name: prefixed_sha256_file(audio_paths[name]) for name in audio_names}
+    )
 
     def _check_audio_bindings() -> None:
         current = get_project_manager().load_project(project_name)
@@ -369,9 +379,11 @@ async def execute_reference_video_task(
             )
             if (
                 not isinstance(entry, dict)
-                or confirmed_voice_clone(project_path, entry) != frozen_bindings[name]
+                or entry.get("reference_audio") != frozen_bindings[name]
                 or path is None
-                or prefixed_sha256_file(path) != prefixed_sha256_file(submitted)
+                or not path.is_file()
+                or prefixed_sha256_file(path) != audio_digests[name]
+                or prefixed_sha256_file(submitted) != audio_digests[name]
             ):
                 raise VideoCapabilityError("segment_storyboard_audio_unbound", names=name)
 

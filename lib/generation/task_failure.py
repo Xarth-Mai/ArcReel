@@ -82,6 +82,7 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
 
 REFERENCE_PROJECTION_FAILURE_CODES: frozenset[str] = frozenset(
     {
+        "draft_violation_native_drama_speech_required",
         "draft_violation_dialogue_cue_missing",
         "draft_violation_dialogue_window_overflow",
         "draft_violation_dialogue_cue_outside_shot",

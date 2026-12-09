@@ -315,6 +315,6 @@ async def test_agent_video_capabilities_resolves_r2v_once_in_single_session(db_f
 
     assert len(model_queries) == 2
     assert len(set(model_queries)) == 2
-    assert settings_queries == 1
+    assert settings_queries == 0
     assert payload["reference_unit_durations"]["with_references_endpoint_fixed"] is True
     assert payload["reference_unit_durations"]["without_references_endpoint_fixed"] is True

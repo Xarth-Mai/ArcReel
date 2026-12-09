@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.app_version import PYPROJECT_PATH, load_app_version
+from lib.backends.audio_backends.minimax_voice_design import VOICE_DESIGN_ENDPOINT
 from lib.backends.generation_type_buckets import (
     BUCKETS_BY_MEDIA_TYPE,
     BucketDimension,
@@ -55,7 +56,7 @@ from lib.infra.httpx_shared import get_http_client
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.market.sources import PROXY_PREFIX_SETTING
 from lib.speech.narration_config import parse_tts_backend
-from lib.video_runtime.audio import default_narration_tts
+from lib.video_runtime.audio import AudioRuntime, default_narration_tts
 from lib.video_runtime.text import (
     CHATGPT_SUBSCRIPTION_PROVIDER,
     inspect_text_model_capabilities,
@@ -85,6 +86,7 @@ class _OptionsDict(TypedDict):
     image_backends: list[str]
     text_backends: list[str]
     audio_backends: list[str]
+    voice_design_backends: list[str]
     provider_names: dict[str, str]
     model_names: dict[str, str]
 
@@ -94,6 +96,7 @@ _MEDIA_TO_OPTION_LIST = {
     "image": "image_backends",
     "text": "text_backends",
     "audio": "audio_backends",
+    "voice_design": "voice_design_backends",
 }
 
 
@@ -264,7 +267,9 @@ async def _enumerate_candidates(
             candidates.append(
                 _ModelCandidate(
                     option=f"{pid}/{model.model_id}",
-                    media_type=endpoint_spec.media_type,
+                    media_type="voice_design"
+                    if endpoint_spec.key == VOICE_DESIGN_ENDPOINT
+                    else endpoint_spec.media_type,
                     fit=custom_model_bucket_fit(
                         endpoint=model.endpoint,
                         model_id=model.model_id,
@@ -439,6 +444,7 @@ async def _build_options(svc: ConfigService, session: AsyncSession, locale: str 
         "image_backends": [],
         "text_backends": [],
         "audio_backends": [],
+        "voice_design_backends": [],
     }
     for candidate in candidates:
         key = _MEDIA_TO_OPTION_LIST.get(candidate.media_type)
@@ -450,6 +456,7 @@ async def _build_options(svc: ConfigService, session: AsyncSession, locale: str 
         image_backends=by_media["image_backends"],
         text_backends=by_media["text_backends"],
         audio_backends=by_media["audio_backends"],
+        voice_design_backends=by_media["voice_design_backends"],
         provider_names=provider_names,
         model_names=_model_names(candidates),
     )
@@ -487,6 +494,7 @@ class SystemConfigPatchRequest(BaseModel):
     default_image_backend_i2i: str | None = None
     default_text_backend: str | None = None
     default_audio_backend: str | None = None
+    default_voice_design_backend: str | None = None
     narration_voice: str | None = None
     narration_speed: float | None = None
     market_github_proxy_prefix: str | None = None
@@ -551,6 +559,7 @@ async def get_system_config(
         "default_image_backend_i2i": all_s.get("default_image_backend_i2i", ""),
         "default_text_backend": all_s.get("default_text_backend", ""),
         "default_audio_backend": all_s.get("default_audio_backend", ""),
+        "default_voice_design_backend": all_s.get("default_voice_design_backend", ""),
         "narration_voice": all_s.get("narration_voice", "") if all_s.get("default_audio_backend") else "",
         "narration_speed": narration_speed if all_s.get("default_audio_backend") else None,
         "video_generate_audio": video_generate_audio,
@@ -934,6 +943,14 @@ async def patch_system_config(
 
     if patch.get("default_audio_backend"):
         validate_backend_value(patch["default_audio_backend"].strip(), "default_audio_backend")
+    if "default_voice_design_backend" in patch:
+        design_backend = str(patch["default_voice_design_backend"] or "").strip()
+        if design_backend:
+            try:
+                await AudioRuntime(ConfigResolver(async_session_factory)).resolve_voice_design(pinned=design_backend)
+            except ValueError as exc:
+                raise UnprocessableError("voice_design_model_unavailable") from exc
+        await svc.set_setting("default_voice_design_backend", design_backend)
     await patch_global_tts(svc, session, patch)
 
     for backend_key in (

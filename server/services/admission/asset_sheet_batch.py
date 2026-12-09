@@ -54,7 +54,10 @@ from lib.project.episode_asset_references import ReferencedAsset, episode_refere
 from lib.project.project_manager import ProjectManager, find_episode
 from lib.prompts.prompt_builders import build_character_derivative_prompt
 from lib.references.reference_catalog import derivative_reference
+from lib.script.reference_video.draft_validation import dialogue_speakers
+from lib.script.reference_video.prompt_render import resolve_reference_audio_paths
 from lib.script.script_references import payload_reference_names
+from lib.speech.character_voice import uses_native_drama_audio
 from server.services.admission.image_references import check_asset_image_limit, limit_problem, reference_image_limit
 
 logger = logging.getLogger(__name__)
@@ -559,8 +562,9 @@ def collect_asset_sheet_statuses(
 
     project = projects.load_project(project_name)
     units = project_asset_sheet_units(project, asset_type)
+    script = load_episode_script(projects, project_name, episode_id) if episode_id is not None else None
     if episode_id is not None:
-        referenced = episode_referenced_assets(project, load_episode_script(projects, project_name, episode_id))
+        referenced = episode_referenced_assets(project, script)
         wanted = _referenced_unit_ids(referenced)
         units = [unit for unit in units if unit.unit_id in wanted]
 
@@ -571,6 +575,19 @@ def collect_asset_sheet_statuses(
         resolver = None
 
     rows = asset_sheet_statuses(project, resolver, units=units)
+    if uses_native_drama_audio(project):
+        audio = resolve_reference_audio_paths(project, projects.get_project_path(project_name))
+        speakers = {
+            name
+            for unit in (script or {}).get("video_units", [])
+            for name in dialogue_speakers(unit.get("text") or "", native_only=True)
+        }
+        for row in rows:
+            if row["asset_type"] != "character":
+                continue
+            name = asset_name_comparison_key(row["name"])
+            row["voice_required"] = name in speakers
+            row["voice_status"] = "ready" if name in audio else "missing"
     if include_derivative_references:
         ref_names: set[str] = set()
         complete = True

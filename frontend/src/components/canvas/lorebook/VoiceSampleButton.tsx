@@ -35,6 +35,7 @@ interface VoiceSampleButtonProps {
   projectName: string;
   characterName: string;
   busy?: boolean;
+  initialDesignDescription?: string;
   onSaved: () => Promise<unknown> | void;
 }
 
@@ -43,6 +44,7 @@ export function VoiceSampleButton({
   characterName,
   busy = false,
   onSaved,
+  initialDesignDescription,
 }: VoiceSampleButtonProps) {
   const { t } = useTranslation("dashboard");
   const track = useTrackWrite();
@@ -51,6 +53,8 @@ export function VoiceSampleButton({
   const [voicesLoading, setVoicesLoading] = useState(false);
   const [voicesConfigured, setVoicesConfigured] = useState(true);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const design = initialDesignDescription !== undefined;
+  const [description, setDescription] = useState("");
   const [selectedVoice, setSelectedVoice] = useState("");
   const [text, setText] = useState("");
   const [taskId, setTaskId] = useState<string | null>(null);
@@ -80,7 +84,7 @@ export function VoiceSampleButton({
   const previewUrl = previewFilePath ? API.getFileUrl(projectName, previewFilePath, taskId) : null;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || design) return;
     const controller = new AbortController();
     API.getAudioBackendVoices(projectName, { signal: controller.signal })
       .then((res) => {
@@ -97,9 +101,9 @@ export function VoiceSampleButton({
         if (!controller.signal.aborted) setVoicesLoading(false);
       });
     return () => controller.abort();
-  }, [open, projectName]);
+  }, [open, projectName, design]);
 
-  const disabled = busy || occupied || !audioConfigured;
+  const disabled = busy || occupied || (!design && !audioConfigured);
 
   const openModal = () => {
     if (disabled) return;
@@ -111,7 +115,8 @@ export function VoiceSampleButton({
     setSelectedVoice("");
     setTaskId(null);
     setIsPreviewPlaying(false);
-    setVoicesLoading(true);
+    setVoicesLoading(!design);
+    setDescription(initialDesignDescription ?? "");
     setOpen(true);
   };
 
@@ -140,7 +145,7 @@ export function VoiceSampleButton({
   const handleGenerate = async () => {
     const trimmed = text.trim();
     const voice = selectedVoice.trim();
-    if (!trimmed || !voice || generating || confirming) return;
+    if (!trimmed || !(design ? description.trim() : voice) || generating || confirming) return;
     if (busy || isAssetBusy("voice", "character", projectName, characterName)) {
       useAppStore.getState().pushToast(t("voice_sample_resource_busy"), "error");
       return;
@@ -149,7 +154,9 @@ export function VoiceSampleButton({
     setTaskId(null);
     setIsPreviewPlaying(false);
     try {
-      const res = await enqueueCharacterVoiceSample(projectName, characterName, trimmed, voice);
+      const res = design
+        ? await enqueueCharacterVoiceSample(projectName, characterName, trimmed, "", description.trim())
+        : await enqueueCharacterVoiceSample(projectName, characterName, trimmed, voice);
       setTaskId(res.taskIds[0] ?? null);
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
@@ -188,9 +195,9 @@ export function VoiceSampleButton({
       <span className="flex flex-col items-start gap-1">
         <Button variant="outline" size="sm" onClick={openModal} disabled={disabled}>
           <Mic aria-hidden data-icon="inline-start" />
-          {t("voice_sample_action")}
+          {t(design ? "voice_design_action" : "voice_sample_action")}
         </Button>
-        {audioConfigured ? null : (
+        {design || audioConfigured ? null : (
           <span className="text-xs text-muted-foreground">{t("voice_sample_not_configured_hint")}</span>
         )}
       </span>
@@ -203,15 +210,25 @@ export function VoiceSampleButton({
       >
         <DialogContent showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle>{t("voice_sample_modal_title")}</DialogTitle>
+            <DialogTitle>{t(design ? "voice_design_action" : "voice_sample_modal_title")}</DialogTitle>
             <DialogDescription>{t("voice_sample_modal_desc", { name: characterName })}</DialogDescription>
           </DialogHeader>
           <DialogBody>
-            {!voicesLoading && !voicesConfigured ? (
+            {!design && !voicesLoading && !voicesConfigured ? (
               <p className="text-sm text-muted-foreground">{t("voice_sample_not_configured_hint")}</p>
             ) : (
               <div className="flex flex-col gap-4">
-                <div className="flex flex-col gap-1.5">
+                {design ? (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={voiceFieldId}>{t("voice_design_description")}</Label>
+                    <Textarea id={voiceFieldId} value={description} maxLength={2000} rows={3} disabled={locked}
+                      onChange={(event) => {
+                        setDescription(event.target.value);
+                        invalidateStalePreview();
+                      }} />
+                    <p className="text-xs text-muted-foreground">{t("voice_design_preview_hint")}</p>
+                  </div>
+                ) : <div className="flex flex-col gap-1.5">
                   <Label htmlFor={voiceFieldId}>{t("voice_sample_voice_label")}</Label>
                   <NarrationVoiceInput
                     id={voiceFieldId}
@@ -224,7 +241,7 @@ export function VoiceSampleButton({
                   <p id={`${voiceFieldId}-hint`} className="text-xs text-muted-foreground">
                     {voiceHint}
                   </p>
-                </div>
+                </div>}
 
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor={textFieldId}>{t("voice_sample_text_label")}</Label>
@@ -232,11 +249,11 @@ export function VoiceSampleButton({
                     id={textFieldId}
                     value={text}
                     onChange={(e) => handleTextChange(e.target.value)}
-                    maxLength={VOICE_SAMPLE_TEXT_MAX_LENGTH}
+                    maxLength={design ? 500 : VOICE_SAMPLE_TEXT_MAX_LENGTH}
                     rows={3}
                     disabled={locked}
                   />
-                  <p className="text-xs text-muted-foreground">{t("voice_sample_text_hint")}</p>
+                  {!design && <p className="text-xs text-muted-foreground">{t("voice_sample_text_hint")}</p>}
                 </div>
 
                 {(missing || failed) && (
@@ -282,7 +299,7 @@ export function VoiceSampleButton({
             <Button
               variant={succeeded ? "outline" : "default"}
               onClick={() => void handleGenerate()}
-              disabled={busy || occupied || locked || !voicesConfigured || !selectedVoice.trim() || text.trim().length === 0}
+              disabled={busy || occupied || locked || (!design && !voicesConfigured) || !(design ? description.trim() : selectedVoice.trim()) || text.trim().length === 0}
             >
               {generating ? (
                 <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />

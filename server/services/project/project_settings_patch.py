@@ -46,12 +46,14 @@ from lib.speech.speech_rate import (
     SPEECH_RATE_FIELD,
     is_valid_speech_rate,
 )
+from lib.video_runtime.audio import AudioRuntime
 from server.routers._validators import validate_backend_value, validate_text_tier_reasoning_efforts
 from server.services.project.narration_settings import apply_project_tts_patch
 
 logger = logging.getLogger(__name__)
 
 PROJECT_BACKEND_FIELDS = (
+    "voice_design_backend",
     "video_backend",
     "video_provider_i2v",
     "video_provider_r2v",
@@ -312,6 +314,11 @@ def apply_project_settings_patch_sync(
                 value = patch[field]
                 if value:
                     validate_backend_value(value, field)
+                    if field == "voice_design_backend":
+                        try:
+                            bridge.run(AudioRuntime(resolver).resolve_voice_design(pinned=value))
+                        except ValueError as exc:
+                            raise UnprocessableError("voice_design_model_unavailable") from exc
                     project[field] = value
                 else:
                     project.pop(field, None)

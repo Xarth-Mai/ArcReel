@@ -33,6 +33,7 @@ export interface SystemConfigSettings {
   default_image_backend_i2i?: string;
   default_text_backend: string;
   default_audio_backend?: string;
+  default_voice_design_backend?: string;
   narration_voice?: string;
   narration_speed?: number | null;
   text_backend_simple: string;
@@ -58,6 +59,7 @@ export interface SystemConfigOptions {
   image_backends: string[];
   text_backends: string[];
   audio_backends?: string[];
+  voice_design_backends?: string[];
   provider_names?: Record<string, string>;
   model_names?: Record<string, string>;
 }
@@ -159,6 +161,7 @@ export interface SystemConfigPatch {
   default_image_backend_i2i?: string;
   default_text_backend?: string;
   default_audio_backend?: string;
+  default_voice_design_backend?: string;
   narration_voice?: string;
   narration_speed?: number | null;
   text_backend_simple?: string;

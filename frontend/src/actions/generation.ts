@@ -212,10 +212,13 @@ export async function enqueueCharacterVoiceSample(
   name: string,
   text: string,
   voice: string,
+  description?: string,
 ): Promise<EnqueueResult> {
   const res = await submit(
     [markResource(projectName, "voice_sample", name, "voice_sample")],
-    () => API.generateCharacterVoiceSample(projectName, name, text, voice),
+    () => description === undefined
+      ? API.generateCharacterVoiceSample(projectName, name, text, voice)
+      : API.generateCharacterVoiceSample(projectName, name, text, voice, description),
     oneTaskId,
   );
   notifyEnqueued(res.deduped, i18n.t("dashboard:voice_sample_task_submitted_toast", { name }));

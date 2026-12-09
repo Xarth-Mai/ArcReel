@@ -179,7 +179,7 @@ async def test_web_route_enqueue_dedupes_to_the_task_the_agent_tool_already_queu
 async def test_generate_reference_videos_ignores_narration_audio_state(
     idle_fake_ctx: ToolHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """TTS 配音项目里旁白配音缺失或正在生成，都不影响参考生视频的准入与入队。"""
+    """剧情短剧参考生视频忽略旧 TTS 状态，保留原生画面生产。"""
     fake_ctx = idle_fake_ctx
     use_reference_projection(monkeypatch, fake_reference_projection())
     use_reference_route(fake_ctx)
@@ -191,11 +191,11 @@ async def test_generate_reference_videos_ignores_narration_audio_state(
         encoding="utf-8",
     )
     script = reference_video_script()
-    script["video_units"][0]["text"] = "海面。\n{风从远方吹来。}"
+    script["video_units"][0]["text"] = "海面。风从远方吹来。"
     script["video_units"].append(
         {
             "unit_id": "E1U2",
-            "text": "山谷。\n{回声渐渐远去。}",
+            "text": "山谷。阵风渐渐远去。",
             "duration_seconds": 5,
         }
     )

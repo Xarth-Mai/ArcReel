@@ -304,10 +304,20 @@ async def test_deleted_tts_model_requires_explicit_character_rebinding(
     await _set_globals(db_factory, backend)
     manager.create_project("demo")
     manager.create_project_metadata("demo", narration={"narration_delivery": "use_tts"})
+    from lib.speech.audio_utils import VOICE_CLONE_CONFIRMATION, voice_clone_fingerprint
+
     manager.add_character("demo", "Alice", "Heroine")
-    manager.update_project_locked(
-        "demo", lambda p: p["characters"]["Alice"].update(tts_backend=backend, tts_voice="voice-clone")
-    )
+    root = manager.get_project_path("demo")
+    reference = "characters/refs_audio/Alice.wav"
+    (root / reference).parent.mkdir(parents=True, exist_ok=True)
+    (root / reference).write_bytes(_sample_wav(1))
+
+    def set_voice(project):
+        entry = project["characters"]["Alice"]
+        entry.update(tts_backend=backend, tts_voice="voice-clone", reference_audio=reference)
+        entry[VOICE_CLONE_CONFIRMATION] = voice_clone_fingerprint(root, entry)
+
+    manager.update_project_locked("demo", set_voice)
     script = {
         "episode": 1,
         "title": "旁白",
@@ -331,7 +341,13 @@ async def test_deleted_tts_model_requires_explicit_character_rebinding(
     _project(manager, "switched", backend)
     root = manager.get_project_path("demo")
     relative = "audio/segment_E1S01.wav"
-    payload = {"script_file": "episode_1.json"}
+    payload = {
+        "script_file": "episode_1.json",
+        "tts_voice_claim": {
+            "character_id": "Alice",
+            "voice_clone_digest": manager.load_project("demo")["characters"]["Alice"][VOICE_CLONE_CONFIRMATION],
+        },
+    }
     with respx.mock as upstream:
         upstream.post("https://relay.example.com/v1/audio/speech").mock(
             return_value=httpx.Response(200, content=_sample_wav(1), headers={"Content-Type": "audio/wav"})

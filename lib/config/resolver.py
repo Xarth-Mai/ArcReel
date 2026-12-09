@@ -33,7 +33,7 @@ from lib.config.service import (
     ConfigService,
 )
 from lib.db.repositories.credential_repository import CredentialRepository
-from lib.speech.character_voice import CharacterVoiceBinding
+from lib.speech.character_voice import CharacterVoiceBinding, uses_native_drama_audio
 from lib.speech.narration_config import (
     TTS_GROUP_FIELDS,
     USE_TTS,
@@ -414,7 +414,8 @@ def derive_voice_consistency(
     :func:`builtin_video_audio_track` 得出该位，不各自解读一份声明。
     """
     if (
-        reference_audio_mode == "direct"
+        has_audio
+        and reference_audio_mode == "direct"
         and generation_mode == "reference_video"
         and character_voice_binding == "reference_audio"
     ):
@@ -879,6 +880,8 @@ class ConfigResolver:
         svc: ConfigService,
         project: dict | None,
     ) -> bool:
+        if uses_native_drama_audio(project):
+            return True
         raw = await svc.get_setting("video_generate_audio", "")
         value = _parse_bool(raw) if raw else self._DEFAULT_VIDEO_GENERATE_AUDIO
 

@@ -245,7 +245,7 @@ class TestGenerateTtsSingle:
             assert res.json()["detail"] == i18n_message("narration_delivery_post_production")
             assert fake_queue.calls == []
 
-    def test_reference_video_narrator_unit_is_an_independent_explicit_tts_action(self, tmp_path, monkeypatch):
+    def test_native_reference_video_blocks_an_explicit_tts_action(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
         fake_pm.project.update({"content_mode": "drama", "generation_mode": "reference_video"})
         fake_pm.script = {
@@ -268,17 +268,8 @@ class TestGenerateTtsSingle:
                 json={"script_file": "episode_1.json"},
             )
 
-        assert response.status_code == 200, response.text
-        assert len(fake_queue.calls) == 1
-        call = fake_queue.calls[0]
-        assert call["resource_id"] == "E1U1"
-        assert call["task_type"] == "tts"
-        assert call["payload"]["tts_settings"] == {
-            "audio_backend": "dashscope/qwen3-tts-flash",
-            "narration_voice": "Cherry",
-            "narration_speed": None,
-        }
-        assert call["payload"]["script_file"] == "episode_1.json"
+        assert response.status_code == 400, response.text
+        assert not fake_queue.calls
 
     def test_character_owned_unit_cannot_generate_narrator_tts(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
@@ -457,7 +448,7 @@ class TestGenerateTtsBatch:
         assert [call["resource_id"] for call in fake_queue.calls] == ["E1S01"]
         assert ArtifactKey.episode_audio(1, "E1S02") in observed_keys
 
-    def test_reference_video_batch_uses_unit_owned_narration_and_skips_character_speech(self, tmp_path, monkeypatch):
+    def test_native_reference_video_keeps_tts_out_of_batch(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
         fake_pm.project.update({"content_mode": "drama", "generation_mode": "reference_video"})
         fake_pm.script = {
@@ -491,7 +482,7 @@ class TestGenerateTtsBatch:
             )
 
         assert response.status_code == 200, response.text
-        assert [call["resource_id"] for call in fake_queue.calls] == ["E1U1"]
+        assert not fake_queue.calls
 
     def test_none_missing_returns_empty(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path / "projects" / "demo")

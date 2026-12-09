@@ -21,6 +21,7 @@ from lib.artifacts.artifact_manifest import (
 from lib.project.asset_types import normalize_asset_bucket, normalize_asset_name
 from lib.project.resource_paths import resource_relative_path
 from lib.speech.audio_utils import confirmed_voice_clone
+from lib.speech.character_voice import uses_native_drama_audio
 from lib.speech.narration_config import (
     POST_PRODUCTION,
     USE_TTS,
@@ -38,6 +39,8 @@ def character_tts_settings(
     project: Mapping[str, object], preparation: SpeechPreparation | None
 ) -> TtsSynthesisSettings:
     """Resolve only an explicitly bound character voice for paid synthesis."""
+    if uses_native_drama_audio(project):
+        raise NarrationConfigError("native_drama_tts_disabled")
     if project_narration_delivery(project) != USE_TTS:
         raise NarrationConfigError("narration_delivery_post_production")
     speaker = narration_speaker(preparation) if preparation is not None else None

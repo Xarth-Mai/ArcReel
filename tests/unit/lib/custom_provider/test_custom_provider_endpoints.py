@@ -119,6 +119,7 @@ class TestRegistry:
             "dashscope-tts",
             "dashscope-speech-synthesizer",
             "minimax-tts",
+            "minimax-voice-design",
             "gemini-tts",
         }
 
@@ -341,6 +342,7 @@ class TestRegistry:
             "dashscope-tts",
             "dashscope-speech-synthesizer",
             "minimax-tts",
+            "minimax-voice-design",
             "gemini-tts",
         }
         assert text_keys == {
@@ -475,6 +477,7 @@ INFER_RULE_CASES = [
     ("veo-3", "openai", "openai-video"),
     ("sora-2", "google", "openai-video"),
     ("speech-2.8-hd", "openai", "minimax-tts"),
+    ("minimax-voice-design", "openai", "minimax-voice-design"),
     ("speech-02-turbo", "google", "minimax-tts"),
     ("minimax/Speech-2.6-HD", "openai", "minimax-tts"),
     ("speech-1.5", "openai", "openai-tts"),

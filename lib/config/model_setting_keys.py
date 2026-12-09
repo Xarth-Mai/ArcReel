@@ -17,6 +17,7 @@ GLOBAL_MODEL_SETTING_KEYS: tuple[str, ...] = (
     "default_video_backend_i2v",
     "default_video_backend_r2v",
     "default_audio_backend",
+    "default_voice_design_backend",
 )
 
 PROJECT_MODEL_SETTING_KEYS: tuple[str, ...] = (
@@ -28,6 +29,7 @@ PROJECT_MODEL_SETTING_KEYS: tuple[str, ...] = (
     "video_provider_i2v",
     "video_provider_r2v",
     "audio_backend",
+    "voice_design_backend",
 )
 
 MODEL_SETTING_MEDIA_TYPES: dict[str, str] = {
@@ -43,6 +45,8 @@ MODEL_SETTING_MEDIA_TYPES: dict[str, str] = {
     "default_image_backend_t2i": "image",
     "default_image_backend_i2i": "image",
     "audio_backend": "audio",
+    "voice_design_backend": "audio",
+    "default_voice_design_backend": "audio",
     "default_audio_backend": "audio",
     "text_backend_simple": "text",
     "text_backend_complex": "text",

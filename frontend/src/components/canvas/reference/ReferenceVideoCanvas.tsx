@@ -694,7 +694,9 @@ export function ReferenceVideoCanvas({
     },
     [handleGenerateNarration],
   );
-  const onGenerateNarration = project?.narration_delivery === "use_tts" ? onGenerateNarrationVoid : undefined;
+  const nativeDramaAudio = project?.content_mode === "drama";
+  const onGenerateNarration = !nativeDramaAudio && project?.narration_delivery === "use_tts"
+    ? onGenerateNarrationVoid : undefined;
 
   const batchTargets = useMemo(
     () => units.filter((u) => statusMap[u.unit_id] !== "ready"),
@@ -960,7 +962,7 @@ export function ReferenceVideoCanvas({
       busy={selectedBusy}
       estimatedCost={estimatedCost}
       actualCost={actualCost}
-      narrationText={selectedNarrationText}
+      narrationText={nativeDramaAudio && !selected?.generated_assets?.narration_audio ? undefined : selectedNarrationText}
       narrationGenerating={selected ? ttsBusyUnitIds.has(selected.unit_id) : false}
       narrationEstimatedCost={narrationEstimatedCost}
       onGenerateNarration={onGenerateNarration && edit ? (id) => void edit.saveAndGenerate(() => onGenerateNarration(id)) : onGenerateNarration}

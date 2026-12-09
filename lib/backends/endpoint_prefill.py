@@ -19,7 +19,7 @@ _GEMINI_INTERACTIONS_ENDPOINTS = {
 
 def _prefill_media_type(endpoint: str) -> str:
     """名称推断的端点媒体类型，含仅供自定义供应商使用的 OpenAI TTS。"""
-    if endpoint == "openai-tts":
+    if endpoint in {"openai-tts", "minimax-voice-design"}:
         return "audio"
     return BUILTIN_ENDPOINTS[endpoint].media_type
 
@@ -361,6 +361,8 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
         if "seedream" in lowered:
             return image_endpoint_for_name("ark", model_id)
         return "gemini-image" if discovery_format == "google" else "openai-images"
+    if lowered == "minimax-voice-design":
+        return "minimax-voice-design"
     if _AUDIO_PATTERN.search(model_id) and not _ASR_PATTERN.search(model_id):
         if _QWEN_AUDIO_TTS_PATTERN.search(model_id):
             return "dashscope-speech-synthesizer"

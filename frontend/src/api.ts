@@ -2351,13 +2351,14 @@ class API {
     projectName: string,
     charName: string,
     text: string,
-    voice: string
+    voice: string,
+    description?: string,
   ): Promise<{ success: boolean; task_id: string; deduped: boolean; message: string }> {
     return this.request(
       `/projects/${encodeURIComponent(projectName)}/characters/${encodeURIComponent(charName)}/voice-sample`,
       {
         method: "POST",
-        body: JSON.stringify({ text, voice }),
+        body: JSON.stringify({ text, voice, description }),
       }
     );
   }

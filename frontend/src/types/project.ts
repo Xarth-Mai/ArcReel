@@ -193,6 +193,7 @@ export interface ProjectData {
   grid_storyboard?: boolean;
   video_generate_audio?: boolean | null;
   character_voice_binding?: CharacterVoiceBinding;
+  voice_design_backend?: string | null;
   narration_delivery?: NarrationDelivery;
   audio_backend?: string | null;
   narration_voice?: string | null;

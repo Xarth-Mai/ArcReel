@@ -103,6 +103,9 @@ export function AssetDetailEditor({
   const sellingPointsId = useId();
   const [viewingSheet, setViewingSheet] = useState(false);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const nativeDramaAudio = useProjectsStore((s) =>
+    s.currentProjectData?.content_mode === "drama" && s.currentProjectData.generation_mode === "reference_video"
+  );
   const voiceBinding = useProjectsStore(
     (s) => s.currentProjectData?.character_voice_binding ?? DEFAULT_CHARACTER_VOICE_BINDING,
   );
@@ -322,7 +325,8 @@ export function AssetDetailEditor({
                 voiceStyle={value.voiceStyle}
                 onVoiceStyleChange={(next) => setField("voiceStyle", next)}
                 referenceAudio={character.reference_audio}
-                voiceBinding={voiceBinding}
+                voiceBinding={nativeDramaAudio ? "reference_audio" : voiceBinding}
+                designVoice={nativeDramaAudio}
                 readOnly={readOnly}
                 busy={writingBusy}
               />

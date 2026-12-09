@@ -175,11 +175,11 @@ def _reference_narrator_unit(fake_ctx: ToolHarness) -> None:
         pytest.param(
             lambda ctx: _drama_voiceover(ctx, script_declares_mode=False), "E1S01", id="drama-mode-from-project"
         ),
-        pytest.param(_reference_narrator_unit, "E1U1", id="reference-video-unit"),
+        pytest.param(_reference_narrator_unit, None, id="native-reference-video-unit"),
     ],
 )
 async def test_generate_narration_audio_takes_the_narrator_unit_of_every_skeleton(
-    fake_ctx: ToolHarness, arrange: Any, expected: str
+    fake_ctx: ToolHarness, arrange: Any, expected: str | None
 ) -> None:
     """入口按当前骨架取 narrator 拥有发声的单元，不限内容模式与生成模式。"""
     arrange(fake_ctx)
@@ -187,8 +187,8 @@ async def test_generate_narration_audio_takes_the_narrator_unit_of_every_skeleto
 
     await _generate(fake_ctx, {"script": "episode_1.json"}, batch)
 
-    assert batch.resource_ids == [expected]
-    assert batch.specs[0].task_type == "tts"
+    assert batch.resource_ids == ([expected] if expected else [])
+    assert all(spec.task_type == "tts" for spec in batch.specs)
 
 
 async def test_generate_narration_audio_rejects_unbound_active_script_before_enqueue(fake_ctx: ToolHarness) -> None:

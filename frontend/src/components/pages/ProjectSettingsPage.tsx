@@ -82,6 +82,7 @@ interface LoadedSettings {
     imageBackends: string[];
     textBackends: string[];
     audioBackends: string[];
+    voiceDesignBackends: string[];
     providerNames?: Record<string, string>;
     modelNames?: Record<string, string>;
   };
@@ -130,6 +131,7 @@ async function loadSettings(projectName: string, signal: AbortSignal): Promise<L
       imageBackends: configRes.options?.image_backends ?? [],
       textBackends: configRes.options?.text_backends ?? [],
       audioBackends: configRes.options?.audio_backends ?? [],
+      voiceDesignBackends: configRes.options?.voice_design_backends ?? [],
       providerNames: configRes.options?.provider_names,
       modelNames: configRes.options?.model_names,
     },
@@ -469,6 +471,8 @@ function LoadedProjectSettings({ projectName, loaded }: { projectName: string; l
           value={value}
           onChange={setValue}
           generationRoute={facts.generationRoute}
+          nativeDramaAudio={facts.contentMode === "drama" && facts.generationRoute === "reference_video"}
+          voiceDesignBackends={loaded.options.voiceDesignBackends}
           narrationDefaults={loaded.narrationDefaults}
           audioBackends={loaded.options.audioBackends}
           providerNames={providerNames}

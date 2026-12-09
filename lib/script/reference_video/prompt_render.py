@@ -44,8 +44,8 @@ from lib.script.reference_video.text_parser import (
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_models import ReferenceResource
-from lib.speech.audio_utils import confirmed_voice_clone, resolve_audio_ref_path
-from lib.speech.character_voice import character_voice_binding
+from lib.speech.audio_utils import resolve_audio_ref_path
+from lib.speech.character_voice import character_voice_binding, uses_native_drama_audio
 
 ASSET_AUDIO_SUBDIR = "characters/refs_audio"
 
@@ -149,7 +149,9 @@ def render_unit_prompt(
     )
     warnings.extend(bindings.warnings)
     unbound_audio: tuple[str, ...] = ()
-    if not settings.is_silent and character_voice_binding(project) == "reference_audio":
+    if character_voice_binding(project) == "reference_audio" and (
+        uses_native_drama_audio(project) or not settings.is_silent
+    ):
         expected = {
             asset_name_comparison_key(entry.speaker)
             for entry in utterances
@@ -406,6 +408,14 @@ def _render_segment_two(
                     pieces.append(
                         f"{subject_label}'s voice is heard only by the audience, lips closed: {{{part.text}}}"
                     )
+                elif part.delivery == "offscreen_dialogue":
+                    pieces.append(f"{subject_label} speaks from off screen within the scene: {{{part.text}}}")
+                elif part.delivery == "flashback_voice":
+                    pieces.append(f"{subject_label}'s remembered voice is heard over the image: {{{part.text}}}")
+                elif part.delivery == "character_voiceover":
+                    pieces.append(
+                        f"{subject_label} is heard in voice-over without on-screen articulation: {{{part.text}}}"
+                    )
                 else:
                     pieces.append(f"{subject_label}{speech} {{{part.text}}}")
             else:
@@ -458,8 +468,6 @@ def _join_line_pieces(pieces: list[str | None]) -> str:
 def resolve_reference_audio_paths(
     project: dict,
     project_path: Path,
-    *,
-    confirmed_only: bool = False,
 ) -> dict[str, Path]:
     """项目内「参考音频确实可用」的角色 → 绝对路径映射。
 
@@ -477,6 +485,6 @@ def resolve_reference_audio_paths(
         if not isinstance(item, dict):
             continue
         path = resolve_audio_ref_path(project_path, audio_refs_dir, item.get("reference_audio"))
-        if path is not None and path.is_file() and (not confirmed_only or confirmed_voice_clone(project_path, item)):
+        if path is not None and path.is_file():
             resolved[name] = path
     return resolved

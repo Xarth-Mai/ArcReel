@@ -58,6 +58,7 @@ from lib.script.storyboard_sequence import (
     get_storyboard_items,
     segment_storyboards_enabled,
 )
+from lib.speech.character_voice import uses_native_drama_audio
 from lib.speech.narration_config import NarrationConfigError, TtsSynthesisSettings, tts_group_fields
 from lib.speech.narration_delivery import canonical_narration_text, character_tts_claim, character_tts_settings
 from lib.speech.speech_composition import SpeechMode, SpeechPreparation, admit_script_unit
@@ -121,7 +122,8 @@ class GenerateTtsRequest(BaseModel):
 
 class GenerateVoiceSampleRequest(BaseModel):
     text: str
-    voice: str
+    voice: str = ""
+    description: str = Field(default="", max_length=2000)
 
 
 class ConfirmVoiceSampleRequest(BaseModel):
@@ -597,11 +599,13 @@ async def generate_character_voice_sample(
     """
     text = req.text.strip()
     voice = req.voice.strip()
+    description = req.description.strip()
+    text_limit = 500 if description else VOICE_SAMPLE_TEXT_MAX_LENGTH
     if not text:
         raise BadRequestError("prompt_text_empty")
-    if len(text) > VOICE_SAMPLE_TEXT_MAX_LENGTH:
-        raise BadRequestError("voice_sample_text_too_long", max_length=VOICE_SAMPLE_TEXT_MAX_LENGTH)
-    if not voice:
+    if len(text) > text_limit:
+        raise BadRequestError("voice_sample_text_too_long", max_length=text_limit)
+    if not voice and not description:
         raise BadRequestError("voice_sample_voice_required")
 
     def _sync() -> tuple[dict, str]:
@@ -616,14 +620,31 @@ async def generate_character_voice_sample(
         return project, char_name
 
     project, char_name = await asyncio.to_thread(_sync)
-    provider_id = await _require_audio_provider_configured(project)
+    if uses_native_drama_audio(project) and not description:
+        raise UnprocessableError("native_drama_tts_disabled")
+    if description:
+        if voice:
+            raise BadRequestError("voice_design_input_invalid")
+        from lib.db import async_session_factory
+        from lib.video_runtime.audio import AudioRuntime
+        from server.media_tools.voice_samples import voice_sample_design_payload
+
+        try:
+            provider_id, extra = await voice_sample_design_payload(
+                AudioRuntime(ConfigResolver(async_session_factory)), project, description
+            )
+        except ValueError as exc:
+            raise UnprocessableError("voice_design_model_unavailable") from exc
+    else:
+        provider_id = await _require_audio_provider_configured(project)
+        extra = {"voice": voice}
 
     spec = TaskSpec.from_request(
         task_type="voice_sample",
         media_type="audio",
         resource_id=char_name,
         prompt=text,
-        extra_payload={"voice": voice},
+        extra_payload=extra,
         source="webui",
     )
     queue = get_generation_queue()

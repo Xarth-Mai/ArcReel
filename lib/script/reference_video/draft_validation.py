@@ -19,6 +19,7 @@ from lib.script.draft_violation import (
     violation_items,
 )
 from lib.script.reference_video.text_parser import (
+    NATIVE_VOICE_TAGS,
     SpeechMark,
     derive_references_from_text,
     find_malformed_mention,
@@ -31,6 +32,7 @@ from lib.script.reference_video.text_parser import (
 )
 from lib.script.script_models import ReferenceResource
 from lib.script.storyboard_sequence import STORYBOARD_FRAME_LINE
+from lib.speech.character_voice import uses_native_drama_audio
 from lib.speech.speech_composition import admit_script_unit
 from lib.speech.speech_rate import estimate_spoken_seconds, project_speech_rate_override
 
@@ -59,7 +61,7 @@ _V3_SECTIONS = (
     "non_diegetic_music",
 )
 _V3_SHOT_FIELDS = ("Composite camera move", "Action and performance", "Environmental response and sound")
-_V3_SPOKEN_LINE = re.compile(r"^[ \t]*\[(?:Spoken dialogue|Native inner monologue)\]", re.MULTILINE)
+_V3_SPOKEN_LINE = re.compile(r"^[ \t]*(?:" + "|".join(map(re.escape, NATIVE_VOICE_TAGS.values())) + ")", re.IGNORECASE)
 _V3_SPEECH_CUE = re.compile(r"\bAt\s+([0-9]{2}):([0-5][0-9])\.([0-9]{3})[,，]?\s*$", re.IGNORECASE)
 _SPEECH_TAIL_SECONDS = 0.25
 _TAKE_END_SPEECH_TAIL_SECONDS = 1.0
@@ -231,6 +233,16 @@ def normative_lines(text: str) -> list[tuple[str, str, str]]:
     return result
 
 
+def validate_native_drama_speech(label: str, text: str) -> None:
+    if any(delivery not in NATIVE_VOICE_TAGS for delivery, _, _ in normative_lines(text)):
+        raise DraftViolation(
+            f"{label} 含旧式独立旁白。请保留必要信息，为发声指定角色并改用原生发声，或由画面表达。",
+            code="native_drama_speech_required",
+            label=label,
+            params={"label": label},
+        )
+
+
 def validate_unit_text(
     label: str,
     text: str,
@@ -263,6 +275,8 @@ def validate_unit_text(
             params={"label": label},
         )
 
+    if uses_native_drama_audio(project):
+        validate_native_drama_speech(label, text)
     catalog = build_reference_catalog(project)
     _assert_line_syntax(label, text, catalog.reference_names("character"))
 
@@ -595,7 +609,7 @@ def project_director_shot_packing(
             native_lines = [
                 text
                 for delivery, speaker, text in normative_lines(director_shots[shot["number"] - 1])
-                if speaker and delivery in {"dialogue", "native_inner_monologue"}
+                if speaker and delivery in NATIVE_VOICE_TAGS
             ]
             if native_lines:
                 spoken = sum(
@@ -697,7 +711,7 @@ def validate_v3_storyboard_prompt(
             )
         for line in body.splitlines():
             spoken_line = _V3_SPOKEN_LINE.match(line)
-            if not spoken_line and not require_speech_cues and "[native inner monologue]" not in line.lower():
+            if not spoken_line and not require_speech_cues:
                 continue
             prefix = ""
             for part in split_speech_line(line):
@@ -705,9 +719,8 @@ def validate_v3_storyboard_prompt(
                     prefix = part
                     continue
                 if part.speaker and not part.post_production:
-                    native = part.delivery == "native_inner_monologue"
-                    has_native_label = "[native inner monologue]" in prefix.lower()
-                    cue = _V3_SPEECH_CUE.search(prefix) if spoken_line and native == has_native_label else None
+                    tag = NATIVE_VOICE_TAGS[part.delivery]
+                    cue = _V3_SPEECH_CUE.search(prefix) if prefix.lstrip().lower().startswith(tag.lower()) else None
                     if cue:
                         minutes, seconds, millis = map(int, cue.groups())
                         start_ms = (minutes * 60 + seconds) * 1000 + millis
@@ -721,10 +734,14 @@ def validate_v3_storyboard_prompt(
                                 params={"label": label, "number": shot[1], "start": start_ms / 1000},
                             )
                         cues.append((int(shot[1]), start_ms / 1000, part.text))
-                    elif require_speech_cues or has_native_label or native:
+                    elif require_speech_cues or any(
+                        native_tag.lower() in line.lower()
+                        for delivery, native_tag in NATIVE_VOICE_TAGS.items()
+                        if delivery != "dialogue"
+                    ):
                         raise DraftViolation(
                             f"{label} 第 {shot[1]} 镜请为 {part.text!r} 单独写发声行，"
-                            "用 [Spoken dialogue] 或 [Native inner monologue] 开头，并标注段内开口时间 At MM:SS.mmm",
+                            f"用 {tag} 开头，并标注段内开口时间 At MM:SS.mmm",
                             code="dialogue_cue_missing",
                             label=label,
                             params={"label": label, "number": shot[1]},
@@ -799,7 +816,7 @@ def format_dialogue_line(line: tuple[str, str, str]) -> str:
         return f"{{{spoken}}}"
     prefix = {
         "inner_monologue": "[Inner monologue] ",
-        "native_inner_monologue": "[Native inner monologue] ",
+        **{kind: f"{tag} " for kind, tag in NATIVE_VOICE_TAGS.items() if kind != "dialogue"},
         "voiceover": "[Voice-over] ",
     }.get(delivery, "")
     return f"{prefix}@[{speaker}]{{{spoken}}}"

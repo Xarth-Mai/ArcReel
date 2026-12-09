@@ -2187,7 +2187,7 @@ def test_prompt_preview_binds_only_available_audio_from_projected_voice_capabili
     body = response.json()
     assert "<张三>@图片1" in body["text"]
     assert "<张三>说 {进来吧}" in body["text"]
-    assert "声音特征：低沉" in body["text"]
+    assert ("声音特征：低沉" in body["text"]) is not audio_exists
     assert "暖色电影质感" in body["text"]
     assert ("@音频1" in body["text"]) is audio_exists
     assert any("音频当前不可用" in warning for warning in body["warnings"]) is not audio_exists

@@ -1130,7 +1130,7 @@ async def generate_scene_direction(
             "speaker; a name called aloud is the addressee, not necessarily the speaker. Keep all spoken "
             "script lines and novel lines that change what a character or audience knows, sees or does. "
             "Keep calls heard before the speaker is visible. Exclude sound effects and ornamental quotes. "
-            "Use the registered role name when known. Off-screen scene speech is dialogue. For each lock "
+            "Use the registered role name. Use offscreen_dialogue for live speech outside the frame. For each lock "
             "return its Q number, voice owner, delivery and dramatic function, in ascending Q order. "
             "Quote text is filled by the program.\n\n"
             + direction_prompt.split("<source>", 1)[0]

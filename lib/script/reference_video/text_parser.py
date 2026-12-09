@@ -106,6 +106,15 @@ def _iter_mentions(text: str) -> Iterator[tuple[int, int, str]]:
         i += 1
 
 
+NATIVE_VOICE_TAGS = {
+    "dialogue": "[Spoken dialogue]",
+    "native_inner_monologue": "[Native inner monologue]",
+    "offscreen_dialogue": "[Off-screen dialogue]",
+    "flashback_voice": "[Flashback voice]",
+    "character_voiceover": "[Character voice-over]",
+}
+
+
 @dataclass(frozen=True)
 class SpeechMark:
     """行内一段发声记号的解析结果。
@@ -205,15 +214,15 @@ def split_speech_line(line: str) -> list[str | SpeechMark]:
         if start > cursor:
             parts.append(text[cursor:start])
         cue = text.lstrip().lower()
-        delivery = (
-            "inner_monologue"
-            if cue.startswith("[inner monologue]")
-            else "native_inner_monologue"
-            if speaker and cue.startswith("[native inner monologue]")
-            else "voiceover"
-            if not speaker or cue.startswith("[voice-over]")
-            else "dialogue"
-        )
+        if cue.startswith("[inner monologue]"):
+            delivery = "inner_monologue"
+        elif not speaker or cue.startswith("[voice-over]"):
+            delivery = "voiceover"
+        else:
+            delivery = next(
+                (kind for kind, tag in NATIVE_VOICE_TAGS.items() if cue.startswith(tag.lower())),
+                "dialogue",
+            )
         parts.append(
             SpeechMark(
                 speaker=speaker, text=inner, raw=text[start : close_index + 1], derivative=derivative, delivery=delivery

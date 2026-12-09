@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from lib.speech.character_voice import uses_native_drama_audio
+
 POST_PRODUCTION = "post_production"
 USE_TTS = "use_tts"
 NarrationDelivery = Literal["post_production", "use_tts"]
@@ -80,6 +82,8 @@ def parse_tts_speed(raw: object) -> float | None:
 def project_narration_delivery(project: Mapping[str, object]) -> NarrationDelivery:
     """项目的旁白交付方式；缺失或取值不认识时按后期配音处理。"""
 
+    if uses_native_drama_audio(project):
+        return POST_PRODUCTION
     return USE_TTS if project.get(NARRATION_DELIVERY_FIELD) == USE_TTS else POST_PRODUCTION
 
 
@@ -119,6 +123,8 @@ def _invalid_tts_group_code(project: Mapping[str, object]) -> str:
 def validate_project_narration_config(project: Mapping[str, object]) -> None:
     """项目可继承全局配音设置。显式覆盖时须同时指定模型、音色。"""
 
+    if uses_native_drama_audio(project):
+        return
     if any(k in project for k in TTS_GROUP_FIELDS) and project_tts_settings(project) is None:
         raise NarrationConfigError(_invalid_tts_group_code(project))
 

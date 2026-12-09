@@ -29,6 +29,11 @@ from lib.backends.audio_backends.dashscope_speech_synthesizer import (
 )
 from lib.backends.audio_backends.gemini import GeminiAudioBackend
 from lib.backends.audio_backends.minimax import MiniMaxAudioBackend
+from lib.backends.audio_backends.minimax_voice_design import (
+    VOICE_DESIGN_ENDPOINT,
+    VOICE_DESIGN_PATH,
+    MiniMaxVoiceDesignBackend,
+)
 from lib.backends.audio_backends.openai import OpenAIAudioBackend
 from lib.backends.dashscope_shared import dashscope_native_base_url
 from lib.backends.endpoint_prefill import infer_endpoint as infer_endpoint
@@ -574,6 +579,25 @@ def build_minimax_tts(
     return CustomAudioBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
+def _build_minimax_voice_design(
+    provider: ProviderConnection, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+) -> CustomAudioBackend:
+    delegate = MiniMaxVoiceDesignBackend(
+        api_key=provider.api_key,
+        base_url=provider.base_url,
+        name=provider.provider_id,
+        model=model_id,
+        transport_layer=path_override_layer(
+            _MINIMAX_VOICE_DESIGN_REQUESTS,
+            path_overrides,
+            provider.base_url,
+            minimax_text_base_url(provider.base_url),
+            model_id,
+        ),
+    )
+    return CustomAudioBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
+
+
 def _build_gemini_tts(provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES) -> CustomAudioBackend:
     base_url = ensure_google_base_url(provider.base_url) or None
     delegate = GeminiAudioBackend(
@@ -702,6 +726,7 @@ _OPENROUTER_IMAGES_REQUESTS = _python_requests(
     ("generate", "cp_request_generate", OPENROUTER_IMAGES_PATH),
     ("model_catalog", "cp_request_model_catalog", OPENROUTER_MODELS_PATH),
 )
+_MINIMAX_VOICE_DESIGN_REQUESTS = _python_requests("ensure_v1", ("generate", "cp_request_generate", VOICE_DESIGN_PATH))
 _MINIMAX_TTS_REQUESTS = _python_requests("ensure_v1", ("generate", "cp_request_generate", "/t2a_v2"))
 _GEMINI_GENERATE_REQUESTS = _python_requests(
     "strip_version", ("generate", "cp_request_generate", "/v1beta/models/{{ model }}:generateContent")
@@ -1239,6 +1264,16 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         requests=_GEMINI_INTERACTIONS_VIDEO_REQUESTS,
         metering_backend=GeminiInteractionsVideoBackend,
         describe_video=GeminiInteractionsVideoBackend.describe_video_endpoint,
+    ),
+    VOICE_DESIGN_ENDPOINT: EndpointSpec(
+        key=VOICE_DESIGN_ENDPOINT,
+        media_type="audio",
+        family="minimax",
+        display_name_key="endpoint_minimax_voice_design_display",
+        request_method="POST",
+        request_path_template=f"/v1{VOICE_DESIGN_PATH}",
+        build_backend=_build_minimax_voice_design,
+        requests=_MINIMAX_VOICE_DESIGN_REQUESTS,
     ),
     "minimax-tts": EndpointSpec(
         key="minimax-tts",

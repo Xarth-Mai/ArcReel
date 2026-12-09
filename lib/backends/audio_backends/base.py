@@ -14,6 +14,7 @@ class AudioCapability(StrEnum):
     """音频后端支持的能力枚举。"""
 
     TEXT_TO_SPEECH = "text_to_speech"
+    VOICE_DESIGN = "voice_design"
     SPEECH_SPEED = "speech_speed"
 
 
@@ -26,6 +27,7 @@ class AudioSynthesisRequest:
     voice: str
     language_type: str = "Chinese"
     speed: float | None = None
+    voice_design_prompt: str | None = None
 
 
 @dataclass

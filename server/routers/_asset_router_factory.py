@@ -55,6 +55,7 @@ from lib.project.asset_types import (
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import ProjectManager
 from lib.speech.audio_utils import VOICE_CLONE_CONFIRMATION, voice_clone_fingerprint
+from lib.speech.character_voice import uses_native_drama_audio
 from lib.speech.narration_config import parse_tts_backend
 from server.i18n import Translator
 from server.routers._asset_derivative_status import register_derivative_status_routes
@@ -296,6 +297,10 @@ def build_asset_router(
 
             def _sync() -> dict[str, Any]:
                 manager = pm_getter()
+                if any(
+                    req.get(field) is not None for field in ("confirm_voice_clone", "tts_backend", "tts_voice")
+                ) and uses_native_drama_audio(manager.load_project(project_name)):
+                    raise UnprocessableError("native_drama_tts_disabled")
 
                 def _mutate(entry: dict) -> None:
                     _require_owned_files(spec, entry_name, entry, req)

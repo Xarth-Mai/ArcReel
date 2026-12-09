@@ -79,6 +79,7 @@ from lib.script.reference_video.request_projection import (
 from lib.script.script_models import get_generated_assets, is_pending_authoring
 from lib.script.storyboard_sequence import StoryboardImageUnavailable, segment_storyboards_enabled
 from lib.speech.audio_utils import probe_reference_audio_total_seconds
+from lib.speech.character_voice import uses_native_drama_audio
 from lib.speech.speech_composition import SpeechAdmission, SpeechAdmissionError, require_script_unit_admitted
 from lib.video_runtime.resolution import read_video_facts_pair, read_video_request_facts
 from server.services.admission.cost_estimation import quote_video_request
@@ -739,11 +740,17 @@ async def admit_reference_video_batch(
                 try:
                     caps = snapshot_request_capabilities(facts.request_snapshot, conditions, model=facts.model_id)
                     audio_key = tuple(audio_files)
-                    if (
-                        caps.max_reference_audio_total_seconds is not None
-                        and audio_key not in reference_audio_durations
+                    strict_audio = uses_native_drama_audio(project)
+                    if (strict_audio or caps.max_reference_audio_total_seconds is not None) and (
+                        audio_key not in reference_audio_durations
                     ):
-                        reference_audio_durations[audio_key] = await probe_reference_audio_total_seconds(audio_files)
+                        reference_audio_durations[audio_key] = await probe_reference_audio_total_seconds(
+                            audio_files, require_valid_samples=strict_audio
+                        )
+                    if strict_audio and reference_audio_durations.get(audio_key) is None:
+                        raise VideoCapabilityError(
+                            "segment_storyboard_audio_unbound", names="、".join(path.stem for path in audio_files)
+                        )
                     gate_video_request(
                         caps=caps,
                         provider=facts.provider_id,

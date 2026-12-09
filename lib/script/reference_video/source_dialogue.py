@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from lib.project.asset_types import asset_name_comparison_key
 from lib.script.reference_video.draft_validation import format_dialogue_line, normative_lines, source_anchor_lines
 
-Delivery = Literal["dialogue", "native_inner_monologue", "inner_monologue", "voiceover"]
+Delivery = Literal["dialogue", "native_inner_monologue", "offscreen_dialogue", "flashback_voice", "character_voiceover"]
 
 
 class Quotation(NamedTuple):
@@ -44,15 +44,19 @@ _SCRIPT_CUE = re.compile(r"([^:：。！？]{1,30}?)\s*(?:[（(]([^）)]+)[）)]
 _SCRIPT_DELIVERY: dict[str, Delivery] = {
     "": "dialogue",
     "画内": "dialogue",
-    "画外": "dialogue",
-    "画外对白": "dialogue",
-    "o.s.": "dialogue",
-    "心声": "inner_monologue",
-    "内心独白": "inner_monologue",
-    "旁白": "voiceover",
-    "画外音": "voiceover",
-    "v.o.": "voiceover",
+    "画外": "offscreen_dialogue",
+    "画外对白": "offscreen_dialogue",
+    "o.s.": "offscreen_dialogue",
+    "心声": "native_inner_monologue",
+    "内心独白": "native_inner_monologue",
+    "回忆声音": "flashback_voice",
+    "旁白": "character_voiceover",
+    "画外音": "character_voiceover",
+    "v.o.": "character_voiceover",
 }
+
+
+_SCRIPT_LEGACY_CUE = {"inner_monologue": "native_inner_monologue", "voiceover": "character_voiceover"}
 
 
 def source_quotations(
@@ -73,7 +77,12 @@ def source_quotations(
         if screenplay:
             if marks := [mark for mark in normative_lines(line) if mark[1]]:
                 indexed.extend(
-                    Quotation(number, text, names.get(speaker, speaker), cast(Delivery, delivery))
+                    Quotation(
+                        number,
+                        text,
+                        names.get(speaker, speaker),
+                        cast(Delivery, _SCRIPT_LEGACY_CUE.get(delivery, delivery)),
+                    )
                     for delivery, speaker, text in marks
                 )
                 continue

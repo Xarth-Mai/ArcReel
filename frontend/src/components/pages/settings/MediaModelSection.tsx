@@ -63,6 +63,7 @@ const MEDIA_MODEL_KEYS = [
   "text_reasoning_effort_simple",
   "text_reasoning_effort_complex",
   "default_audio_backend",
+  "default_voice_design_backend",
   "narration_voice",
   "narration_speed",
   "video_generate_audio",
@@ -546,6 +547,19 @@ export function MediaModelSection() {
           <NoProviders message={t("no_text_providers_hint")} />
         )}
         {recommendationNotice("text")}
+      </ChannelCard>
+
+      <ChannelCard title={t("voice_design_model")}>
+        <ProviderModelSelect
+          value={fields.default_voice_design_backend ?? ""}
+          options={options.voice_design_backends ?? []}
+          providerNames={allProviderNames}
+          modelNames={allModelNames}
+          onChange={(model) => setFields((prev) => ({ ...prev, default_voice_design_backend: model }))}
+          allowDefault
+          defaultLabel={t("auto_select")}
+          aria-label={t("voice_design_model")}
+        />
       </ChannelCard>
 
       <ChannelCard title={t("default_models_channel_audio")} description={t("global_tts_inheritance_hint")}>

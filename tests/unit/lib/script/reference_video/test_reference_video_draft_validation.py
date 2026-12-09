@@ -594,7 +594,7 @@ def test_dialogue_source_candidates_keep_unquoted_screenplay_body_and_line_numbe
 
     source = "门口\n\n小满（画外）：快来。\n阿禾：“你在哪？”"
     assert source_quotations(source, screenplay=True, characters={"小满": {}, "阿禾": {}}) == [
-        Quotation(2, "快来。", "小满"),
+        Quotation(2, "快来。", "小满", "offscreen_dialogue"),
         Quotation(3, "你在哪？", "阿禾"),
     ]
     assert source_quotations(source) == [Quotation(3, "你在哪？")]

@@ -130,6 +130,26 @@ async def get_asset_sheet_status(
         for row in scoped_rows:
             row["generating"] = row["unit_id"] in generating
 
+        voice_gaps = [
+            row
+            for row in scoped_rows
+            if row.get("voice_required") and row.get("voice_status") == "missing" and row["derivative"] is None
+        ]
+        recent_voice_tasks = await asyncio.gather(
+            *(
+                services.queue.list_tasks(
+                    project_name=scope.project_name, task_type="voice_sample", resource_id=row["name"], page_size=1
+                )
+                for row in voice_gaps
+            )
+        )
+        for row, page in zip(voice_gaps, recent_voice_tasks, strict=True):
+            if items := page["items"]:
+                task = items[0]
+                status = task["status"]
+                row["voice_status"] = "pending_confirmation" if status == "succeeded" else status
+                row["voice_sample_task_id"] = task["task_id"]
+
         summary = AssetSheetStatusSummary(
             total=len(scoped_rows),
             current=sum(1 for r in scoped_rows if r["status"] == "current"),
@@ -140,7 +160,13 @@ async def get_asset_sheet_status(
             description_missing=sum(1 for r in scoped_rows if r["description_missing"]),
         )
         returned_rows = (
-            [r for r in scoped_rows if r["status"] in {"missing", "blocked"} or r["generating"]]
+            [
+                r
+                for r in scoped_rows
+                if r["status"] in {"missing", "blocked"}
+                or r["generating"]
+                or (r.get("voice_required") and r.get("voice_status") != "ready" and r["derivative"] is None)
+            ]
             if value.only_pending
             else scoped_rows
         )

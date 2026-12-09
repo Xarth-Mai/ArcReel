@@ -1,7 +1,7 @@
 """角色声音样例两步工具：生成试听候选（Step 1）与确认采用为参考音频（Step 2）。
 
 两步严格独立：
-- ``generate_character_voice_sample`` 只提交 ``voice_sample`` TTS 预览任务并返回 ``task_id``，
+- ``generate_character_voice_sample`` 只提交 ``voice_sample`` 试听候选任务并返回 ``task_id``，
   绝不改写 ``project.json`` 或绑定 ``reference_audio``；
 - ``confirm_character_voice_sample`` 仅凭已成功的同项目同角色 ``voice_sample`` 任务 ``task_id``，
   经 ``idle_asset_write`` 将预览音频正式落盘为角色 ``reference_audio``。
@@ -25,6 +25,7 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.infra.path_safety import safe_exists, safe_join
 from lib.project.asset_types import resolve_asset_key, validate_asset_name
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch, project_change_source
+from lib.speech.character_voice import uses_native_drama_audio
 from lib.video_runtime.audio import AudioRuntime
 from server.media_tools.context import tool_error, tool_problem
 from server.tool_runtime import (
@@ -39,17 +40,26 @@ from server.tool_runtime import (
 VOICE_SAMPLE_TEXT_MAX_LENGTH = 200
 
 
+async def voice_sample_design_payload(runtime: AudioRuntime, project: dict, description: str) -> tuple[str, dict]:
+    target = await runtime.resolve_voice_design(project)
+    return target.provider_id, {
+        "voice_design_prompt": description,
+        "voice_design_backend": f"{target.provider_id}/{target.model_id}",
+    }
+
+
 class GenerateCharacterVoiceSampleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     character_name: str = Field(min_length=1, description="目标角色名")
     voice: str = Field(
-        min_length=1,
+        default="",
         description="音色 ID（可先调用 get_model_capabilities(media_type='audio') 查询当前音频模型可用音色）",
     )
+    description: str = Field(default="", max_length=2000, description="原创音色的自然语言描述")
     text: str = Field(
         min_length=1,
-        max_length=VOICE_SAMPLE_TEXT_MAX_LENGTH,
+        max_length=500,
         description=f"试听台词文本（1-{VOICE_SAMPLE_TEXT_MAX_LENGTH} 字符）",
     )
 
@@ -88,15 +98,16 @@ async def generate_character_voice_sample(
     value = request.value
     text = value.text.strip()
     voice = value.voice.strip()
+    description = value.description.strip()
     if not text:
         return tool_problem("试听台词文本不能为空", code="prompt_text_empty")
-    if len(text) > VOICE_SAMPLE_TEXT_MAX_LENGTH:
+    if not description and len(text) > VOICE_SAMPLE_TEXT_MAX_LENGTH:
         return tool_problem(
             f"试听台词文本过长（最多 {VOICE_SAMPLE_TEXT_MAX_LENGTH} 字符）",
             code="voice_sample_text_too_long",
             params={"max_length": VOICE_SAMPLE_TEXT_MAX_LENGTH},
         )
-    if not voice:
+    if not voice and not description:
         return tool_problem(
             "音色 ID 不能为空；请先调用 get_model_capabilities(media_type='audio') 查询可用音色",
             code="voice_sample_voice_required",
@@ -127,9 +138,18 @@ async def generate_character_voice_sample(
     except Exception as exc:
         return tool_error("generate_character_voice_sample", exc)
 
+    if uses_native_drama_audio(project) and not description:
+        return tool_problem("本项目由视频模型生成剧情人声，请使用角色参考音频", code="native_drama_tts_disabled")
+
+    if voice and description:
+        return tool_problem("音色设计不接受预设音色", code="voice_design_input_invalid")
     try:
-        resolved = await AudioRuntime(services.capabilities).read_identity(project)
-        provider_id = resolved.provider_id
+        runtime = AudioRuntime(services.capabilities)
+        if description:
+            provider_id, extra = await voice_sample_design_payload(runtime, project, description)
+        else:
+            provider_id = (await runtime.read_identity(project)).provider_id
+            extra = {"voice": voice}
     except ModelNotInCatalogError as exc:
         return ToolOutcome(problem=model_not_in_catalog_problem(exc))
     except NoAvailableProviderError:
@@ -138,6 +158,8 @@ async def generate_character_voice_sample(
             code="audio_default_model_not_set",
         )
     except ValueError:
+        if description:
+            return tool_problem("未配置可用的音色设计模型", code="voice_design_model_unavailable")
         return tool_problem(
             "未配置可用的音频供应商，无法生成角色声音样例",
             code="audio_provider_not_configured",
@@ -151,7 +173,7 @@ async def generate_character_voice_sample(
             media_type="audio",
             resource_id=char_name,
             prompt=text,
-            extra_payload={"voice": voice},
+            extra_payload=extra,
             source="agent",
         )
         enqueued = await services.queue.enqueue_task(

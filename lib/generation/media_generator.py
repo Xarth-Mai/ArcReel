@@ -942,6 +942,7 @@ class MediaGenerator:
         before_commit: Callable[[Path], Awaitable[None]] | None = None,
         commit_staged: Callable[[Path, Path], int | PaidVersionCommit] | None = None,
         target_resource: tuple[str, str] | None = None,
+        voice_design_prompt: str | None = None,
         **version_metadata,
     ) -> tuple[Path, int]:
         """
@@ -985,7 +986,9 @@ class MediaGenerator:
                 purpose=CallPurpose.GENERATION_TASK,
                 inputs=_ledger_inputs(
                     voice=voice,
-                    parameters=_ledger_inputs(language_type=language_type, speed=speed),
+                    parameters=_ledger_inputs(
+                        language_type=language_type, speed=speed, voice_design_prompt=voice_design_prompt
+                    ),
                 ),
             ) as call:
                 request = AudioSynthesisRequest(
@@ -994,6 +997,7 @@ class MediaGenerator:
                     voice=voice,
                     language_type=language_type,
                     speed=speed,
+                    voice_design_prompt=voice_design_prompt,
                 )
                 if before_submit is not None:
                     await before_submit()
@@ -1001,7 +1005,7 @@ class MediaGenerator:
                 if not await run_noninterruptible_sync(staged_path.is_file):
                     raise RuntimeError("audio backend completed without a regular output file")
                 call.success(result)
-                if result.provider_request_id:
+                if getattr(result, "provider_request_id", None):
                     try:
                         await self.ledger.record_provider_response(
                             call_id=call.call_id, body={"trace_id": result.provider_request_id}

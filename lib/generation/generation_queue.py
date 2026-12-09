@@ -81,7 +81,7 @@ def _voice_sample_request_facts(task_type: str, payload: dict[str, Any] | None) 
     if task_type != "voice_sample":
         return None
     data = payload or {}
-    return {"voice": data.get("voice"), "prompt": data.get("prompt")}
+    return {key: data.get(key) for key in ("voice", "prompt", "voice_design_prompt", "voice_design_backend")}
 
 
 class ActiveTaskRequestConflict(RuntimeError):

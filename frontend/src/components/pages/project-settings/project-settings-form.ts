@@ -51,6 +51,7 @@ export interface ProjectSettingsForm {
   };
   narration: NarrationDeliveryValue;
   voiceBinding: CharacterVoiceBinding;
+  voiceDesignBackend: string;
   modelSettings: Record<string, ModelSettingEntry>;
 }
 
@@ -58,7 +59,7 @@ export const FORM_TAB_FIELDS = {
   basics: ["aspectRatio", "gridStoryboard", "speechRate", "episodeTargetDuration", "adTargetDuration"],
   style: ["style"],
   models: ["models"],
-  voice: ["narration", "voiceBinding"],
+  voice: ["narration", "voiceBinding", "voiceDesignBackend"],
 } as const satisfies Partial<Record<ProjectSettingsTab, readonly (keyof ProjectSettingsForm)[]>>;
 
 export type FormTab = keyof typeof FORM_TAB_FIELDS;
@@ -90,6 +91,7 @@ const ALL_FIELDS = Object.keys({
   models: 0,
   narration: 0,
   voiceBinding: 0,
+  voiceDesignBackend: 0,
   modelSettings: 0,
 } satisfies Record<keyof ProjectSettingsForm, 0>) as (keyof ProjectSettingsForm)[];
 
@@ -205,6 +207,7 @@ export function deriveForm(
       narrationVoice: str(project.narration_voice),
       narrationSpeed: typeof rawSpeed === "number" && Number.isFinite(rawSpeed) ? rawSpeed : null,
     },
+    voiceDesignBackend: str(project.voice_design_backend),
     voiceBinding: project.character_voice_binding === "reference_audio" ? "reference_audio" : DEFAULT_CHARACTER_VOICE_BINDING,
     modelSettings,
   };
@@ -260,6 +263,7 @@ function fullProjectPatch(
     image_provider_i2i: models.imageBackendI2I || null,
     video_generate_audio: models.generateAudio,
     narration_delivery: narration.delivery,
+    voice_design_backend: value.voiceDesignBackend || null,
     audio_backend: narration.audioBackend || null,
     narration_voice: narration.narrationVoice.trim() || null,
     narration_speed: narration.narrationSpeed,

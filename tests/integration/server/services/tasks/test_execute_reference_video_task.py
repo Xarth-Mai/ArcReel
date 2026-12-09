@@ -460,36 +460,45 @@ async def test_execute_reference_video_task_rechecks_text_to_video_capability(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("voice_state", ["confirmed", "unconfirmed", "changed_before_submit"])
+@pytest.mark.parametrize("voice_state", ["adopted", "missing", "invalid", "changed_before_submit"])
 async def test_execute_reference_video_task_sends_reference_audio_in_prompt_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, voice_state: str
 ):
     """A 类 tracer bullet：请求 reference_audio_files 的顺序与第一段 @音频N 指认严格一致。"""
+    import wave
+
     proj_dir = write_project(tmp_path)
 
     project = json.loads((proj_dir / "project.json").read_text(encoding="utf-8"))
+    project["content_mode"] = "drama"
     project["characters"]["张三"]["voice_style"] = "低沉沙哑的男声"
     project["characters"]["张三"]["reference_audio"] = "characters/refs_audio/张三.wav"
     project["characters"]["李四"] = {
         "description": "x",
         "character_sheet": "characters/李四.png",
         "voice_style": "清亮少女音",
-        "reference_audio": "characters/refs_audio/李四.mp3",
+        "reference_audio": "characters/refs_audio/李四.wav",
     }
     (proj_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
     register_asset_sheet(proj_dir, "character", "李四", "characters/李四.png")
     refs_audio = proj_dir / "characters" / "refs_audio"
     refs_audio.mkdir(parents=True)
-    (refs_audio / "张三.wav").write_bytes(b"RIFF")
-    (refs_audio / "李四.mp3").write_bytes(b"ID3")
+    for name in ("张三", "李四"):
+        with wave.open(str(refs_audio / f"{name}.wav"), "wb") as recording:
+            recording.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            recording.writeframes(b"\x00\x00" * 48000)
+    if voice_state == "invalid":
+        (refs_audio / "李四.wav").write_bytes(b"bad recording")
     project["character_voice_binding"] = "reference_audio"
-    for name in ("张三", "李四") if voice_state != "unconfirmed" else ("张三",):
-        confirm_test_character_voice(proj_dir, name, project["characters"][name])
+    if voice_state == "missing":
+        (refs_audio / "李四.wav").unlink()
     (proj_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
 
     script_path = proj_dir / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
-    script["video_units"][0]["text"] = "@[张三] 推门而入。\n@[李四]：{你终于来了。}\n@[张三]：{今晚的酒，我请。}"
+    script["video_units"][0]["text"] = (
+        "@[张三] 推门而入。\n[Off-screen dialogue] @[李四]：{你终于来了。}\n[Native inner monologue] @[张三]：{今晚的酒，我请。}"
+    )
     script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
 
     from server.services.tasks import reference_video_tasks as rvt
@@ -527,19 +536,19 @@ async def test_execute_reference_video_task_sends_reference_audio_in_prompt_orde
 
     use_video_thumbnail_extractor(monkeypatch, _fake_extract)
 
-    if voice_state == "unconfirmed":
+    if voice_state in {"missing", "invalid"}:
         with pytest.raises(rvt.VideoCapabilityError) as caught:
             await rvt.execute_reference_video_task(
                 "demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1"
             )
-        assert caught.value.params["names"] == "李四"
+        assert "李四" in caught.value.params["names"]
         fake_generator.generate_video_async.assert_not_called()
         return
 
     if voice_state == "changed_before_submit":
 
         async def _change_sample_before_submit(**kwargs):
-            await asyncio.to_thread((refs_audio / "李四.mp3").write_bytes, b"ID3-replacement")
+            await asyncio.to_thread((refs_audio / "李四.wav").write_bytes, b"ID3-replacement")
             await kwargs["before_submit"]()
             pytest.fail("changed sample reached H3")
 
@@ -556,7 +565,7 @@ async def test_execute_reference_video_task_sends_reference_audio_in_prompt_orde
     prompt = captured["prompt"]
     assert "<李四>的台词音色参考 @音频1，台词及表演以正文为准。" in prompt
     assert "<张三>的台词音色参考 @音频2，台词及表演以正文为准。" in prompt
-    assert [p.name for p in captured["reference_audio_files"]] == ["李四.mp3", "张三.wav"]
+    assert [p.name for p in captured["reference_audio_files"]] == ["李四.wav", "张三.wav"]
     assert "<张三>@图片1。" in prompt
     assert "<李四>@图片" not in prompt
 

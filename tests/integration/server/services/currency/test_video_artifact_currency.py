@@ -843,19 +843,19 @@ def _reference_video_basis(project_path: Path, project: dict, script: dict, meta
     )
 
 
-def test_switching_to_prompt_voice_binding_makes_a_reference_video_stale(tmp_path: Path) -> None:
-    """声音绑定方式属于交付内容：切回提示词软约束后，挂过参考音频的成片不再对得上当前设置。"""
+def test_native_reference_video_ignores_legacy_prompt_voice_binding(tmp_path: Path) -> None:
+    """剧情短剧始终使用参考音频，旧字段值不改变交付依据。"""
     project_path, project, script, metadata = _reference_video_state(tmp_path)
     before = _reference_video_basis(project_path, project, script, metadata)
     assert before is not None
 
     switched = deepcopy(project)
     switched["character_voice_binding"] = "prompt"
-    assert _reference_video_basis(project_path, switched, script, metadata) != before
+    assert _reference_video_basis(project_path, switched, script, metadata) == before
 
     absent = deepcopy(project)
     del absent["character_voice_binding"]
-    assert _reference_video_basis(project_path, absent, script, metadata) != before
+    assert _reference_video_basis(project_path, absent, script, metadata) == before
 
 
 def test_reference_video_stays_current_while_the_voice_binding_is_unchanged(tmp_path: Path) -> None:

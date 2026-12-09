@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.backends.audio_backends.base import AudioBackend
+from lib.backends.audio_backends.minimax_voice_design import VOICE_DESIGN_ENDPOINT, VOICE_DESIGN_MODEL
 from lib.backends.audio_profiles import audio_profile_model
 from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
@@ -30,6 +31,7 @@ from lib.custom_provider.path_overrides import PathOverrides, effective_path_ove
 from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.speech.narration_config import parse_tts_backend
 from lib.video_runtime.builtin import build_builtin_audio
 
 
@@ -72,6 +74,35 @@ class AudioRuntime:
 
     async def resolve(self, project: dict | None, payload: dict | None = None) -> AudioTarget:
         return await self._read(project=project, payload=payload)
+
+    async def resolve_voice_design(
+        self, project: Mapping[str, object] | None = None, *, pinned: str | None = None
+    ) -> AudioTarget:
+        async with self.resolver._open_session() as (session, settings):
+            configured = (
+                pinned
+                or (project or {}).get("voice_design_backend")
+                or await settings.get_setting("default_voice_design_backend")
+            )
+            repo = CustomProviderRepository(session)
+            if configured:
+                pair = parse_tts_backend(configured)
+                if pair is None or not is_custom_provider(pair[0]):
+                    raise ValueError("Voice Design requires a compatible custom-provider model")
+                row = await repo.get_model_by_ids(parse_provider_id(pair[0]), pair[1], media_type="audio")
+            else:
+                rows = [
+                    row
+                    for row in await repo.list_enabled_models_by_media_type("audio")
+                    if row.endpoint == VOICE_DESIGN_ENDPOINT and row.model_id == VOICE_DESIGN_MODEL
+                ]
+                row = rows[0] if len(rows) == 1 else None
+            if row is None or not row.is_enabled or row.endpoint != VOICE_DESIGN_ENDPOINT:
+                raise ValueError("No enabled Voice Design model selected")
+            spec = await _row_audio_spec(session, make_provider_id(row.provider_id), row)
+        if spec is None or not spec.connection.api_key:
+            raise ValueError("Voice Design provider is unavailable")
+        return AudioTarget(self.capture_generation(), spec.provider_id, spec.model_id, spec)
 
     async def read_identity(self, project: dict | None, payload: dict | None = None) -> ProviderModel:
         async with self.resolver.session() as resolver:
@@ -175,9 +206,9 @@ async def _custom_audio_spec(
     repo = CustomProviderRepository(session)
     row = await repo.get_model_by_ids(db_id, selected.model_id, media_type="audio")
     spec = await _row_audio_spec(session, provider_id, row) if row is not None and row.is_enabled else None
-    if spec is not None:
+    if spec is not None and spec.endpoint != VOICE_DESIGN_ENDPOINT:
         return spec
-    if not allow_default_fallback:
+    if spec is not None or not allow_default_fallback:
         raise ValueError(f"custom audio model not found or disabled: {provider_id}/{selected.model_id}")
     candidates: list[CustomAudioSpec] = []
     for default_row in await repo.list_default_models(db_id, "audio"):
@@ -185,7 +216,7 @@ async def _custom_audio_spec(
             candidate = await _row_audio_spec(session, provider_id, default_row)
         except ModelDiscontinuedError:
             continue
-        if candidate is not None:
+        if candidate is not None and candidate.endpoint != VOICE_DESIGN_ENDPOINT:
             candidates.append(candidate)
     if len(candidates) == 1:
         return candidates[0]
@@ -200,7 +231,7 @@ async def _automatic_audio_spec(session: AsyncSession) -> CustomAudioSpec:
             spec = await _row_audio_spec(session, make_provider_id(row.provider_id), row)
         except ModelDiscontinuedError:
             continue
-        if spec is not None:
+        if spec is not None and spec.endpoint != VOICE_DESIGN_ENDPOINT:
             return spec
     raise NoAvailableProviderError(
         "没有设置 audio 默认模型。请在「全局设置 → 默认模型」中选择，或先在「全局设置 → 供应商」配置供应商。",

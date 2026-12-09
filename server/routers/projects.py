@@ -353,6 +353,7 @@ class UpdateProjectRequest(BaseModel):
     image_provider_i2i: str | None = None
     default_image_backend: str | None = None
     video_generate_audio: bool | None = None
+    voice_design_backend: str | None = None
     character_voice_binding: str | None = None
     narration_delivery: NarrationDelivery | None = None
     audio_backend: str | None = None

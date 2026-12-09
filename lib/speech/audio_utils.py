@@ -169,7 +169,9 @@ async def probe_existing_audio_duration_seconds(path: Path) -> float | None:
     return await probe_existing_media_duration_seconds(path)
 
 
-async def probe_reference_audio_total_seconds(paths: list[Path]) -> float | None:
+async def probe_reference_audio_total_seconds(
+    paths: list[Path], *, require_valid_samples: bool = False
+) -> float | None:
     """探测多段参考音频文件的总时长（秒），供请求期总时长能力校验使用。
 
     任一文件时长探测失败（随包 ffmpeg 不可用、文件损坏）都返回 None 而非部分求和：半截总时长会
@@ -177,8 +179,27 @@ async def probe_reference_audio_total_seconds(paths: list[Path]) -> float | None
     """
     total = 0.0
     for path in paths:
-        duration = await probe_existing_audio_duration_seconds(path)
-        if duration is None:
-            return None
+        if require_valid_samples:
+            formats = _CONTAINER_FORMAT_TOKENS.get(path.suffix.lower(), set())
+            try:
+                size = (await run_noninterruptible_sync(path.stat)).st_size
+            except OSError:
+                return None
+            if not formats or size > AUDIO_REFERENCE_MAX_BYTES:
+                return None
+            probe = await _probe_or_none(path)
+            if (
+                probe is None
+                or probe.first_stream("audio") is None
+                or not formats.intersection(probe.container_formats)
+            ):
+                return None
+            duration = probe.duration_seconds
+            if duration is None or not AUDIO_REFERENCE_MIN_SECONDS <= duration <= AUDIO_REFERENCE_MAX_SECONDS:
+                return None
+        else:
+            duration = await probe_existing_audio_duration_seconds(path)
+            if duration is None:
+                return None
         total += duration
     return total

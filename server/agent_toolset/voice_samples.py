@@ -15,7 +15,7 @@ from server.media_tools.voice_samples import (
 GENERATE_CHARACTER_VOICE_SAMPLE = ToolDeclaration(
     name="generate_character_voice_sample",
     description=(
-        "两步角色声音样例第 1 步（生成候选，付费）：按指定音色与台词提交角色 TTS 试听样本任务并返回 task_id。"
+        "两步角色声音样例第 1 步（生成候选，付费）：剧情短剧参考生视频传 description 与短试听 text，使用项目有效的音色设计模型；其他模式可使用预设音色。返回 task_id。"
         "绝不自动绑定或修改角色 reference_audio；须待生成完成并经用户试听认可后，再调用 confirm_character_voice_sample 采用。"
     ),
     request_model=GenerateCharacterVoiceSampleRequest,

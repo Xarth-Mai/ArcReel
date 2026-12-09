@@ -40,7 +40,7 @@ from lib.references.reference_admission import (
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.references.reference_compression import H3_PRISM_MODEL_ID
 from lib.script.draft_violation import DraftViolation
-from lib.script.reference_video.draft_validation import validate_v3_storyboard_prompt
+from lib.script.reference_video.draft_validation import validate_native_drama_speech, validate_v3_storyboard_prompt
 from lib.script.reference_video.duration_slots import (
     DurationSlot,
     project_request_duration,
@@ -78,6 +78,7 @@ from lib.script.reference_video.reference_assets import (
 from lib.script.reference_video.text_parser import derive_references_from_text
 from lib.script.script_models import ReferenceResource, ResolvedReferenceAsset
 from lib.script.storyboard_sequence import segment_storyboards_enabled
+from lib.speech.character_voice import uses_native_drama_audio
 from lib.video_runtime.resolution import read_video_request_facts
 
 if TYPE_CHECKING:
@@ -403,6 +404,7 @@ _PROBLEM_PRESENTATION: dict[str, tuple[str, tuple[tuple[str | int, ...], ...]]] 
     "reference_asset_missing": ("repair_reference_assets", (("text",),)),
     "segment_storyboard_requires_prism": ("configure_video_model", ()),
     "script_prompt_pending": ("patch_episode_script", (("text",),)),
+    "draft_violation_native_drama_speech_required": ("patch_episode_script", (("text",),)),
     "draft_violation_dialogue_cue_missing": ("patch_episode_script", (("text",),)),
     "draft_violation_dialogue_window_overflow": ("patch_episode_script", (("text",), ("duration_seconds",))),
     "draft_violation_dialogue_cue_outside_shot": ("patch_episode_script", (("text",),)),
@@ -513,8 +515,13 @@ class ReferenceUnitRequestProjector:
 
         problems: list[ProjectionProblem] = list(hydration.problems)
         planned_duration = _planned_duration(unit)
+        unit_id = str(unit.get("unit_id") or "")
+        if uses_native_drama_audio(project):
+            try:
+                validate_native_drama_speech(unit_id, _unit_text(unit))
+            except DraftViolation as exc:
+                problems.append(_problem(f"draft_violation_{exc.code}", blocking=True, **(exc.params or {})))
         if segment_storyboards_enabled(project):
-            unit_id = str(unit.get("unit_id") or "")
             try:
                 validate_v3_storyboard_prompt(unit_id, _unit_text(unit), planned_duration, project=project)
             except DraftViolation as exc:

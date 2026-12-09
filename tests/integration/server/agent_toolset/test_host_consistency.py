@@ -746,7 +746,7 @@ def reference_preview_project(seeded_projects):
         "content_mode": "drama",
         "generation_mode": "reference_video",
         "video_units": [
-            {"unit_id": "E1U01", "text": "@[甲] 走进 @[庭院]。@[甲]{你好。}", "duration_seconds": 8},
+            {"unit_id": "E1U01", "text": "@[甲] 走进 @[庭院]。", "duration_seconds": 8},
             {"unit_id": "E1U02", "text": "   ", "duration_seconds": 8},
             {"unit_id": "E1U03", "text": "@[未登记] 走来。", "duration_seconds": 8},
         ],
@@ -836,8 +836,7 @@ async def test_reference_prompt_preview_reaches_both_hosts(
         else:
             assert "<甲>@图片1" in video["text"]
             assert "@图片2" in video["text"]
-            assert "你好。" in video["text"]
-            assert "低沉" in video["text"]
+            assert "走进" in video["text"]
             if unit_id == "E1U04":
                 assert any(
                     warning["key"] == "reference_duration_confirmation_required" for warning in video["warnings"]

@@ -373,7 +373,7 @@ async def test_segment_admission_blocks_reference_voice_duration_before_enqueue(
             problems=(),
         )
 
-    async def probe(paths):
+    async def probe(paths, *, require_valid_samples=False):
         assert paths == audio
         return 18.367
 

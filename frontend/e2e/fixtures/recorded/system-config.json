@@ -12,6 +12,7 @@
       "default_image_backend_i2i": "",
       "default_text_backend": "",
       "default_audio_backend": "",
+      "default_voice_design_backend": "",
       "narration_voice": "",
       "narration_speed": null,
       "video_generate_audio": true,
@@ -39,6 +40,7 @@
       "image_backends": [],
       "text_backends": [],
       "audio_backends": [],
+      "voice_design_backends": [],
       "provider_names": {},
       "model_names": {}
     }

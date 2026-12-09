@@ -166,6 +166,7 @@ class TestGetSystemConfig:
             "text_reasoning_effort_simple",
             "text_reasoning_effort_complex",
             "default_audio_backend",
+            "default_voice_design_backend",
             "narration_voice",
             "narration_speed",
             "market_github_proxy_prefix",
