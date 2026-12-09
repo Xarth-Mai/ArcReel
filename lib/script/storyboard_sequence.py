@@ -14,6 +14,7 @@ from typing import Any
 from lib.infra.content_digest import canonical_json_digest
 from lib.infra.path_safety import safe_join, try_safe_join
 from lib.material.work_files import material_file_present
+from lib.project.asset_types import ALIASES_FIELD
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE, resource_relative_path
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.script.script_editor import resolve_items
@@ -179,7 +180,10 @@ def segment_storyboard_frame_text(text: str, *, catalog: ReferenceCatalog | None
             references = re.search(r"(?m)^[ \t]*本镜参考[:：][^\r\n]+", body)
             lines = [heading, frame[0].strip()]
             if (camera := STORYBOARD_CAMERA_LINE.search(body)) and "\n" not in frame[1]:
-                lines.append("Camera intent at the selected instant — " + render_mentions(camera[1], str))
+                lines.append(
+                    "Camera position and framing; use the still for the focal instant — "
+                    + render_mentions(camera[1], str)
+                )
             visible = extract_mentions(frame[1])
             if references:
                 if not visible:
@@ -193,9 +197,23 @@ def segment_storyboard_frame_text(text: str, *, catalog: ReferenceCatalog | None
                             if (entry := catalog.resolve(name)) and entry.asset_type == "scene"
                         }
 
-                    planned = locations(extract_mentions(references[0]))
+                    declared = extract_mentions(references[0])
+                    planned = locations(declared)
                     if len(planned) == 1 and not locations(visible):
                         lines.append(f"Set reference: @[{next(iter(planned))}]")
+                    still = render_mentions(frame[1], lambda _: "").casefold()
+                    for name in dict.fromkeys(declared):
+                        prop = catalog.resolve(name)
+                        if prop is None or prop.asset_type != "prop" or name in visible:
+                            continue
+                        aliases = prop.asset.get(ALIASES_FIELD) if isinstance(prop.asset, Mapping) else None
+                        names = (name, *(aliases if isinstance(aliases, list) else []))
+                        if any(
+                            re.search(r"(?<![a-z0-9])" + re.escape(alias.casefold()) + r"(?![a-z0-9])", still)
+                            for alias in names
+                            if isinstance(alias, str) and alias.strip()
+                        ):
+                            lines.append(f"Prop reference for the described still only: @[{name}]")
             frames.append("\n".join(lines))
         else:
             frames.append(shot.strip() + "\n" + body.strip())

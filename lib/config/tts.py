@@ -12,6 +12,7 @@ from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.repository import SystemSettingRepository
 from lib.config.service import ConfigService
 from lib.config.url_utils import is_official_openai_base_url
+from lib.custom_provider.model_facts import audio_profile_model, model_entry
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import UnprocessableError
 from lib.speech.narration_config import parse_tts_backend
@@ -36,9 +37,10 @@ async def model_profile(session: AsyncSession, provider: str, model: str) -> Aud
     if row is None:
         raise UnprocessableError("narration_tts_model_invalid")
     host = await repo.get_provider(db_id) if row.endpoint == "openai-tts" else None
+    entry = model_entry(model, "audio", row.entry_binding) if row.endpoint == "minimax-tts" else None
     return endpoint_profile(
         row.endpoint,
-        model,
+        audio_profile_model(row.endpoint, model, entry),
         custom_provider=True,
         official_host=bool(host and is_official_openai_base_url(host.base_url)),
     )

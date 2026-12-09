@@ -5,10 +5,11 @@ from __future__ import annotations
 from dataclasses import fields
 from datetime import date
 
+import httpx
 import pytest
 from sqlalchemy import event, update
 
-from lib.backends.audio_backends.base import AudioCapability
+from lib.backends.audio_backends.base import AudioCapability, AudioSynthesisRequest
 from lib.backends.text_backends.base import TextTaskType
 from lib.backends.text_generator import TextGenerator
 from lib.capabilities.kernel import CapabilitySnapshot
@@ -32,6 +33,7 @@ from lib.video_runtime.text import TextRuntime, assemble_text
 from server.services.tasks import generation_context
 from tests.catalog_support import install_catalog, with_entry_changes
 from tests.fakes import bind_session_factory
+from tests.http_capture import capture_http, only_request, request_json
 
 
 def _first_text_model(provider_id: str, *, vision: bool) -> str:
@@ -306,6 +308,40 @@ class TestAudioRuntimeAndAssembly:
             assert len(backend.list_voices()) > 0
         finally:
             event.remove(db_engine.sync_engine, "before_cursor_execute", unexpected)
+
+    async def test_minimax_catalog_binding_lists_voices_without_changing_relay_model(self, db_factory, tmp_path):
+        model_id = "minimax-speech-2.8-turbo"
+        pid = await _seed_custom_provider(
+            db_factory,
+            models=[
+                {
+                    "model_id": model_id,
+                    "display_name": "MiniMax relay",
+                    "endpoint": "minimax-tts",
+                    "entry_binding": "minimax/speech-2.8-turbo",
+                    "is_enabled": True,
+                    "is_default": True,
+                }
+            ],
+        )
+        runtime = AudioRuntime(ConfigResolver(db_factory))
+        target = await runtime.for_identity(ProviderModel(pid, model_id))
+        backend = await assemble_audio(target.spec)
+        async with db_factory() as session:
+            profile = await model_profile(session, pid, model_id)
+        assert profile.voices
+        assert backend.list_voices() == list(profile.voices)
+
+        with capture_http() as router:
+            route = router.post("https://relay.test/v1/t2a_v2").mock(
+                return_value=httpx.Response(200, json={"data": {"audio": "52494646"}})
+            )
+            await backend.synthesize(
+                AudioSynthesisRequest(text="你好", output_path=tmp_path / "voice.wav", voice=profile.first_voice)
+            )
+        request = request_json(only_request(route))
+        assert request["model"] == model_id
+        assert request["voice_setting"]["voice_id"] == profile.first_voice
 
     async def test_custom_audio_fallback_discontinued_and_profile_preserve_voices(self, db_factory, monkeypatch):
         bind_session_factory(monkeypatch, db_factory)

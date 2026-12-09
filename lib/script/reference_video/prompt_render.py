@@ -180,10 +180,10 @@ def render_unit_prompt(
             if ref.type != "storyboard"
         ]
         image_lines.append(
-            f"<Picture 1> is the complete storyboard in @图片{picture}. Reframe its panels in reading order as "
-            "full-screen moving shots. Use Subject references for identity. Follow the written blocking, eyelines, "
-            "speech and prop handoffs. Keep worn or held props attached until release. Keep all source images, "
-            "top/bottom or side-by-side split screens, insets, grids, borders and collages off screen."
+            f"<Picture 1> is the complete storyboard in @图片{picture}. In reading order, turn its panels into "
+            "full-screen moving shots. Use Subject references for identity and the shot text for action and sound. "
+            "Keep held or worn props attached until release. Keep source images, top/bottom or side-by-side split "
+            "screens, insets, grids and borders off screen."
         )
         for name, label in labels.items():
             declarations = declarations.replace(f"<{name}>", f"<{label}>")

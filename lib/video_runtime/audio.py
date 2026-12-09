@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +24,7 @@ from lib.custom_provider import is_custom_provider, make_provider_id, parse_prov
 from lib.custom_provider.backends import CustomAudioBackend
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.custom_provider.endpoints import BackendBuilder, ProviderConnectionSnapshot
-from lib.custom_provider.model_facts import model_entry
+from lib.custom_provider.model_facts import audio_profile_model, model_entry
 from lib.custom_provider.path_overrides import PathOverrides, effective_path_overrides
 from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
@@ -49,6 +50,7 @@ class CustomAudioSpec:
     build_backend: BackendBuilder = field(compare=False, repr=False)
     connection: ProviderConnectionSnapshot
     paths: PathOverrides
+    profile_model: str
 
 
 type AudioAssemblySpec = BuiltinAudioSpec | CustomAudioSpec
@@ -160,6 +162,7 @@ async def _row_audio_spec(session: AsyncSession, provider_id: str, row: CustomPr
         endpoint.build_backend,
         connection,
         effective_path_overrides(row.path_overrides, endpoint.requests),
+        audio_profile_model(endpoint.key, row.model_id, entry),
     )
 
 
@@ -206,7 +209,10 @@ async def _automatic_audio_spec(session: AsyncSession) -> CustomAudioSpec:
 
 def _build_audio(spec: AudioAssemblySpec) -> AudioBackend:
     if isinstance(spec, CustomAudioSpec):
-        backend = spec.build_backend(spec.connection, spec.model_id, spec.paths)
+        builder = spec.build_backend
+        if spec.profile_model != spec.model_id:
+            builder = partial(builder, profile_model=spec.profile_model)
+        backend = builder(spec.connection, spec.model_id, spec.paths)
         if not isinstance(backend, CustomAudioBackend):
             raise ValueError(f"expected audio endpoint: {spec.endpoint}")
         return backend

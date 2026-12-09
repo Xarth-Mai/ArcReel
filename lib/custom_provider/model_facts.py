@@ -129,6 +129,12 @@ def model_entry(
     return pending if pending and matched and pending.key == matched.key else matched
 
 
+def audio_profile_model(endpoint: str, model_id: str, entry: CatalogEntry | None) -> str:
+    if endpoint == "minimax-tts" and entry is not None and entry.maker == "minimax":
+        return entry.name
+    return model_id
+
+
 def _text_entry_facts(entry: CatalogEntry | None) -> dict[str, object]:
     if entry is not None and isinstance(entry.facts, TextFacts):
         return {

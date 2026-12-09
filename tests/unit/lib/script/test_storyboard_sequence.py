@@ -31,6 +31,24 @@ class TestStoryboardSequence:
         assert "@[Guard]" not in panels
         assert "@[Key]" not in panels
 
+    def test_storyboard_binds_a_planned_prop_named_by_its_registered_alias(self):
+        catalog = build_reference_catalog(
+            {
+                "characters": {"Courier": {}, "Guard": {}},
+                "props": {"厚文件夹": {"aliases": ["厚文件", "文件堆"]}, "Key": {}, "Knife": {"aliases": ["blade"]}},
+            }
+        )
+        plan = (
+            "[Shot 1]\n本镜参考：@[Courier]、@[Guard]、@[厚文件夹]、@[Key]\n"
+            "故事板定格：近景焦点落在厚文件和@[Courier]的袖口，blade-shaped shadow on the desk。"
+        )
+
+        panel = segment_storyboard_frame_text(plan, catalog=catalog)
+
+        assert "近景焦点落在厚文件和@[Courier]的袖口" in panel
+        assert "Prop reference for the described still only: @[厚文件夹]" in panel
+        assert not any(ref in panel for ref in ("@[Guard]", "@[Key]", "@[Knife]"))
+
     def test_board_location_uses_the_shots_at_the_edit_boundary(self):
         project = {"scenes": {"Hall": {}, "Cave": {}}}
         previous = {"text": "[Shot 1]\n@[Hall]\n[Shot 2]\n@[Cave]"}

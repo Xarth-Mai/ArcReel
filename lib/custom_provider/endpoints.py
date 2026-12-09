@@ -551,13 +551,14 @@ def _build_dashscope_tts(
 
 
 def _build_minimax_tts(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, profile_model: str | None = None
 ) -> CustomAudioBackend:
     delegate = MiniMaxAudioBackend(
         api_key=provider.api_key,
         base_url=provider.base_url,
         model=model_id,
         provider_name=provider.provider_id,
+        profile_model=profile_model,
         transport_layer=path_override_layer(
             _MINIMAX_TTS_REQUESTS,
             path_overrides,
