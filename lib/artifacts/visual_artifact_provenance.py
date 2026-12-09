@@ -232,8 +232,9 @@ def build_storyboard_image_visual_basis(
     references: Sequence[VisualReference] = (),
     absent: Sequence[InputGap] = (),
     asset_names: bool = False,
+    edit_parent_basis: str | None = None,
 ) -> ArtifactBasis:
-    """Describe one ordinary storyboard image and its actual ordered image inputs.
+    """Describe one storyboard image and its actual ordered image inputs.
 
     ``absent`` records the generation-input gaps (``docs/adr/0098``). A pending
     ``image_prompt`` (``None``) is accepted only together with recorded gaps.
@@ -257,6 +258,8 @@ def build_storyboard_image_visual_basis(
         "canvas": {"aspect_ratio": _require_non_empty("aspect_ratio", aspect_ratio)},
         "references": _reference_evidence(references),
     }
+    if edit_parent_basis is not None:
+        inputs["edit_parent_basis"] = edit_parent_basis
     if style_input or not isinstance(prompt, str):
         inputs["style"] = style_input
     _add_style_description(inputs, style_description)

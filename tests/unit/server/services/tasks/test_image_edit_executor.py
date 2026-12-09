@@ -609,6 +609,82 @@ class TestExecuteImageEditTask:
         )
         assert adapter.get_entry(source_key).basis_digest == expected_basis.digest
 
+    async def test_edited_segment_board_stays_current_until_its_plan_changes(self, tmp_path, monkeypatch):
+        from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, register_current_artifact
+        from lib.artifacts.artifact_input_claims import resolve_usable_artifact_input_claim
+        from lib.generation.media_generator import task_image_staging_path
+
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        pm.create_project_metadata(
+            "demo",
+            "Demo",
+            "Anime",
+            "drama",
+            extras={"generation_mode": "reference_video", "grid_storyboard": True},
+        )
+        resource_id, script_file = "E1U01", "episode_1.json"
+        current_rel = "storyboards/scene_E1U01.png"
+        script = {
+            "episode": 1,
+            "content_mode": "drama",
+            "video_units": [
+                {
+                    "unit_id": resource_id,
+                    "text": "A hand holds one cup",
+                    "duration_seconds": 6,
+                    "generated_assets": {"storyboard_image": current_rel},
+                }
+            ],
+        }
+        pm.add_episode("demo", 1, "Episode 1", "scripts/episode_1.json")
+        pm.save_script("demo", script, script_file, validate=False)
+        project_path = pm.get_project_path("demo")
+        current = project_path / current_rel
+        current.write_bytes(b"first-board")
+        key = ArtifactKey.episode_storyboard(1, resource_id)
+        assert register_current_artifact(project_path, key)
+        manager = VersionManager(project_path)
+
+        class Generator:
+            versions = manager
+
+            async def generate_image_async(self, **kwargs):
+                staged = task_image_staging_path(current, "inline-test")
+                version = await stage_and_commit(
+                    kwargs["commit_formal_output"],
+                    staged,
+                    current,
+                    kwargs["prompt"].encode(),
+                    {"source": kwargs["source"]},
+                )
+                return current, version
+
+        _patch_common(monkeypatch, pm, Generator())
+
+        def claim():
+            return resolve_usable_artifact_input_claim(
+                resolver=ArtifactCurrencyResolver(project_path),
+                key=key,
+                artifact_path=current_rel,
+                require_current=True,
+            )
+
+        first = claim()
+        assert first is not None
+        for instruction in ("keep the cup on the right", "remove the extra handle"):
+            await execute_image_edit_task(
+                "demo",
+                resource_id,
+                {"resource_type": "storyboard", "prompt": instruction, "script_file": script_file},
+            )
+            edited = claim()
+            assert edited is not None
+            assert edited.content_digest != first.content_digest
+        script["video_units"][0]["text"] = "The cup is already on the table"
+        pm.save_script("demo", script, script_file, validate=False)
+        assert claim() is None
+
     async def test_storyboard_edit_rejects_an_unbound_script_before_provider(self, tmp_path, monkeypatch):
         project_path = _prepare_files(tmp_path)
         fake_pm = _FakePM(project_path)

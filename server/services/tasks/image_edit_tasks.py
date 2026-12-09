@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from lib.artifacts.artifact_activation import (
     artifact_input_is_usable,
     assert_artifact_input_claims_usable,
     resolve_artifact_episode,
+    resolve_current_resource_artifact_basis,
 )
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey
 from lib.artifacts.image_reference_snapshot import FrozenImageReferences, freeze_image_references
@@ -48,7 +50,7 @@ from lib.project.asset_types import ASSET_SPECS, resolve_asset_key
 from lib.project.project_manager import get_project_manager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
 from lib.script.script_models import get_generated_assets
-from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
+from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items, segment_storyboards_enabled
 from server.services.tasks.derivative_sheet_tasks import derivative_sheet_commit_callback
 from server.services.tasks.formal_image_commit import (
     FormalImageCommitOutcome,
@@ -88,6 +90,7 @@ def _build_image_edit_basis(
     instruction: str,
     aspect_ratio: str,
     source: VisualReference,
+    edit_parent_basis: str | None = None,
 ) -> ArtifactBasis:
     """Describe the prompt and sole image input actually used by image editing."""
 
@@ -98,6 +101,7 @@ def _build_image_edit_basis(
             style="",
             aspect_ratio=aspect_ratio,
             references=(source,),
+            edit_parent_basis=edit_parent_basis,
         )
     return build_asset_sheet_visual_basis(
         asset_type=DERIVATIVE_ASSET_TYPE if resource_type == DERIVATIVE_TASK_TYPE else resource_type,
@@ -360,12 +364,26 @@ async def execute_image_edit_task(
         )
         frozen_snapshots.append(_frozen)
         try:
+            edit_parent_basis = None
+            if resource_type == "storyboard" and segment_storyboards_enabled(_project):
+                parent = resolve_current_resource_artifact_basis(
+                    _project_path, resource_type="storyboards", resource_id=_key, script_file=str(script_file)
+                )
+                if (
+                    parent is not None
+                    and parent.kind == "artifact-visual/storyboard-image"
+                    and parent.digest == _source.formal_claims[0].basis_digest
+                ):
+                    inputs = parent.to_evidence_dict()["inputs"]
+                    ancestor = inputs.get("edit_parent_basis") if isinstance(inputs, Mapping) else None
+                    edit_parent_basis = ancestor if isinstance(ancestor, str) else parent.digest
             _basis = _build_image_edit_basis(
                 resource_type=resource_type,
                 resource_id=_key,
                 instruction=instruction,
                 aspect_ratio=_aspect_ratio,
                 source=_frozen.visual_references[0],
+                edit_parent_basis=edit_parent_basis,
             )
         except BaseException:
             _frozen.cleanup()

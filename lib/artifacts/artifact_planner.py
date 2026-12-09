@@ -35,7 +35,9 @@ from lib.artifacts.artifact_provenance import (
     decode_script_plan_source,
 )
 from lib.artifacts.artifact_version_provenance import (
+    IMAGE_ARTIFACT_BASIS_FIELD,
     is_uploaded_video_version,
+    parse_image_version_basis,
     parse_typed_media_version_target,
     uploaded_video_version_basis,
 )
@@ -875,6 +877,7 @@ class TargetStatePlanner:
         generation_input: Callable[[], ImageGenerationInput[Any]],
         *,
         label: str,
+        storyboard_version: Mapping[str, Any] | None = None,
     ) -> None:
         """按生成输入投影期望依据，缺口记为缺席；结构损坏时不登记、进迁移报告。
 
@@ -892,6 +895,11 @@ class TargetStatePlanner:
                         self._record_formal_path(key, self._canonical_target(artifact_path, observed.artifact_path))
                 return
             basis = assembled.expected_basis()
+            if storyboard_version is not None and storyboard_version.get("source") == "image_edit":
+                evidence = storyboard_version.get(IMAGE_ARTIFACT_BASIS_FIELD)
+                inputs = evidence.get("inputs") if isinstance(evidence, Mapping) else None
+                if isinstance(inputs, Mapping) and inputs.get("edit_parent_basis") == basis.digest:
+                    basis = parse_image_version_basis("storyboards", str(key.components[-1]), storyboard_version)
         except (OSError, TypeError, ValueError) as exc:
             self._skip(key, artifact_path, f"invalid {label} generation input: {exc}")
             return
@@ -1014,9 +1022,8 @@ class TargetStatePlanner:
                 if not isinstance(artifact_path, str) or not artifact_path:
                     continue
                 key = ArtifactKey.episode_storyboard(episode.episode, resource_id)
-                uploaded = self._selected_upload_digest(
-                    storyboard_histories.get(resource_id), "storyboards", artifact_path
-                )
+                history = storyboard_histories.get(resource_id)
+                uploaded = self._selected_upload_digest(history, "storyboards", artifact_path)
                 if uploaded is not None:
                     self._add_if_present(key, artifact_path, build_uploaded_storyboard_basis(content_digest=uploaded))
                     continue
@@ -1043,6 +1050,9 @@ class TargetStatePlanner:
                         item_index=episode.positions[resource_id],
                     ),
                     label="storyboard",
+                    storyboard_version=(
+                        selected_media_record(history) if isinstance(history, Mapping) and segment_board else None
+                    ),
                 )
         if target is None:
             self._planned.add("storyboards")
