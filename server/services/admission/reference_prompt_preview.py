@@ -53,7 +53,7 @@ def reference_prompt_preview_facts(
         result["unavailable"] = "reference_prompt_preview_missing"
         return result
 
-    audio_paths = resolve_reference_audio_paths(project, project_path)
+    audio_paths = resolve_reference_audio_paths(project, project_path, confirmed_only=True)
     rendered = render_video_unit_prompt(
         unit,
         project,

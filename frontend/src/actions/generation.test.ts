@@ -261,6 +261,23 @@ describe("enqueueEpisodeNarration", () => {
     expect(res).toEqual({ taskIds: ["t1", "t2"], deduped: false });
   });
 
+  it("显示音色阻断，同时跟踪已入队的分镜", async () => {
+    vi.spyOn(API, "generateEpisodeNarrationAudio").mockResolvedValue({
+      success: true,
+      task_ids: ["t1"],
+      task_ids_by_segment: { E1S01: "t1" },
+      deduped: false,
+      blocked: { E1S02: "character_tts_binding_required" },
+      message: "请先确认 E1S02 的角色音色",
+    });
+
+    await enqueueEpisodeNarration("demo", "episode_1.json");
+
+    expect(occupied("demo", "tts", "E1S01")).toBe(true);
+    expect(occupied("demo", "tts", "E1S02")).toBe(false);
+    expect(useAppStore.getState().toast?.text).toBe("请先确认 E1S02 的角色音色");
+  });
+
   it("每段的标记只等自己的任务行", async () => {
     vi.spyOn(API, "generateEpisodeNarrationAudio").mockResolvedValue({
       success: true,

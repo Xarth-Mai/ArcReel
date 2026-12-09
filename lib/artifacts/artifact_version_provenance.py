@@ -83,6 +83,9 @@ def is_typed_media_resource(resource_type: str) -> bool:
 
 def read_audio_target(record: Mapping[str, Any]) -> AudioVersionTarget:
     speaker = record.get("tts_speaker")
+    voice_clone_digest = record.get("tts_voice_clone_digest")
+    if voice_clone_digest is not None and (not isinstance(voice_clone_digest, str) or speaker is None):
+        raise ValueError("invalid TTS clone provenance")
     if speaker is None:
         return validate_audio_target(record, lambda text, _: build_narration_audio_basis_from_canonical_text(text))
     if not isinstance(speaker, str) or not speaker.strip():
@@ -90,7 +93,7 @@ def read_audio_target(record: Mapping[str, Any]) -> AudioVersionTarget:
     return validate_audio_target(
         record,
         lambda text, settings: build_narration_audio_basis_from_canonical_text(
-            text, speaker=speaker, settings=settings
+            text, speaker=speaker, settings=settings, voice_clone_digest=voice_clone_digest
         ),
     )
 

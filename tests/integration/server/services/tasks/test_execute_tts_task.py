@@ -7,7 +7,7 @@ from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.project.project_manager import ProjectManager
 from lib.speech.narration_config import NarrationConfigError
 from server.services.tasks import generation_context, generation_tasks
-from tests.fakes import bind_session_factory, use_project_manager
+from tests.fakes import bind_session_factory, confirm_test_character_voice, use_project_manager
 
 
 async def test_disabled_snapshot_model_blocks_tts_before_paid_synthesis(db_factory, tmp_path, monkeypatch):
@@ -48,9 +48,9 @@ async def test_disabled_snapshot_model_blocks_tts_before_paid_synthesis(db_facto
         narration={"narration_delivery": "use_tts", "audio_backend": backend, "narration_voice": "alloy"},
     )
     manager.add_character("demo", "Alice", "Heroine")
-    manager.update_project_locked(
-        "demo", lambda project: project["characters"]["Alice"].update(tts_backend=backend, tts_voice="alloy")
-    )
+    character = {"tts_backend": backend, "tts_voice": "test-clone-alice"}
+    claim = confirm_test_character_voice(manager.get_project_path("demo"), "Alice", character)
+    manager.update_project_locked("demo", lambda p: p["characters"]["Alice"].update(character))
     manager.save_script(
         "demo",
         {
@@ -78,7 +78,9 @@ async def test_disabled_snapshot_model_blocks_tts_before_paid_synthesis(db_facto
     generation_context.invalidate_backend_cache()
     try:
         with respx.mock, pytest.raises(NarrationConfigError) as caught:
-            await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
+            await generation_tasks.execute_tts_task(
+                "demo", "E1S01", {"script_file": "episode_1.json", "tts_voice_claim": claim}
+            )
         assert caught.value.code == "narration_tts_model_invalid"
         assert manager.load_project("demo") == original
         assert not (manager.get_project_path("demo") / "audio" / "segment_E1S01.wav").exists()

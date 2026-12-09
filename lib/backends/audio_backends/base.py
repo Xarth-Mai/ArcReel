@@ -45,6 +45,7 @@ class AudioSynthesisResult:
     input_tokens: int | None = None
     audio_output_tokens: int | None = None
     billed_characters: int | None = None
+    provider_request_id: str | None = None
 
 
 class AudioBackend(Protocol):

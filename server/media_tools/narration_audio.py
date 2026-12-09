@@ -9,6 +9,7 @@ missing-only 选择只服务于用户显式要求生成旁白配音的这个入�
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,7 +39,7 @@ from lib.script.script_editor import resolve_items
 from lib.script.script_models import resolve_content_mode
 from lib.script.script_skeleton import ensure_route_skeleton
 from lib.speech.narration_config import NarrationConfigError, tts_group_fields
-from lib.speech.narration_delivery import character_tts_settings
+from lib.speech.narration_delivery import character_tts_claim, character_tts_settings
 from lib.speech.speech_composition import admit_script_unit
 from server.media_tools.context import (
     GenerationToolValue,
@@ -55,7 +56,6 @@ from server.tool_runtime import (
     Services,
     ToolOutcome,
     ToolRequest,
-    model_not_in_catalog_problem,
     submit_media_generation,
 )
 
@@ -85,13 +85,14 @@ async def generate_narration_audio(
         script_filename = request.value.script
         segment_ids = normalize_requested_ids(request.value.segment_ids, field="segment_ids")
 
-        def load_inputs() -> tuple[dict[str, Any], dict[str, Any]]:
+        def load_inputs() -> tuple[dict[str, Any], dict[str, Any], Path]:
             return (
                 services.projects.load_script(scope.project_name, script_filename),
                 services.projects.load_project(scope.project_name),
+                services.projects.get_project_path(scope.project_name),
             )
 
-        script, project = await run_sync_transaction(load_inputs)
+        script, project, project_path = await run_sync_transaction(load_inputs)
         content_mode = resolve_content_mode(script, project)
         ensure_route_skeleton(script, content_mode, project.get("generation_mode"))
         items, id_field, kind = resolve_items(script)
@@ -107,9 +108,7 @@ async def generate_narration_audio(
         )
 
         def select_targets() -> tuple[ArtifactCurrencyResolver, GenerationSelection, dict[str, GenerationProblem]]:
-            resolver = active_artifact_currency_resolver(
-                services.projects.get_project_path(scope.project_name), project
-            )
+            resolver = active_artifact_currency_resolver(project_path, project)
             candidates, admission_problems = narration_candidates(
                 items,
                 id_field,
@@ -130,6 +129,7 @@ async def generate_narration_audio(
 
         targets = []
         settings_by_id = {}
+        claims_by_id = {}
         items_by_id = {item.get(id_field): item for item in items}
         for state in selection.targets:
             problem = admission_problems.get(state.unit_id)
@@ -137,6 +137,12 @@ async def generate_narration_audio(
                 try:
                     preparation = admit_script_unit(kind, items_by_id[state.unit_id]).preparation
                     frozen = character_tts_settings(project, preparation)
+                    claims_by_id[state.unit_id] = await asyncio.to_thread(
+                        character_tts_claim,
+                        project_path,
+                        project,
+                        preparation,
+                    )
                     settings_by_id[state.unit_id] = await services.capabilities.resolve_tts_synthesis_settings(
                         {**project, **tts_group_fields(frozen)}
                     )
@@ -147,7 +153,9 @@ async def generate_narration_audio(
                         action=GenerationAction.FIX_INPUT,
                     )
                 except ModelNotInCatalogError as exc:
-                    return ToolOutcome(problem=model_not_in_catalog_problem(exc))
+                    problem = GenerationProblem(
+                        code=exc.code, detail=str(exc), action=GenerationAction.CONFIGURE_PROVIDER, params=exc.params
+                    )
                 except UnprocessableError as exc:
                     problem = GenerationProblem(
                         code=exc.key,
@@ -172,7 +180,10 @@ async def generate_narration_audio(
                 media_type="audio",
                 resource_id=state.unit_id,
                 prompt=None,
-                extra_payload={"tts_settings": tts_group_fields(settings_by_id[state.unit_id])},
+                extra_payload={
+                    "tts_settings": tts_group_fields(settings_by_id[state.unit_id]),
+                    "tts_voice_claim": claims_by_id[state.unit_id],
+                },
                 script_file=script_filename,
                 unit_id=state.unit_id,
                 source=caller.source,

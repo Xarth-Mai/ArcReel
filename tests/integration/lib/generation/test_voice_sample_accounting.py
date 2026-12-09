@@ -24,7 +24,9 @@ class SampleAudioBackend:
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
         await write_backend_output(request.output_path, b"sample-audio")
-        return AudioSynthesisResult(self.name, self.model, request.text, request.output_path)
+        return AudioSynthesisResult(
+            self.name, self.model, request.text, request.output_path, provider_request_id="trace-17"
+        )
 
 
 @pytest.mark.parametrize("character_name", ["艾莉", "A" * 200, "艾" * 100])
@@ -58,3 +60,4 @@ async def test_voice_sample_generation_records_long_resource_id(session_factory,
     assert record["status"] == "success"
     assert record["segment_id"] == sample_id
     assert record["task_id"] == task_id
+    assert record["last_provider_response"] == {"trace_id": "trace-17"}

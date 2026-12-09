@@ -18,6 +18,7 @@ from lib.script.reference_video.request_projection import resolve_reference_asse
 from tests.factories import make_display_names, make_video_request_facts, wav_bytes
 from tests.fakes import (
     FakeConfigResolver,
+    confirm_test_character_voice,
     use_generation_context,
     use_project_manager,
     use_video_thumbnail_extractor,
@@ -459,8 +460,9 @@ async def test_execute_reference_video_task_rechecks_text_to_video_capability(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("voice_state", ["confirmed", "unconfirmed", "changed_before_submit"])
 async def test_execute_reference_video_task_sends_reference_audio_in_prompt_order(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, voice_state: str
 ):
     """A 类 tracer bullet：请求 reference_audio_files 的顺序与第一段 @音频N 指认严格一致。"""
     proj_dir = write_project(tmp_path)
@@ -480,6 +482,10 @@ async def test_execute_reference_video_task_sends_reference_audio_in_prompt_orde
     refs_audio.mkdir(parents=True)
     (refs_audio / "张三.wav").write_bytes(b"RIFF")
     (refs_audio / "李四.mp3").write_bytes(b"ID3")
+    project["character_voice_binding"] = "reference_audio"
+    for name in ("张三", "李四") if voice_state != "unconfirmed" else ("张三",):
+        confirm_test_character_voice(proj_dir, name, project["characters"][name])
+    (proj_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
 
     script_path = proj_dir / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
@@ -521,11 +527,35 @@ async def test_execute_reference_video_task_sends_reference_audio_in_prompt_orde
 
     use_video_thumbnail_extractor(monkeypatch, _fake_extract)
 
+    if voice_state == "unconfirmed":
+        with pytest.raises(rvt.VideoCapabilityError) as caught:
+            await rvt.execute_reference_video_task(
+                "demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1"
+            )
+        assert caught.value.params["names"] == "李四"
+        fake_generator.generate_video_async.assert_not_called()
+        return
+
+    if voice_state == "changed_before_submit":
+
+        async def _change_sample_before_submit(**kwargs):
+            await asyncio.to_thread((refs_audio / "李四.mp3").write_bytes, b"ID3-replacement")
+            await kwargs["before_submit"]()
+            pytest.fail("changed sample reached H3")
+
+        fake_generator.generate_video_async = AsyncMock(side_effect=_change_sample_before_submit)
+        with pytest.raises(rvt.VideoCapabilityError) as caught:
+            await rvt.execute_reference_video_task(
+                "demo", "E1U1", {"script_file": "episode_1.json"}, user_id="u1", task_id="task-audio-changed"
+            )
+        assert caught.value.params["names"] == "李四"
+        return
+
     await rvt.execute_reference_video_task("demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1")
 
     prompt = captured["prompt"]
-    assert "<李四>的台词音色参考 @音频1，只取音色、语速与情绪，台词以正文为准，声音特征：清亮少女音。" in prompt
-    assert "<张三>的台词音色参考 @音频2，只取音色、语速与情绪，台词以正文为准，声音特征：低沉沙哑的男声。" in prompt
+    assert "<李四>的台词音色参考 @音频1，台词及表演以正文为准。" in prompt
+    assert "<张三>的台词音色参考 @音频2，台词及表演以正文为准。" in prompt
     assert [p.name for p in captured["reference_audio_files"]] == ["李四.mp3", "张三.wav"]
     assert "<张三>@图片1。" in prompt
     assert "<李四>@图片" not in prompt
@@ -756,6 +786,9 @@ async def test_execute_reference_video_task_aligns_reference_audio_targets_for_p
     refs_audio.mkdir(parents=True)
     (refs_audio / "张三.wav").write_bytes(b"RIFF")
     (refs_audio / "李四.mp3").write_bytes(b"ID3")
+    for name in ("张三", "李四"):
+        confirm_test_character_voice(proj_dir, name, project["characters"][name])
+    (proj_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
 
     script_path = proj_dir / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
@@ -924,6 +957,9 @@ async def test_execute_reference_video_task_surfaces_render_warnings(tmp_path: P
     refs_audio.mkdir(parents=True)
     (refs_audio / "张三.wav").write_bytes(b"RIFF")
     (refs_audio / "李四.mp3").write_bytes(b"ID3")
+    for name in ("张三", "李四"):
+        confirm_test_character_voice(proj_dir, name, project["characters"][name])
+    (proj_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
 
     script_path = proj_dir / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))

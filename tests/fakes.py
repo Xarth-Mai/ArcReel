@@ -40,6 +40,22 @@ MP4_BYTES = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00mp4-bytes"
 PNG_BYTES = b"\x89PNG\r\n\x1a\npng-bytes"
 
 
+def confirm_test_character_voice(project_path: Path, name: str, character: dict[str, Any]) -> dict[str, str]:
+    from lib.speech.audio_utils import VOICE_CLONE_CONFIRMATION, voice_clone_fingerprint
+
+    rel = character.setdefault("reference_audio", f"characters/refs_audio/{name}.wav")
+    path = project_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_bytes(f"RIFF test sample for {name}".encode())
+    character.setdefault("tts_backend", "minimax/speech-2.8-turbo")
+    character.setdefault("tts_voice", f"clone-{name}")
+    digest = voice_clone_fingerprint(project_path, character)
+    assert digest is not None
+    character[VOICE_CLONE_CONFIRMATION] = digest
+    return {"character_id": name, "voice_clone_digest": digest}
+
+
 def intercept_sqlite_connect(monkeypatch: pytest.MonkeyPatch, replacement: Callable[..., sqlite3.Connection]) -> None:
     monkeypatch.setattr(sqlite3, "connect", replacement)
 

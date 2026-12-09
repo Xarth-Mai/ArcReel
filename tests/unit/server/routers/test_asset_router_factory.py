@@ -271,6 +271,39 @@ class TestAssetRouterFactory:
             assert isinstance(entry.get("voice_updated_at"), str)
             assert entry["voice_updated_at"]
 
+    def test_character_confirms_clone_for_its_own_sample_and_edit_clears_confirmation(self, monkeypatch, tmp_path):
+        from lib.backends.audio_profiles import AudioProfile
+        from lib.config.resolver import ConfigResolver
+        from lib.speech.audio_utils import VOICE_CLONE_CONFIRMATION
+
+        async def profile(_self, provider, model):
+            assert (provider, model) == ("custom-7", "speech-2.8-turbo")
+            return AudioProfile()
+
+        client, fake_pm = _client(monkeypatch)
+        monkeypatch.setattr(ConfigResolver, "audio_model_profile", profile)
+        monkeypatch.setattr(fake_pm, "get_project_path", lambda _name: tmp_path)
+        rel = "characters/refs_audio/Alice.wav"
+        sample = tmp_path / rel
+        sample.parent.mkdir(parents=True)
+        sample.write_bytes(b"RIFF-authorized")
+        entry = {"description": "old", "reference_audio": rel}
+        fake_pm.projects["demo"]["characters"]["Alice"] = entry
+        url = "/api/v1/projects/demo/characters/Alice"
+        with client:
+            reply = client.patch(
+                url,
+                json={
+                    "tts_backend": "custom-7/speech-2.8-turbo",
+                    "tts_voice": "authorized-project-clone",
+                    "confirm_voice_clone": True,
+                },
+            )
+            assert reply.status_code == 200, reply.text
+            assert entry[VOICE_CLONE_CONFIRMATION]
+            assert client.patch(url, json={"tts_voice": "another-voice"}).status_code == 200
+            assert VOICE_CLONE_CONFIRMATION not in entry
+
     def test_character_patch_reference_audio_unchanged_does_not_stamp(self, monkeypatch):
         client, fake_pm = _client(monkeypatch)
         fake_pm.projects["demo"]["characters"]["Alice"] = {

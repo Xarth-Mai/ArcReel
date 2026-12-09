@@ -14,7 +14,7 @@ from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import generate
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import use_generation_queue, use_project_manager
+from tests.fakes import confirm_test_character_voice, use_generation_queue, use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -42,6 +42,7 @@ class _FakePM:
             "narration_voice": "Cherry",
             "characters": {"阿离": {"tts_backend": "dashscope/qwen3-tts-flash", "tts_voice": "Cherry"}},
         }
+        confirm_test_character_voice(project_path, "阿离", self.project["characters"]["阿离"])
         self.script = {
             "episode": 1,
             "content_mode": "narration",
@@ -384,6 +385,20 @@ class TestGenerateTtsBatch:
         assert body["task_ids_by_segment"] == enqueued
         assert body["task_ids"] == ["task-1", "task-2"]
 
+    def test_batch_submits_confirmed_sibling_while_blocking_a_missing_voice(self, tmp_path, monkeypatch):
+        fake_pm = _FakePM(tmp_path / "projects" / "demo")
+        fake_pm.script["segments"][1].update(generated_assets={}, narration_speaker="Unregistered")
+        fake_queue = _FakeQueue()
+        client = _client(monkeypatch, fake_pm, fake_queue)
+
+        with client:
+            response = client.post("/api/v1/projects/demo/generate/tts", json={"script_file": "episode_1.json"})
+
+        assert response.status_code == 200, response.text
+        assert response.json()["task_ids_by_segment"] == {"E1S01": "task-1"}
+        assert response.json()["blocked"] == {"E1S02": "character_tts_binding_required"}
+        assert "E1S02" in response.json()["message"]
+
     def test_batch_skipped_segments_are_absent_from_the_mapping(self, tmp_path, monkeypatch):
         """跳过的段（已有旁白 / 无原文）不进映射，调用方据此不给它们打标。"""
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
@@ -497,7 +512,7 @@ class TestGenerateTtsBatch:
             assert body["task_ids_by_segment"] == {}
             assert fake_queue.calls == []
 
-    def test_character_without_model_binding_400(self, tmp_path, monkeypatch):
+    def test_character_without_model_binding_is_reported(self, tmp_path, monkeypatch):
         fake_pm = _FakePM(tmp_path / "projects" / "demo")
         del fake_pm.project["characters"]["阿离"]["tts_backend"]
         fake_queue = _FakeQueue()
@@ -508,8 +523,8 @@ class TestGenerateTtsBatch:
                 "/api/v1/projects/demo/generate/tts",
                 json={"script_file": "episode_1.json"},
             )
-            assert res.status_code == 400
-            assert res.json()["detail"] == i18n_message("character_tts_binding_required")
+            assert res.status_code == 200
+            assert res.json()["blocked"] == {"E1S01": "character_tts_binding_required"}
             assert fake_queue.calls == []
 
     def test_completed_batch_has_nothing_to_submit(self, tmp_path, monkeypatch):

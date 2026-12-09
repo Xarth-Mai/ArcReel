@@ -20,6 +20,7 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.project.asset_types import normalize_asset_bucket, normalize_asset_name
 from lib.project.resource_paths import resource_relative_path
+from lib.speech.audio_utils import confirmed_voice_clone
 from lib.speech.narration_config import (
     POST_PRODUCTION,
     USE_TTS,
@@ -64,6 +65,19 @@ def narration_speaker(preparation: SpeechPreparation) -> str | None:
     return next(iter(speakers)) if len(speakers) == 1 else None
 
 
+def character_tts_claim(
+    project_path: Path,
+    project: Mapping[str, object],
+    preparation: SpeechPreparation,
+) -> dict[str, str]:
+    speaker = narration_speaker(preparation)
+    character = normalize_asset_bucket(project.get("characters")).get(speaker) if speaker is not None else None
+    fingerprint = confirmed_voice_clone(project_path, character) if isinstance(character, dict) else None
+    if speaker is None or fingerprint is None:
+        raise NarrationConfigError("character_tts_binding_required")
+    return {"character_id": speaker, "voice_clone_digest": fingerprint}
+
+
 def canonical_narration_text(preparation: SpeechPreparation) -> str:
     """Return the exact canonical narrator text consumed by synthesis and its basis."""
 
@@ -82,6 +96,7 @@ def build_narration_audio_basis(
     preparation: SpeechPreparation,
     *,
     settings: TtsSynthesisSettings | None = None,
+    voice_clone_digest: str | None = None,
 ) -> ArtifactBasis:
     """Build the minimum formal basis for one unit's paid TTS artifact."""
 
@@ -93,7 +108,7 @@ def build_narration_audio_basis(
     if not text:
         raise ValueError("narration audio basis requires non-empty narrator text")
     return build_narration_audio_basis_from_canonical_text(
-        text, speaker=narration_speaker(preparation), settings=settings
+        text, speaker=narration_speaker(preparation), settings=settings, voice_clone_digest=voice_clone_digest
     )
 
 
@@ -102,6 +117,7 @@ def build_narration_audio_basis_from_canonical_text(
     *,
     speaker: str | None = None,
     settings: TtsSynthesisSettings | None = None,
+    voice_clone_digest: str | None = None,
 ) -> ArtifactBasis:
     """Build a TTS basis from already-canonical synthesis facts.
 
@@ -114,10 +130,13 @@ def build_narration_audio_basis_from_canonical_text(
     if settings is not None:
         if not speaker:
             raise ValueError("paid character TTS basis requires its speaker")
+        inputs = {"text": text, "speaker": speaker, **tts_group_fields(settings)}
+        if voice_clone_digest is not None:
+            inputs["voice_clone_digest"] = voice_clone_digest
         return ArtifactBasis.build(
             "narration-delivery/tts-audio",
-            kind_version=3,
-            inputs={"text": text, "speaker": speaker, **tts_group_fields(settings)},
+            kind_version=4 if voice_clone_digest is not None else 3,
+            inputs=inputs,
         )
     return ArtifactBasis.build("narration-delivery/tts-audio", kind_version=2, inputs={"text": text})
 
@@ -128,12 +147,13 @@ def register_narration_audio_transactionally(
     episode: int,
     preparation: SpeechPreparation,
     settings: TtsSynthesisSettings | None = None,
+    voice_clone_digest: str | None = None,
 ) -> ArtifactBasis:
     """Register a TTS basis while preserving the prior entry on failure."""
 
     artifact_path = resource_relative_path("audio", preparation.unit_id)
     key = ArtifactKey.episode_audio(episode, preparation.unit_id)
-    basis = build_narration_audio_basis(preparation, settings=settings)
+    basis = build_narration_audio_basis(preparation, settings=settings, voice_clone_digest=voice_clone_digest)
     adapter = ProjectArtifactManifestAdapter(project_path)
     previous = adapter.get_entry(key)
     expected = ArtifactManifestEntry(artifact_path=artifact_path, basis_digest=basis.digest)

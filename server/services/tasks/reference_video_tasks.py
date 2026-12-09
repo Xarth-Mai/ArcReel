@@ -44,9 +44,11 @@ from lib.generation.video_request_facts import (
 from lib.generation.video_result import build_video_task_result
 from lib.infra.api_errors import ConflictError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
+from lib.infra.content_digest import prefixed_sha256_file
 from lib.infra.path_safety import safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
 from lib.material.frozen_images import freeze_direct_images_sync, freeze_protection_scope
+from lib.project.asset_types import normalize_asset_bucket
 from lib.project.project_manager import get_project_manager
 from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
 from lib.script.reference_video.execution_checkpoint import (
@@ -82,6 +84,7 @@ from lib.script.reference_video.units import reference_video_bucket
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_editor import ScriptEditError
 from lib.script.script_models import is_pending_authoring
+from lib.speech.audio_utils import VOICE_CLONE_CONFIRMATION, confirmed_voice_clone, resolve_audio_ref_path
 from lib.speech.speech_artifact_provenance import build_video_duration_basis
 from lib.speech.speech_composition import admit_script_unit, video_unit_replan_problems
 from server.services.currency.video_artifact_currency import (
@@ -324,7 +327,7 @@ async def execute_reference_video_task(
     if duration_warning is not None:
         warnings.append(duration_warning)
 
-    audio_paths = await asyncio.to_thread(resolve_reference_audio_paths, project, project_path)
+    audio_paths = await asyncio.to_thread(resolve_reference_audio_paths, project, project_path, confirmed_only=True)
     voice_settings = VoiceRenderSettings.from_request_facts(request_facts, audio_ready=audio_paths)
     rendered = render_video_unit_prompt(
         unit,
@@ -348,6 +351,29 @@ async def execute_reference_video_task(
         if voice_settings.requires_reference_image
         else None
     )
+
+    cast = normalize_asset_bucket(project.get("characters"))
+    frozen_bindings = {name: cast[name][VOICE_CLONE_CONFIRMATION] for name in audio_names}
+
+    def _check_audio_bindings() -> None:
+        current = get_project_manager().load_project(project_name)
+        current_cast = normalize_asset_bucket(current.get("characters"))
+        for name, submitted in zip(audio_names, provider_audio or [], strict=True):
+            entry = current_cast.get(name)
+            path = (
+                resolve_audio_ref_path(
+                    project_path, project_path / "characters" / "refs_audio", entry.get("reference_audio")
+                )
+                if isinstance(entry, dict)
+                else None
+            )
+            if (
+                not isinstance(entry, dict)
+                or confirmed_voice_clone(project_path, entry) != frozen_bindings[name]
+                or path is None
+                or prefixed_sha256_file(path) != prefixed_sha256_file(submitted)
+            ):
+                raise VideoCapabilityError("segment_storyboard_audio_unbound", names=name)
 
     def visual_digest(
         image_paths: Sequence[Path], audio_files: Sequence[Path], image_digests: Sequence[str | None] | None = None
@@ -538,6 +564,8 @@ async def execute_reference_video_task(
                     project_path,
                     formal_input_claims,
                 )
+                if audio_names:
+                    await asyncio.to_thread(_check_audio_bindings)
                 checkpoint = await asyncio.to_thread(_build_checkpoint)
                 await get_generation_queue().persist_execution_checkpoint(
                     task_id,
@@ -607,6 +635,8 @@ async def execute_reference_video_task(
         else:
             async with freeze_protection_scope():
                 direct_descriptors = await run_sync_transaction(freeze_direct_images_sync, provider_refs)
+                if audio_names:
+                    await asyncio.to_thread(_check_audio_bindings)
                 output_path, version, _, video_uri = await _named_rejection(
                     constrained_entries,
                     generator.generate_video_async(

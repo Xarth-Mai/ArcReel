@@ -65,6 +65,7 @@ class _CapturingBatch:
 @pytest.fixture(autouse=True)
 def tts_project(fake_ctx: ToolHarness, concurrent_session_factory) -> None:
     from lib.config.resolver import ConfigResolver
+    from tests.fakes import confirm_test_character_voice
 
     fake_ctx.config_resolver = ConfigResolver(concurrent_session_factory)
     fake_ctx.pm.project_payload.update(
@@ -72,6 +73,9 @@ def tts_project(fake_ctx: ToolHarness, concurrent_session_factory) -> None:
             "narration_delivery": "use_tts",
             "characters": {"阿离": {"tts_backend": "dashscope/qwen3-tts-flash", "tts_voice": "Cherry"}},
         }
+    )
+    confirm_test_character_voice(
+        fake_ctx.pm.get_project_path("demo"), "阿离", fake_ctx.pm.project_payload["characters"]["阿离"]
     )
 
 
@@ -95,6 +99,10 @@ async def test_generate_narration_audio_enqueues_missing_segments(fake_ctx: Tool
     assert spec.payload == {
         "prompt": None,
         "script_file": "episode_1.json",
+        "tts_voice_claim": {
+            "character_id": "阿离",
+            "voice_clone_digest": fake_ctx.pm.project_payload["characters"]["阿离"]["voice_clone_confirmation"],
+        },
         "tts_settings": {
             "audio_backend": "dashscope/qwen3-tts-flash",
             "narration_voice": "Cherry",

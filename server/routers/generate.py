@@ -11,6 +11,7 @@
 
 import asyncio
 import logging
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -58,7 +59,7 @@ from lib.script.storyboard_sequence import (
     segment_storyboards_enabled,
 )
 from lib.speech.narration_config import NarrationConfigError, TtsSynthesisSettings, tts_group_fields
-from lib.speech.narration_delivery import canonical_narration_text, character_tts_settings
+from lib.speech.narration_delivery import canonical_narration_text, character_tts_claim, character_tts_settings
 from lib.speech.speech_composition import SpeechMode, SpeechPreparation, admit_script_unit
 from lib.video_runtime.resolution import read_video_request_facts
 from server.auth import CurrentUser
@@ -367,16 +368,20 @@ async def _require_audio_provider_configured(project: dict) -> str:
     return resolved.provider_id
 
 
-async def _require_project_tts(project: dict, preparation: SpeechPreparation) -> TtsSynthesisSettings:
+async def _require_project_tts(
+    project_path: Path, project: dict, preparation: SpeechPreparation
+) -> tuple[TtsSynthesisSettings, dict[str, str]]:
     """冻结当前项目生效的旁白执行组，单条与批量入队共用。"""
 
     try:
         from lib.db import async_session_factory
 
         settings = character_tts_settings(project, preparation)
-        return await ConfigResolver(async_session_factory).resolve_tts_synthesis_settings(
+        claim = await asyncio.to_thread(character_tts_claim, project_path, project, preparation)
+        settings = await ConfigResolver(async_session_factory).resolve_tts_synthesis_settings(
             {**project, **tts_group_fields(settings)}
         )
+        return settings, claim
     except NarrationConfigError as exc:
         raise BadRequestError(exc.code) from exc
 
@@ -388,13 +393,14 @@ async def _enqueue_tts_segment(
     script_file: str,
     user_id: str,
     settings: TtsSynthesisSettings,
+    claim: dict[str, str],
 ) -> dict:
     spec = TaskSpec.from_request(
         task_type="tts",
         media_type="audio",
         resource_id=segment_id,
         script_file=script_file,
-        extra_payload={"tts_settings": tts_group_fields(settings)},
+        extra_payload={"tts_settings": tts_group_fields(settings), "tts_voice_claim": claim},
     )
 
     queue = get_generation_queue()
@@ -421,7 +427,7 @@ async def generate_tts(
 ):
     """显式提交一个 narrator-owned unit 的旁白配音任务。"""
 
-    def _sync() -> tuple[dict, SpeechPreparation]:
+    def _sync() -> tuple[Path, dict, SpeechPreparation]:
         pm_local = get_project_manager()
         _project = pm_local.load_project(project_name)
         script = pm_local.load_script(project_name, req.script_file)
@@ -439,11 +445,11 @@ async def generate_tts(
             raise HTTPException(status_code=409, detail=admission.to_dict())
         if admission.mode is not SpeechMode.NARRATOR_VOICEOVER or not narration_text:
             raise BadRequestError("tts_not_applicable", segment_id=segment_id)
-        return _project, admission.preparation
+        return pm_local.get_project_path(project_name), _project, admission.preparation
 
-    project, preparation = await run_sync_transaction(_sync)
+    project_path, project, preparation = await run_sync_transaction(_sync)
 
-    settings = await _require_project_tts(project, preparation)
+    settings, claim = await _require_project_tts(project_path, project, preparation)
 
     result = await _enqueue_tts_segment(
         project_name=project_name,
@@ -451,6 +457,7 @@ async def generate_tts(
         script_file=req.script_file,
         user_id=user.id,
         settings=settings,
+        claim=claim,
     )
 
     return {
@@ -470,13 +477,14 @@ async def generate_tts_batch(
 ):
     """批量提交旁白配音任务：只入队缺少 narration_audio 的 narrator-owned 单元。"""
 
-    def _sync() -> tuple[dict, dict[str, SpeechPreparation]]:
+    def _sync() -> tuple[Path, dict, dict[str, SpeechPreparation]]:
         pm_local = get_project_manager()
         _project = pm_local.load_project(project_name)
         script = pm_local.load_script(project_name, req.script_file)
         items, id_field, kind = resolve_items(script)
         episode = _resolve_request_artifact_episode(_project, script, req.script_file)
-        currency = active_artifact_currency_resolver(pm_local.get_project_path(project_name), _project)
+        project_path = pm_local.get_project_path(project_name)
+        currency = active_artifact_currency_resolver(project_path, _project)
         missing: dict[str, SpeechPreparation] = {}
         for item in items:
             admission = admit_script_unit(kind, item)
@@ -491,9 +499,9 @@ async def generate_tts_batch(
                 get_generated_assets(item).get("narration_audio"),
             ):
                 missing[str(seg_id)] = admission.preparation
-        return _project, missing
+        return project_path, _project, missing
 
-    project, missing_ids = await run_sync_transaction(_sync)
+    project_path, project, missing_ids = await run_sync_transaction(_sync)
 
     if not missing_ids:
         return {
@@ -507,26 +515,39 @@ async def generate_tts_batch(
     task_ids: list[str] = []
     task_ids_by_segment: dict[str, str] = {}
     deduped_flags: list[bool] = []
-    settings_by_id = {seg_id: await _require_project_tts(project, prep) for seg_id, prep in missing_ids.items()}
-    for seg_id, settings in settings_by_id.items():
+    blocked = {}
+    for seg_id, preparation in missing_ids.items():
+        try:
+            settings, claim = await _require_project_tts(project_path, project, preparation)
+        except (BadRequestError, UnprocessableError) as exc:
+            blocked[seg_id] = exc.key
+            continue
+        except ModelNotInCatalogError as exc:
+            blocked[seg_id] = exc.code
+            continue
         result = await _enqueue_tts_segment(
             project_name=project_name,
             segment_id=seg_id,
             script_file=req.script_file,
             user_id=user.id,
             settings=settings,
+            claim=claim,
         )
         task_ids.append(result["task_id"])
         task_ids_by_segment[seg_id] = result["task_id"]
         deduped_flags.append(bool(result.get("deduped", False)))
 
-    message = _t("tts_batch_submitted", count=len(task_ids)) if task_ids else _t("tts_batch_none_missing")
+    if blocked:
+        message = _t("tts_batch_blocked", count=len(task_ids), segments=", ".join(blocked))
+    else:
+        message = _t("tts_batch_submitted", count=len(task_ids))
     return {
         "success": True,
         "task_ids": task_ids,
         "task_ids_by_segment": task_ids_by_segment,
         "deduped": bool(task_ids) and all(deduped_flags),
         "message": message,
+        **({"blocked": blocked} if blocked else {}),
     }
 
 

@@ -54,6 +54,8 @@ from lib.project.asset_types import (
 )
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import ProjectManager
+from lib.speech.audio_utils import VOICE_CLONE_CONFIRMATION, voice_clone_fingerprint
+from lib.speech.narration_config import parse_tts_backend
 from server.i18n import Translator
 from server.routers._asset_derivative_status import register_derivative_status_routes
 from server.routers._asset_derivatives import register_derivative_routes
@@ -211,7 +213,9 @@ def build_asset_router(
     update_fields: tuple[str, ...] = ("description", spec.sheet_field, *spec.extra_string_fields)
     update_list_fields: tuple[str, ...] = spec.extra_list_fields
     image_fields = (spec.sheet_field, *spec.original_image_fields)
-    voice_fields = ("reference_audio",) if asset_type == "character" else ()
+    voice_fields = (
+        ("reference_audio", "tts_backend", "tts_voice", "confirm_voice_clone") if asset_type == "character" else ()
+    )
 
     router = APIRouter()
     register_asset_prompt_preview_routes(router, spec=spec, pm_getter=pm_getter)
@@ -283,6 +287,9 @@ def build_asset_router(
             if value is not None and not isinstance(value, str):
                 raise _not_a_string(field)
         _require_string_list_fields(req, update_list_fields)
+        confirm_voice_clone = req.get("confirm_voice_clone")
+        if confirm_voice_clone is not None and (asset_type != "character" or confirm_voice_clone is not True):
+            raise UnprocessableError("asset_field_invalid_value")
 
         bridge = EventLoopBridge.capture()
         try:
@@ -314,6 +321,22 @@ def build_asset_router(
                                 record_asset_aliases(entry, req[field], asset_name=entry_name)
                                 continue
                             entry[field] = req[field]
+                    if voice_changed:
+                        entry.pop(VOICE_CLONE_CONFIRMATION, None)
+                    if confirm_voice_clone:
+                        from lib.config.resolver import ConfigResolver
+                        from lib.db import async_session_factory
+
+                        _require_owned_files(spec, entry_name, {}, {"reference_audio": entry.get("reference_audio")})
+                        fingerprint = voice_clone_fingerprint(manager.get_project_path(project_name), entry)
+                        pair = parse_tts_backend(entry.get("tts_backend"))
+                        if fingerprint is None or pair is None:
+                            raise UnprocessableError("character_tts_binding_required")
+                        profile = bridge.run(ConfigResolver(async_session_factory).audio_model_profile(*pair))
+                        voice = entry["tts_voice"].strip()
+                        if not profile.accepts_voice(voice) or any(option.id == voice for option in profile.voices):
+                            raise UnprocessableError("narration_tts_voice_invalid")
+                        entry[VOICE_CLONE_CONFIRMATION] = fingerprint
 
                 with project_change_source("webui"):
                     result = manager.update_asset_entry(asset_type, project_name, entry_name, _mutate)

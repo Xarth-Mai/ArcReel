@@ -198,7 +198,7 @@ def test_prism_segment_request_preserves_subject_picture_and_voice_slots():
         request_references=refs,
     )
     assert not rendered.unbound_audio
-    assert "<Subject 1>: Use @音频1 for voice only" in rendered.prompt
+    assert "<Subject 1>: Use @音频1 for timbre" in rendered.prompt
     assert "<Subject 1> says {我在。}" in rendered.prompt
     assert "<Picture 1> is the complete storyboard in @图片2" in rendered.prompt
     assert "本镜参考" not in rendered.prompt

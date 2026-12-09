@@ -37,6 +37,7 @@ from lib.speech.speech_composition import admit_script_unit
 from server.services.tasks import generation_tasks
 from server.services.tasks.generation_context import AudioLaneResult, GenerationContext
 from tests.fakes import (
+    confirm_test_character_voice,
     persist_fake_script,
     use_generation_context,
     use_project_manager,
@@ -265,6 +266,7 @@ def tts_env(monkeypatch, tmp_path):
             "characters": {"阿离": {"tts_backend": "dashscope/qwen3-tts-flash", "tts_voice": "Cherry"}},
         }
     )
+    pm.voice_claim = confirm_test_character_voice(pm.project_path, "阿离", pm.project["characters"]["阿离"])
     (pm.project_path / "project.json").write_text(
         json.dumps(pm.project, ensure_ascii=False),
         encoding="utf-8",
@@ -310,7 +312,7 @@ class TestExecuteTtsTask:
             await generation_tasks.execute_tts_task(
                 "demo",
                 "E1S01",
-                {"script_file": "episode_1.json"},
+                {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
             )
 
         assert gen.audio_calls == []
@@ -338,7 +340,7 @@ class TestExecuteTtsTask:
             await generation_tasks.execute_tts_task(
                 "demo",
                 "E1S01",
-                {"script_file": "episode_1.json"},
+                {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
             )
 
         assert provider_submissions == []
@@ -371,7 +373,7 @@ class TestExecuteTtsTask:
             await generation_tasks.execute_tts_task(
                 "demo",
                 "E1S01",
-                {"script_file": "episode_1.json"},
+                {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
             )
 
         assert provider_submissions == []
@@ -397,7 +399,7 @@ class TestExecuteTtsTask:
             await generation_tasks.execute_tts_task(
                 "demo",
                 "E1S01",
-                {"script_file": "episode_1.json"},
+                {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
             )
 
         assert gen.audio_calls == []
@@ -411,7 +413,7 @@ class TestExecuteTtsTask:
             "task_type": "tts",
             "project_name": "demo",
             "resource_id": "E1S01",
-            "payload": {"script_file": "episode_1.json"},
+            "payload": {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
         }
         if drifted:
             with pytest.raises(DispatchProviderChanged) as caught:
@@ -430,7 +432,9 @@ class TestExecuteTtsTask:
 
     async def test_text_from_script_segment_and_writeback(self, tts_env):
         pm, gen = tts_env
-        result = await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
+        result = await generation_tasks.execute_tts_task(
+            "demo", "E1S01", {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"}
+        )
         assert gen.audio_calls[0]["text"] == "却说天下大势，分久必合，合久必分。"
         assert pm.script["segments"][0]["generated_assets"]["narration_audio"] == "audio/segment_E1S01.wav"
         assert gen.version_records[-1]["artifact_episode"] == 1
@@ -440,7 +444,11 @@ class TestExecuteTtsTask:
 
         items, _id_field, kind = resolve_items(pm.script)
         preparation = admit_script_unit(kind, items[0]).preparation
-        basis = build_narration_audio_basis(preparation, settings=character_tts_settings(pm.project, preparation))
+        basis = build_narration_audio_basis(
+            preparation,
+            settings=character_tts_settings(pm.project, preparation),
+            voice_clone_digest=pm.voice_claim["voice_clone_digest"],
+        )
         comparison = ArtifactManifest(ProjectArtifactManifestAdapter(pm.project_path)).compare(
             ArtifactKey.episode_audio(1, "E1S01"),
             artifact_path="audio/segment_E1S01.wav",
@@ -454,7 +462,7 @@ class TestExecuteTtsTask:
         await generation_tasks.execute_tts_task(
             "demo",
             "E1S01",
-            {"script_file": "episode_1.json", "prompt": "stale queued text"},
+            {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json", "prompt": "stale queued text"},
         )
 
         assert gen.audio_calls[0]["text"] == "却说天下大势，分久必合，合久必分。"
@@ -473,7 +481,7 @@ class TestExecuteTtsTask:
         result = await generation_tasks.execute_tts_task(
             "demo",
             "E1S01",
-            {"script_file": "episode_1.json"},
+            {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
             task_id="tts-task",
         )
 
@@ -502,7 +510,7 @@ class TestExecuteTtsTask:
             await generation_tasks.execute_tts_task(
                 "demo",
                 "E1S01",
-                {"script_file": "episode_1.json"},
+                {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
                 task_id="tts-task",
             )
 
@@ -548,7 +556,7 @@ class TestExecuteTtsTask:
         result = await generation_tasks.execute_tts_task(
             "demo",
             "E1S01",
-            {"script_file": "episode_1.json"},
+            {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
         )
 
         assert formal.read_bytes() == b"paid-old-audio"
@@ -612,7 +620,7 @@ class TestExecuteTtsTask:
         result = await generation_tasks.execute_tts_task(
             "demo",
             "E1S01",
-            {"script_file": "episode_1.json"},
+            {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
         )
 
         assert result["selected_current"] is selected
@@ -641,7 +649,9 @@ class TestExecuteTtsTask:
             ],
         }
 
-        result = await generation_tasks.execute_tts_task("demo", "E1U2", {"script_file": "episode_1.json"})
+        result = await generation_tasks.execute_tts_task(
+            "demo", "E1U2", {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"}
+        )
 
         assert gen.audio_calls[0]["text"] == "只属于第二单元的旁白。"
         assert result["file_path"] == "audio/segment_E1U2.wav"
@@ -654,26 +664,38 @@ class TestExecuteTtsTask:
 
         pm, gen = tts_env
         pm.project["characters"]["阿离"].update(tts_backend="dashscope/qwen-tts-latest", tts_voice="Ethan")
+        pm.voice_claim = confirm_test_character_voice(pm.project_path, "阿离", pm.project["characters"]["阿离"])
         use_generation_context(
             monkeypatch, _audio_ctx(gen, configured_model="qwen-tts-latest", backend_model="qwen-tts-latest")
         )
-        result = await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
+        result = await generation_tasks.execute_tts_task(
+            "demo", "E1S01", {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"}
+        )
 
         target = read_audio_target(gen.version_records[-1])
         assert target.basis.digest == result["tts_basis_digest"]
-        assert target.basis.kind_version == 3
+        assert target.basis.kind_version == 4
         assert target.settings.voice == "Ethan"
         assert gen.audio_calls[0]["voice"] == "Ethan"
 
-    async def test_queued_binding_change_blocks_before_synthesis(self, tts_env):
+    @pytest.mark.parametrize("change", ["sample", "voice", "character"])
+    async def test_queued_binding_change_blocks_before_synthesis(self, tts_env, change):
         pm, gen = tts_env
-        pm.project["characters"]["阿离"]["tts_voice"] = "Ethan"
+        claim = dict(pm.voice_claim)
+        entry = pm.project["characters"]["阿离"]
+        if change == "sample":
+            (pm.project_path / entry["reference_audio"]).write_bytes(b"RIFF-new-voice")
+        elif change == "voice":
+            entry["tts_voice"] = "Ethan"
+        else:
+            claim["character_id"] = "另一个角色"
         with pytest.raises(NarrationConfigError, match="character_tts_binding_required"):
             await generation_tasks.execute_tts_task(
                 "demo",
                 "E1S01",
                 {
                     "script_file": "episode_1.json",
+                    "tts_voice_claim": claim,
                     "tts_settings": {
                         "audio_backend": "dashscope/qwen3-tts-flash",
                         "narration_voice": "Cherry",
@@ -722,7 +744,7 @@ class TestExecuteTtsTask:
             await generation_tasks.execute_tts_task(
                 "demo",
                 "E1S01",
-                {"script_file": "episode_1.json"},
+                {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
             )
 
         assert formal.read_bytes() == b"paid-old-audio"
@@ -767,7 +789,7 @@ class TestExecuteTtsTask:
             await generation_tasks.execute_tts_task(
                 "demo",
                 "E1S01",
-                {"script_file": "episode_1.json"},
+                {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"},
             )
 
         assert formal.read_bytes() == b"paid-old-audio"
@@ -783,18 +805,24 @@ class TestExecuteTtsTask:
         pm, gen = tts_env
         pm.project["characters"]["阿离"].pop("tts_voice")
         with pytest.raises(NarrationConfigError, match="character_tts_binding_required"):
-            await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
+            await generation_tasks.execute_tts_task(
+                "demo", "E1S01", {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"}
+            )
         assert not gen.audio_calls
 
     async def test_narration_speed_passed_to_generator(self, tts_env):
         pm, gen = tts_env
         pm.project["narration_speed"] = 1.5
-        await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
+        await generation_tasks.execute_tts_task(
+            "demo", "E1S01", {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"}
+        )
         assert gen.audio_calls[0]["speed"] == 1.5
 
     async def test_unset_narration_speed_passes_none(self, tts_env):
         _pm, gen = tts_env
-        await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
+        await generation_tasks.execute_tts_task(
+            "demo", "E1S01", {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"}
+        )
         assert gen.audio_calls[0]["speed"] is None
 
     async def test_no_text_no_script_file_raises(self, tts_env):
@@ -803,11 +831,15 @@ class TestExecuteTtsTask:
 
     async def test_segment_not_found_raises(self, tts_env):
         with pytest.raises(ValueError, match="segment not found"):
-            await generation_tasks.execute_tts_task("demo", "NOPE", {"script_file": "episode_1.json"})
+            await generation_tasks.execute_tts_task(
+                "demo", "NOPE", {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"}
+            )
 
     async def test_blank_novel_text_raises(self, tts_env):
         with pytest.raises(ValueError, match="无可合成的旁白文本"):
-            await generation_tasks.execute_tts_task("demo", "E1S02", {"script_file": "episode_1.json"})
+            await generation_tasks.execute_tts_task(
+                "demo", "E1S02", {"tts_voice_claim": tts_env[0].voice_claim, "script_file": "episode_1.json"}
+            )
 
     def test_tts_registered_as_a_skeleton_driven_task(self):
         assert generation_tasks._TASK_EXECUTORS["tts"] is generation_tasks.execute_tts_task

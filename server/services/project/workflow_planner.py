@@ -36,7 +36,7 @@ from lib.script.reference_video.request_projection import ReferenceRequestOption
 from lib.script.script_batch_edit import script_revision
 from lib.script.script_skeleton import ensure_route_skeleton, resolve_kind_items
 from lib.speech.narration_config import USE_TTS, NarrationConfigError, project_narration_delivery, tts_group_fields
-from lib.speech.narration_delivery import character_tts_settings
+from lib.speech.narration_delivery import character_tts_claim, character_tts_settings
 from lib.speech.speech_composition import admit_script_unit
 from lib.workflow.operation_admission import AdmissionState
 from lib.workflow.workflow_plan import (
@@ -329,6 +329,7 @@ class WorkflowPlanner:
             try:
                 preparation = admit_script_unit(facts.kind, items_by_id[state.unit_id]).preparation
                 settings = character_tts_settings(facts.project, preparation)
+                await asyncio.to_thread(character_tts_claim, facts.project_path, facts.project, preparation)
                 await config_resolver.resolve_tts_synthesis_settings({**facts.project, **tts_group_fields(settings)})
             except (NarrationConfigError, ModelNotInCatalogError, UnprocessableError):
                 continue

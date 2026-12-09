@@ -51,12 +51,13 @@ def freeze_video_speech_facts(
 ) -> FrozenVideoSpeechFacts:
     """Freeze route-independent character speech evidence for a paid video request."""
 
+    bound_audio = reference_audio_paths or {}
     speakers = (
         tuple(
             dict.fromkeys(
                 asset_name_comparison_key(str(utterance.speaker))
                 for utterance in preparation.utterances
-                if utterance.speaker
+                if utterance.speaker and asset_name_comparison_key(str(utterance.speaker)) not in bound_audio
             )
         )
         if preparation.mode is SpeechMode.CHARACTER_SPEECH and include_voice_styles

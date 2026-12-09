@@ -44,8 +44,7 @@ from lib.script.reference_video.text_parser import (
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_models import ReferenceResource
-from lib.script.storyboard_sequence import segment_storyboards_enabled
-from lib.speech.audio_utils import resolve_audio_ref_path
+from lib.speech.audio_utils import confirmed_voice_clone, resolve_audio_ref_path
 from lib.speech.character_voice import character_voice_binding
 
 ASSET_AUDIO_SUBDIR = "characters/refs_audio"
@@ -135,7 +134,11 @@ def render_unit_prompt(
     warnings = [_warning_unregistered(name) for name in missing] + warnings
     subjects = {ref.name for ref in registered}
 
-    character_image_no = {ref.name: i for i, ref in enumerate(references, start=1) if ref.type == "character"}
+    image_numbers = {ref.name: i for i, ref in enumerate(references, start=1) if ref.type == "character"}
+    request_character_forms = _character_forms_by_entity(references, catalog)
+    character_image_no = {
+        name: image_numbers.get(name, image_numbers[forms[0]]) for name, forms in request_character_forms.items()
+    }
 
     characters = _character_bucket(project)
     bindings = derive_voice_bindings(
@@ -146,7 +149,7 @@ def render_unit_prompt(
     )
     warnings.extend(bindings.warnings)
     unbound_audio: tuple[str, ...] = ()
-    if segment_storyboards_enabled(project) and character_voice_binding(project) == "reference_audio":
+    if not settings.is_silent and character_voice_binding(project) == "reference_audio":
         expected = {
             asset_name_comparison_key(entry.speaker)
             for entry in utterances
@@ -156,7 +159,6 @@ def render_unit_prompt(
 
     audio_no, audio_speaker_reference_index = _number_audio_speakers(bindings.audio_speakers, character_image_no)
 
-    request_character_forms = _character_forms_by_entity(references, catalog)
     co_present_characters = list(_character_forms_by_entity(registered, catalog))
     declarations = _render_segment_one(
         [ref.name for ref in references] if picture is None else [],
@@ -239,34 +241,24 @@ def _render_voice_declarations(
     *,
     english: bool,
 ) -> list[str]:
-    """声音声明行：``<X>的台词音色参考 @音频N，只取音色、语速与情绪，台词以正文为准，声音特征：…``。剧集与 ad 路径共用——两者的
-    主体绑定行统一使用 mention 派生的 ``ReferenceResource``；声音声明只认「已登记的
-    dialogue speaker」，与主体绑定行解耦，可整段复用。
-
-    两条无声路径（``settings.is_silent``：模型不产音的 C 类、本集关闭音频）都不注入声音声明；
-    听得到声音的 A/B 类均注入声音特征——官方建议音色还原不佳时补描述。台词渲染不受影响，
-    照常进第二段（见 :func:`_render_segment_two`）。
-
-    角色记录非 dict（外部编辑写坏的 project.json）按无声音特征处理，不索引脏值，保持
-    软降级口径而非崩溃。
-    """
+    """Bound samples define timbre. Scripted performance controls delivery."""
     if settings.is_silent:
         return []
     lines: list[str] = []
     for name in speakers:
-        parts: list[str] = []
         if name in audio_no:
-            parts.append(
-                f"Use @音频{audio_no[name]} for voice only (timbre, pace, emotion). Follow scripted words."
+            lines.append(
+                f"<{name}>: Use @音频{audio_no[name]} for timbre. Follow the scripted words and delivery."
                 if english
-                else f"台词音色参考 @音频{audio_no[name]}，只取音色、语速与情绪，台词以正文为准"
+                else f"<{name}>的台词音色参考 @音频{audio_no[name]}，台词及表演以正文为准。"
             )
+            continue
         char_data = characters.get(name)
         voice_style = str((char_data.get("voice_style") if isinstance(char_data, dict) else None) or "").strip()
         if voice_style:
-            parts.append(f"Voice qualities: {voice_style}" if english else f"声音特征：{voice_style}")
-        if parts:
-            lines.append(f"<{name}>: " + " ".join(parts) if english else f"<{name}>的" + "，".join(parts) + "。")
+            lines.append(
+                f"<{name}>: Voice qualities: {voice_style}" if english else f"<{name}>的声音特征：{voice_style}。"
+            )
     return lines
 
 
@@ -463,7 +455,12 @@ def _join_line_pieces(pieces: list[str | None]) -> str:
     return rendered
 
 
-def resolve_reference_audio_paths(project: dict, project_path: Path) -> dict[str, Path]:
+def resolve_reference_audio_paths(
+    project: dict,
+    project_path: Path,
+    *,
+    confirmed_only: bool = False,
+) -> dict[str, Path]:
     """项目内「参考音频确实可用」的角色 → 绝对路径映射。
 
     只收录字段指向 ``characters/refs_audio`` 内且文件确实存在的条目（越界路径由
@@ -480,6 +477,6 @@ def resolve_reference_audio_paths(project: dict, project_path: Path) -> dict[str
         if not isinstance(item, dict):
             continue
         path = resolve_audio_ref_path(project_path, audio_refs_dir, item.get("reference_audio"))
-        if path is not None and path.exists():
+        if path is not None and path.is_file() and (not confirmed_only or confirmed_voice_clone(project_path, item)):
             resolved[name] = path
     return resolved

@@ -72,13 +72,8 @@ def test_native_tier_binds_audio_in_speaker_first_appearance_order():
         VoiceRenderSettings(voice_consistency="native", max_reference_audio=3, model_id="doubao-seedance-2-0"),
     )
     assert rendered.audio_speakers == ["张三", "李四"]
-    assert (
-        "<张三>的台词音色参考 @音频1，只取音色、语速与情绪，台词以正文为准，声音特征：低沉沙哑的男声。"
-        in rendered.prompt
-    )
-    assert (
-        "<李四>的台词音色参考 @音频2，只取音色、语速与情绪，台词以正文为准，声音特征：清亮少女音。" in rendered.prompt
-    )
+    assert "<张三>的台词音色参考 @音频1，台词及表演以正文为准。" in rendered.prompt
+    assert "<李四>的台词音色参考 @音频2，台词及表演以正文为准。" in rendered.prompt
 
 
 def test_v3_storyboard_and_shot_dialogue_use_the_rendered_request_bindings():
@@ -594,10 +589,7 @@ def test_combining_char_name_renders_identically_in_every_encoding_pairing(regis
     assert rendered.audio_speaker_reference_index == [0]
     assert rendered.warnings == []
     assert f"<{_NAME_NFC}>@图片1" in rendered.prompt
-    assert (
-        f"<{_NAME_NFC}>的台词音色参考 @音频1，只取音色、语速与情绪，台词以正文为准，声音特征：清亮少女音。"
-        in rendered.prompt
-    )
+    assert f"<{_NAME_NFC}>的台词音色参考 @音频1，台词及表演以正文为准。" in rendered.prompt
     assert f"<{_NAME_NFC}> 推门而入" in rendered.prompt
     assert f"<{_NAME_NFC}>说 {{Tôi đến rồi.}}" in rendered.prompt
     assert "@[" not in rendered.prompt
@@ -681,6 +673,21 @@ def _project_with_derivatives(**overrides):
         "derivatives": {"劲装": {"description": "换上黑色劲装"}, "兽化": {"description": "半兽化"}},
     }
     return project
+
+
+def test_per_image_audio_inherits_costume_asset_voice_from_base_character():
+    rendered = render_unit_prompt(
+        "@[张三/劲装]：{今晚的酒，我请。}",
+        _project_with_derivatives(character_voice_binding="reference_audio"),
+        _refs(("character", "张三/劲装")),
+        VoiceRenderSettings(
+            voice_consistency="native", requires_reference_image=True, audio_ready={"张三"}, max_reference_audio=1
+        ),
+    )
+
+    assert rendered.audio_speakers == ["张三"]
+    assert rendered.audio_speaker_reference_index == [0]
+    assert rendered.unbound_audio == ()
 
 
 def test_derivative_subject_marks_declare_one_character_in_several_forms():

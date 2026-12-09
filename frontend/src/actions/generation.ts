@@ -166,6 +166,10 @@ export async function enqueueEpisodeNarration(
 ): Promise<EnqueueResult> {
   const res = await API.generateEpisodeNarrationAudio(projectName, scriptFile);
   markResourcesByTaskId(projectName, "tts", "tts", res.task_ids_by_segment);
+  if (res.blocked) {
+    useAppStore.getState().pushToast(res.message, "error");
+    return { taskIds: res.task_ids, deduped: res.deduped };
+  }
   notifyEnqueued(
     res.deduped,
     res.task_ids.length > 0

@@ -281,8 +281,13 @@ class PresentationReadModelService:
                 raise PresentationUnavailableError("narration audio lacks typed presentation provenance")
             if selected_audio.target.episode != selected_video.target.episode:
                 raise PresentationUnavailableError("video and narration audio belong to different episodes")
-            current_audio_basis = build_current_audio_artifact_basis(
-                project=project, item=item, skeleton_kind=kind, version_record=selected_audio.record
+            current_audio_basis = await asyncio.to_thread(
+                build_current_audio_artifact_basis,
+                project_path=project_path,
+                project=project,
+                item=item,
+                skeleton_kind=kind,
+                version_record=selected_audio.record,
             )
             audio_currency: MediaCurrency = "current" if current_audio_basis == selected_audio.target.basis else "stale"
             audio_content_digest = await asyncio.to_thread(

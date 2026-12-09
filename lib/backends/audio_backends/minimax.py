@@ -96,7 +96,7 @@ class MiniMaxAudioBackend:
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
         self._profile.validate(request.voice, request.speed)
-        audio = await self._request_speech(request)
+        audio, trace_id = await self._request_speech(request)
         await run_noninterruptible_sync(request.output_path.write_bytes, audio)
         logger.info("MiniMax 语音合成完成: %s", request.output_path)
         return AudioSynthesisResult(
@@ -104,9 +104,10 @@ class MiniMaxAudioBackend:
             model=self._model,
             text=request.text,
             output_path=request.output_path,
+            provider_request_id=trace_id,
         )
 
-    async def _request_speech(self, request: AudioSynthesisRequest) -> bytes:
+    async def _request_speech(self, request: AudioSynthesisRequest) -> tuple[bytes, str | None]:
         voice_setting: dict = {"voice_id": request.voice}
         if request.speed is not None:
             voice_setting["speed"] = request.speed
@@ -136,4 +137,10 @@ class MiniMaxAudioBackend:
                 provider=self._provider_name,
                 include_provider_reason=False,
             )
-        return await run_noninterruptible_sync(lambda: _decode_audio(resp.json()))
+
+        def decode() -> tuple[bytes, str | None]:
+            body = resp.json()
+            trace_id = body.get("trace_id") if isinstance(body, dict) else None
+            return _decode_audio(body), trace_id if isinstance(trace_id, str) else None
+
+        return await run_noninterruptible_sync(decode)

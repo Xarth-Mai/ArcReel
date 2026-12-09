@@ -96,7 +96,7 @@ ASSET_SPECS: dict[str, AssetSpec] = {
             "tts_voice",
         ),
         extra_list_fields=(ALIASES_FIELD,),
-        agent_editable_extra_fields=("voice_style", "tts_backend", "tts_voice", ALIASES_FIELD),
+        agent_editable_extra_fields=("voice_style", ALIASES_FIELD),
         supports_derivatives=True,
     ),
     "scene": AssetSpec(

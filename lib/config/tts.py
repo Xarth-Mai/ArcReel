@@ -33,7 +33,7 @@ async def model_profile(session: AsyncSession, provider: str, model: str) -> Aud
     except ValueError as exc:
         raise UnprocessableError("narration_tts_model_invalid") from exc
     row = await repo.get_model_by_ids(db_id, model, media_type="audio")
-    if row is None:
+    if row is None or not row.is_enabled:
         raise UnprocessableError("narration_tts_model_invalid")
     host = await repo.get_provider(db_id) if row.endpoint == "openai-tts" else None
     entry = None

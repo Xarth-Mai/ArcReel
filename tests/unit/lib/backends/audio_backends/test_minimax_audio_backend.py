@@ -19,6 +19,7 @@ def _ok(audio: bytes) -> httpx.Response:
         200,
         json={
             "data": {"audio": audio.hex(), "status": 2},
+            "trace_id": "mini-trace-1",
             "extra_info": {"audio_format": "wav", "usage_characters": 8},
             "base_resp": {"status_code": 0, "status_msg": "success"},
         },
@@ -97,9 +98,12 @@ async def test_custom_endpoint_routes_to_relay_and_bills_provider(tmp_path: Path
     with capture_http() as router:
         route = router.post("https://relay.example.com/v1/t2a_v2").mock(return_value=_ok(b"ID3mp3"))
         result = await backend.synthesize(
-            AudioSynthesisRequest(text="hi", output_path=tmp_path / "o.mp3", voice="female-yujie")
+            AudioSynthesisRequest(text="hi", output_path=tmp_path / "o.mp3", voice="authorized-proxy-clone_123")
         )
 
-    assert request_json(only_request(route))["audio_setting"]["format"] == "mp3"
+    body = request_json(only_request(route))
+    assert body["audio_setting"]["format"] == "mp3"
+    assert body["voice_setting"]["voice_id"] == "authorized-proxy-clone_123"
     assert result.provider == "custom-7"
+    assert result.provider_request_id == "mini-trace-1"
     assert backend.name == "custom-7"

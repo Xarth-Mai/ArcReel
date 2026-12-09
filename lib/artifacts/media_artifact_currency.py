@@ -54,7 +54,7 @@ from lib.script.storyboard_sequence import (
     resolve_storyboard_video_image,
 )
 from lib.speech.character_voice import character_voice_binding
-from lib.speech.narration_delivery import build_narration_audio_basis, character_tts_settings
+from lib.speech.narration_delivery import build_narration_audio_basis, character_tts_claim, character_tts_settings
 from lib.speech.speech_artifact_provenance import (
     build_blocked_video_speech_basis,
     build_video_duration_basis,
@@ -71,6 +71,7 @@ DURATION_INVALID_CODE = "video_duration_invalid"
 
 def build_current_audio_artifact_basis(
     *,
+    project_path: Path,
     project: Mapping[str, Any],
     item: Mapping[str, Any],
     skeleton_kind: str,
@@ -79,8 +80,13 @@ def build_current_audio_artifact_basis(
     try:
         target = read_audio_target(version_record)
         preparation = admit_script_unit(skeleton_kind, item).preparation
-        settings = character_tts_settings(project, preparation) if target.basis.kind_version == 3 else None
-        return ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(preparation, settings=settings))
+        settings = character_tts_settings(project, preparation) if target.basis.kind_version >= 3 else None
+        digest = None
+        if target.basis.kind_version == 4:
+            digest = character_tts_claim(project_path, project, preparation)["voice_clone_digest"]
+        return ArtifactBasisDescriptor.from_basis(
+            build_narration_audio_basis(preparation, settings=settings, voice_clone_digest=digest)
+        )
     except (TypeError, ValueError):
         return None
 
@@ -91,6 +97,7 @@ class AudioBasisRules(Protocol):
     def project(
         self,
         *,
+        project_path: Path,
         project: Mapping[str, Any],
         item: Mapping[str, Any],
         skeleton_kind: str,

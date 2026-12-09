@@ -5,12 +5,15 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
+from lib.infra.content_digest import prefixed_canonical_json_digest, prefixed_sha256_file
 from lib.infra.ffmpeg import FfmpegUnavailableError
 from lib.infra.media_probe import MediaProbe, MediaProbeError, probe_media
 from lib.infra.path_safety import safe_resolve
+from lib.speech.narration_config import parse_tts_backend
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +30,27 @@ _CONTAINER_FORMAT_TOKENS = {
     ".wav": {"wav"},
     ".mp3": {"mp3"},
 }
+
+VOICE_CLONE_CONFIRMATION = "voice_clone_confirmation"
+
+
+def voice_clone_fingerprint(project_dir: Path, entry: Mapping[str, object]) -> str | None:
+    backend, voice, sample = (entry.get(key) for key in ("tts_backend", "tts_voice", "reference_audio"))
+    if not isinstance(backend, str) or not isinstance(voice, str) or not isinstance(sample, str) or not voice.strip():
+        return None
+    pair = parse_tts_backend(backend)
+    path = resolve_audio_ref_path(project_dir, project_dir / "characters" / "refs_audio", sample)
+    if pair is None or path is None or not path.is_file():
+        return None
+    try:
+        return prefixed_canonical_json_digest([*pair, voice.strip(), prefixed_sha256_file(path)])
+    except OSError:
+        return None
+
+
+def confirmed_voice_clone(project_dir: Path, entry: Mapping[str, object]) -> str | None:
+    fingerprint = voice_clone_fingerprint(project_dir, entry)
+    return fingerprint if fingerprint == entry.get(VOICE_CLONE_CONFIRMATION) else None
 
 
 def resolve_audio_ref_path(project_dir: Path, audio_refs_dir: Path, rel_path: str | None) -> Path | None:

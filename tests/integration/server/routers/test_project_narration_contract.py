@@ -170,6 +170,14 @@ async def test_generation_submission_rejects_invalid_tts_profile_before_enqueue(
             **override,
         ),
     )
+    from tests.fakes import confirm_test_character_voice
+
+    pm.update_project(
+        "demo",
+        lambda project: confirm_test_character_voice(
+            pm.get_project_path("demo"), "Alice", project["characters"]["Alice"]
+        ),
+    )
     pm.save_script(
         "demo",
         {

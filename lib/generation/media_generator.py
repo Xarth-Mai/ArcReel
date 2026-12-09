@@ -1001,6 +1001,13 @@ class MediaGenerator:
                 if not await run_noninterruptible_sync(staged_path.is_file):
                     raise RuntimeError("audio backend completed without a regular output file")
                 call.success(result)
+                if result.provider_request_id:
+                    try:
+                        await self.ledger.record_provider_response(
+                            call_id=call.call_id, body={"trace_id": result.provider_request_id}
+                        )
+                    except Exception:
+                        logger.exception("音频请求追踪记录写入失败 call_id=%s", call.call_id)
 
             await self._trash_if_target_deleted(
                 resource_type=resource_type,

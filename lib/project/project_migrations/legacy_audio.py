@@ -50,6 +50,7 @@ def read_v1_audio_target(record: Mapping[str, Any]) -> AudioVersionTarget:
 
 def build_current_audio_artifact_basis(
     *,
+    project_path: Path,
     project: Mapping[str, Any],
     item: Mapping[str, Any],
     skeleton_kind: str,
@@ -111,7 +112,7 @@ def legacy_narrated_duration(
     try:
         target = V1_AUDIO_RULES.read(selected)
         current = V1_AUDIO_RULES.project(
-            project=project, item=item, skeleton_kind=skeleton_kind, version_record=selected
+            project_path=project_path, project=project, item=item, skeleton_kind=skeleton_kind, version_record=selected
         )
     except (TypeError, ValueError):
         return None

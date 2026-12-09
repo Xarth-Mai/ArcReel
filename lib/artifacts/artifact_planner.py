@@ -1424,6 +1424,7 @@ class TargetStatePlanner:
         try:
             if resource_type == "audio":
                 current_basis = self.audio_rules.project(
+                    project_path=self.project_dir,
                     project=self.project,
                     item=item,
                     skeleton_kind=episode.kind,

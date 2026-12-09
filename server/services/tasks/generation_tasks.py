@@ -128,8 +128,8 @@ from lib.speech.narration_config import (
 from lib.speech.narration_delivery import (
     build_narration_audio_basis,
     canonical_narration_text,
+    character_tts_claim,
     character_tts_settings,
-    narration_speaker,
     register_narration_audio_transactionally,
 )
 from lib.speech.speech_artifact_provenance import build_video_duration_basis
@@ -670,8 +670,10 @@ async def execute_tts_task(
     ) = await run_sync_transaction(_prepare)
 
     settings = character_tts_settings(project, preparation)
+    claim = await asyncio.to_thread(character_tts_claim, project_path, project, preparation)
+    voice_clone_digest = claim["voice_clone_digest"]
     frozen = payload.get("tts_settings")
-    if frozen is not None and frozen != tts_group_fields(settings):
+    if (frozen is not None and frozen != tts_group_fields(settings)) or payload.get("tts_voice_claim") != claim:
         raise NarrationConfigError("character_tts_binding_required")
     voice = settings.voice
     speed = settings.speed
@@ -687,7 +689,7 @@ async def execute_tts_task(
         raise NarrationConfigError("narration_tts_model_invalid")
     generator = ctx.generator
     parent_version = await asyncio.to_thread(generator.versions.get_current_version, "audio", resource_id)
-    basis = build_narration_audio_basis(preparation, settings=settings)
+    basis = build_narration_audio_basis(preparation, settings=settings, voice_clone_digest=voice_clone_digest)
 
     audio_rel = resource_relative_path("audio", resource_id)
     duration_seconds: float | None = None
@@ -720,7 +722,9 @@ async def execute_tts_task(
             "tts_provider_id": settings.provider_id,
             "tts_model_id": settings.model_id,
             "tts_voice": settings.voice,
-            "tts_speaker": narration_speaker(committed_preparation),
+            "tts_speaker": claim["character_id"],
+            "tts_voice_clone_digest": voice_clone_digest,
+            "tts_task_id": task_id,
             "tts_speed": settings.speed,
             "tts_basis_digest": committed_basis.digest,
             "artifact_episode": committed_episode,
@@ -751,6 +755,7 @@ async def execute_tts_task(
                 episode=committed_episode,
                 preparation=committed_preparation,
                 settings=settings,
+                voice_clone_digest=voice_clone_digest,
             )
 
         def _activate(_script_path: Path) -> None:
@@ -800,9 +805,13 @@ async def execute_tts_task(
                 if project_narration_delivery(guarded_project[-1]) == USE_TTS and item is not None:
                     current_admission = admit_script_unit(current_kind, item)
                     try:
-                        if character_tts_settings(guarded_project[-1], current_admission.preparation) == settings:
+                        if (
+                            character_tts_settings(guarded_project[-1], current_admission.preparation) == settings
+                            and character_tts_claim(project_path, guarded_project[-1], current_admission.preparation)
+                            == claim
+                        ):
                             current_basis = build_narration_audio_basis(
-                                current_admission.preparation, settings=settings
+                                current_admission.preparation, settings=settings, voice_clone_digest=voice_clone_digest
                             )
                     except ValueError:
                         current_basis = None
@@ -840,7 +849,10 @@ async def execute_tts_task(
         def validate_current_input() -> None:
             assert_current_artifact_input_claims_usable(project_path, formal_input_claims)
             project_now = get_project_manager().load_project(project_name)
-            if character_tts_settings(project_now, preparation) != settings:
+            if (
+                character_tts_settings(project_now, preparation) != settings
+                or character_tts_claim(project_path, project_now, preparation) != claim
+            ):
                 raise NarrationConfigError("character_tts_binding_required")
 
         await run_sync_transaction(validate_current_input)

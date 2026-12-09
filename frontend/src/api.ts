@@ -2312,6 +2312,7 @@ class API {
     success: boolean;
     task_ids: string[];
     task_ids_by_segment: Record<string, string>;
+    blocked?: Record<string, string>;
     deduped: boolean;
     message: string;
   }> {

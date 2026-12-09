@@ -121,7 +121,7 @@ from lib.script.item_ids import (
 from lib.script.reference_video.duration_migration import migrate_script_unit_durations
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_models import get_generated_assets
-from lib.speech.audio_utils import resolve_audio_ref_path, resolve_stale_reference_audio
+from lib.speech.audio_utils import VOICE_CLONE_CONFIRMATION, resolve_audio_ref_path, resolve_stale_reference_audio
 from lib.speech.character_voice import PROJECT_FIELD as CHARACTER_VOICE_BINDING_FIELD
 from lib.speech.narration_config import (
     NARRATION_CONFIG_FIELDS,
@@ -3828,6 +3828,7 @@ class ProjectManager:
         if key is None:
             raise KeyError(f"角色 '{char_name}' 不存在")
         project["characters"][key]["reference_audio"] = ref_path
+        project["characters"][key].pop(VOICE_CLONE_CONFIRMATION, None)
         project["characters"][key]["voice_updated_at"] = datetime.now(UTC).isoformat()
 
     def install_character_reference_audio(
