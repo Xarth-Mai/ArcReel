@@ -34,6 +34,8 @@ Before submitting a Segment board to H3, compare each recognizable face and body
 
 Compare neighboring panels of a plot-critical action against the planned phases. Verify who acts and reacts, the object count, anatomical side, contact point and receiving surface where visible. An extra copy, a swapped performer or a return to a completed phase changes the action. Resolve it in the affected still before H3. Check motion and the transfer result in footage.
 
+For conversation or a held pose, check the hands, gaze, mouth and visible support against the selected phase. A raised hand belongs in the gesture panel, a resting hand belongs in the hold, and listening looks like listening. Use the next panel to check whether the same posture and prop state survive a cut.
+
 Review saved conventional boards after any grid is split. Embedded hosts use the existing read-only `review-images` agent in adjacent groups of at most 20, with the script path, IDs, type `storyboard`, and user's concerns. External hosts use `mcp__arcreel__inspect_images` as described in the [image review guide](../generate-assets/references/image-review.md). Use direct inspection for a small follow-up. Fix evidence-backed defects within the current authorization, preserve approved panels, and check affected seams. Use `AskUserQuestion` for a requested review or decisions outside the authorized scope.
 
 ## Edit or regenerate

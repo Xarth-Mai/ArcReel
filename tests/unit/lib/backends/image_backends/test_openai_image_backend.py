@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from openai import UnprocessableEntityError
 
 from arcreel_catalog_core import ScaledOutputTokenBase
 from lib.backends.image_backends import ImageCapabilityError
@@ -17,6 +18,8 @@ from lib.backends.image_backends.base import (
     ReferenceImage,
 )
 from lib.backends.providers import PROVIDER_OPENAI
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
+from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import image_bytes
 from tests.fakes import captured_openai_clients
 from tests.http_capture import capture_http, only_request, request_json
@@ -63,6 +66,36 @@ def _make_mock_image_response(
             usage_obj.output_tokens_details = details
         response.usage = usage_obj
     return response
+
+
+async def test_storyboard_sdk_rejection_requires_a_changed_input(tmp_path: Path):
+    from lib.backends.image_backends.openai import OpenAIImageBackend
+
+    reference = tmp_path / "reference.png"
+    reference.write_bytes(image_bytes())
+    with capture_http() as router:
+        route = router.post("https://api.openai.com/v1/images/edits").respond(
+            422,
+            json={"error": {"message": "This model cannot run the current setup.", "code": "unsupported_capability"}},
+        )
+        backend = OpenAIImageBackend(api_key="test-key")
+        with pytest.raises(UnprocessableEntityError) as rejected:
+            await backend.generate(
+                ImageGenerationRequest(
+                    prompt="One panel",
+                    aspect_ratio="16:9",
+                    output_path=tmp_path / "output.png",
+                    reference_images=[ReferenceImage(path=str(reference))],
+                )
+            )
+    only_request(route)
+    problem = problem_from_task_failure(encode_task_failure_message(rejected.value))
+    assert problem.code == "provider_rejected"
+    assert problem.action is GenerationAction.FIX_INPUT
+    assert problem.params == {
+        "status": 422,
+        "provider_reason": "unsupported_capability: This model cannot run the current setup.",
+    }
 
 
 class TestOpenAIImageBackend:

@@ -579,7 +579,7 @@ async def test_queued_plan_resolves_data_root_from_current_config_and_preserves_
 @pytest.mark.parametrize(
     ("failure", "code", "action", "params"),
     [
-        (TextWaitTimeout(), "text_wait_timeout", GenerationAction.RETRY, {}),
+        (TextWaitTimeout(), "text_wait_timeout", GenerationAction.NONE, {}),
         (
             PlanningOutputTruncatedError(
                 TextOutputTruncatedError(

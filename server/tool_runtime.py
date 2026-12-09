@@ -1160,7 +1160,7 @@ async def _run_text_generation(
     except OperationNotAdmittedError as exc:
         return ToolOutcome(problem=_not_admitted_problem(exc))
     except TextWaitTimeout as exc:
-        return ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
+        return ToolOutcome(problem=ToolProblem(exc.code, str(exc), action=GenerationAction.NONE))
     except TextOutputTruncatedError as exc:
         return ToolOutcome(problem=truncation_problem(exc))
     except VideoRequestFactsUnavailableError as exc:
@@ -3597,7 +3597,7 @@ async def _execute_plan_episodes(
         except TextOutputTruncatedError as exc:
             outcome: ToolOutcome[Any] = ToolOutcome(problem=truncation_problem(exc))
         except TextWaitTimeout as exc:
-            outcome = ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
+            outcome = ToolOutcome(problem=ToolProblem(exc.code, str(exc), action=GenerationAction.NONE))
         except NoAvailableProviderError as exc:
             outcome = ToolOutcome(problem=no_available_provider_problem(exc))
         except UnsupportedReasoningEffortError as exc:
@@ -3896,7 +3896,7 @@ async def _draft_replan_window(
         except TextOutputTruncatedError as exc:
             outcome: ToolOutcome[Any] = ToolOutcome(problem=truncation_problem(exc))
         except TextWaitTimeout as exc:
-            outcome = ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
+            outcome = ToolOutcome(problem=ToolProblem(exc.code, str(exc), action=GenerationAction.NONE))
         except NoAvailableProviderError as exc:
             outcome = ToolOutcome(problem=no_available_provider_problem(exc))
         except UnsupportedReasoningEffortError as exc:

@@ -550,8 +550,12 @@ def _build_dashscope_tts(
     return CustomAudioBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
-def _build_minimax_tts(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, profile_model: str | None = None
+def build_minimax_tts(
+    provider: ProviderConnection,
+    model_id: str,
+    path_overrides: PathOverrides = NO_PATH_OVERRIDES,
+    *,
+    profile_model: str | None = None,
 ) -> CustomAudioBackend:
     delegate = MiniMaxAudioBackend(
         api_key=provider.api_key,
@@ -1243,7 +1247,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         display_name_key="endpoint_minimax_tts_display",
         request_method="POST",
         request_path_template="/v1/t2a_v2",
-        build_backend=_build_minimax_tts,
+        build_backend=build_minimax_tts,
         requests=_MINIMAX_TTS_REQUESTS,
     ),
     "gemini-tts": EndpointSpec(

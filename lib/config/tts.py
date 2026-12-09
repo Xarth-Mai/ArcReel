@@ -4,7 +4,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from lib.backends.audio_profiles import AudioProfile, endpoint_profile
+from lib.backends.audio_profiles import AudioProfile, audio_profile_model, endpoint_profile
 from lib.backends.builtin_endpoints import select_provider_endpoint
 from lib.backends.providers import is_custom_provider, parse_provider_id
 from lib.catalog import query as catalog
@@ -12,7 +12,6 @@ from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.repository import SystemSettingRepository
 from lib.config.service import ConfigService
 from lib.config.url_utils import is_official_openai_base_url
-from lib.custom_provider.model_facts import audio_profile_model, model_entry
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import UnprocessableError
 from lib.speech.narration_config import parse_tts_backend
@@ -37,7 +36,9 @@ async def model_profile(session: AsyncSession, provider: str, model: str) -> Aud
     if row is None:
         raise UnprocessableError("narration_tts_model_invalid")
     host = await repo.get_provider(db_id) if row.endpoint == "openai-tts" else None
-    entry = model_entry(model, "audio", row.entry_binding) if row.endpoint == "minimax-tts" else None
+    entry = None
+    if row.endpoint == "minimax-tts":
+        entry = catalog.find_entry(model, media_type="audio", binding=catalog.binding_key(row.entry_binding, "audio"))
     return endpoint_profile(
         row.endpoint,
         audio_profile_model(row.endpoint, model, entry),

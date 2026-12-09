@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.backends.audio_backends.base import AudioBackend
+from lib.backends.audio_profiles import audio_profile_model
 from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import get_provider_spec
@@ -23,8 +24,8 @@ from lib.config.resolver import ConfigResolver, NoAvailableProviderError, Provid
 from lib.custom_provider import is_custom_provider, make_provider_id, parse_provider_id
 from lib.custom_provider.backends import CustomAudioBackend
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
-from lib.custom_provider.endpoints import BackendBuilder, ProviderConnectionSnapshot
-from lib.custom_provider.model_facts import audio_profile_model, model_entry
+from lib.custom_provider.endpoints import BackendBuilder, ProviderConnectionSnapshot, build_minimax_tts
+from lib.custom_provider.model_facts import model_entry
 from lib.custom_provider.path_overrides import PathOverrides, effective_path_overrides
 from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
@@ -210,8 +211,8 @@ async def _automatic_audio_spec(session: AsyncSession) -> CustomAudioSpec:
 def _build_audio(spec: AudioAssemblySpec) -> AudioBackend:
     if isinstance(spec, CustomAudioSpec):
         builder = spec.build_backend
-        if spec.profile_model != spec.model_id:
-            builder = partial(builder, profile_model=spec.profile_model)
+        if builder is build_minimax_tts and spec.profile_model != spec.model_id:
+            builder = partial(build_minimax_tts, profile_model=spec.profile_model)
         backend = builder(spec.connection, spec.model_id, spec.paths)
         if not isinstance(backend, CustomAudioBackend):
             raise ValueError(f"expected audio endpoint: {spec.endpoint}")

@@ -2,8 +2,15 @@
 
 from dataclasses import dataclass
 
+from arcreel_catalog_core import CatalogEntry
 from lib.infra.api_errors import UnprocessableError
 from lib.speech.narration_config import parse_tts_speed
+
+
+def audio_profile_model(endpoint: str, model_id: str, entry: CatalogEntry | None) -> str:
+    if endpoint == "minimax-tts" and entry is not None and entry.maker == "minimax":
+        return entry.name
+    return model_id
 
 
 @dataclass(frozen=True)
