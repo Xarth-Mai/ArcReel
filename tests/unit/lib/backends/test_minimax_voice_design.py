@@ -2,7 +2,7 @@ import io
 import json
 import wave
 
-import httpx
+import httpx2 as httpx
 import pytest
 
 from lib.backends.audio_backends import minimax_voice_design as module

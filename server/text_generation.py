@@ -1,7 +1,5 @@
 """Host-independent implementations for ArcReel text-generation tools."""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -400,7 +398,7 @@ def plan_item_ids(path: Path) -> list[str]:
             items, id_field = content["units"], "unit_id"
         else:
             items, id_field, _kind = resolve_kind_items(content)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return []
     if not isinstance(items, list):
         return []
@@ -784,7 +782,7 @@ def _rewritten_mention_warnings(
     try:
         project = projects.load_project(project_name)
         script = projects.load_script_readonly(project_name, result_path.name)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return []
     return storyboard_mention_warnings(project, script, unit_ids=rewritten)
 
@@ -1092,7 +1090,7 @@ async def _generate_complete_plan(
 
     try:
         return await generate_payload(request)
-    except (TextOutputTruncatedError, ValueError):
+    except TextOutputTruncatedError, ValueError:
         if not retry_hint:
             raise
     return await generate_payload(replace(request, prompt=request.prompt + retry_hint))

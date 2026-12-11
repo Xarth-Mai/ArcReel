@@ -1,7 +1,5 @@
 """供应商模型的协议硬边界、能力覆盖与单次求值。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -341,14 +339,14 @@ def _compose(endpoint: Endpoint, facts: Values, overrides: Values, slots: frozen
             values["reference_audio_mode"] = overrides.get(
                 "reference_audio_mode", "direct" if facts.get("reference_audio") or endpoint.binding_owned else "none"
             )
-        if not facts.get("reference_audio") and not endpoint.binding_owned:
-            if "max_reference_audio_count" not in overrides:
-                values["max_reference_audio_count"] = 0
-            if "max_reference_audio_total_seconds" not in overrides and (
-                values["reference_audio_mode"] == "none" or values["max_reference_audio_count"] == 0
-            ):
-                values["max_reference_audio_total_seconds"] = None
-        if "reference_audio" not in slots:
+        no_discovered_audio = not facts.get("reference_audio") and not endpoint.binding_owned
+        if no_discovered_audio and "max_reference_audio_count" not in overrides:
+            values["max_reference_audio_count"] = 0
+        if values["reference_audio_mode"] == "none" or (
+            no_discovered_audio
+            and "max_reference_audio_total_seconds" not in overrides
+            and values["max_reference_audio_count"] == 0
+        ):
             values["max_reference_audio_total_seconds"] = None
         if isinstance(endpoint.duration, FixedDuration):
             values["durations"] = ()

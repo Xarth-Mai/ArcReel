@@ -1,13 +1,11 @@
 """全模态保存态单模型连接测试路由与试跑集成测试（文本、图片、视频、音频与不支持兜底）。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2 as httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -29,10 +27,10 @@ from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.chatgpt_subscription import SubscriptionSession
-from server.error_handlers import register_error_handlers
-from server.routers import custom_endpoints, provider_models
-from server.routers.endpoint_tests import get_config_resolver, get_trial_run_manager
-from server.routers.provider_models import get_model_test_config_resolver, get_model_test_ledger
+from server.http.error_handlers import register_error_handlers
+from server.routers.providers import custom_endpoints, provider_models
+from server.routers.providers.endpoint_tests import get_config_resolver, get_trial_run_manager
+from server.routers.providers.provider_models import get_model_test_config_resolver, get_model_test_ledger
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.catalog_support import install_catalog, with_entry_changes, with_min_app_version
 from tests.factories import comfyui_endpoint_definition
@@ -151,7 +149,7 @@ def model_test_client(
     model_test_session_factory: async_sessionmaker[AsyncSession],
     model_test_trial_runs: TrialRunManager,
     monkeypatch: pytest.MonkeyPatch,
-) -> Generator[TestClient, None, None]:
+) -> Generator[TestClient]:
     bind_session_factory(monkeypatch, model_test_session_factory)
     app = FastAPI()
 

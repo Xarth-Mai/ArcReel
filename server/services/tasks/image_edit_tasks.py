@@ -10,8 +10,6 @@
 （入队前校验）与 executor（执行时读取），两侧口径不分叉。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass

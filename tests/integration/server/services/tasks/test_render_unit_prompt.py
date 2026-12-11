@@ -1,7 +1,5 @@
 """Tests for render_unit_prompt."""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.script.reference_video.prompt_render import render_video_unit_prompt

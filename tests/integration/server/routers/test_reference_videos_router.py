@@ -1,5 +1,4 @@
-from __future__ import annotations
-
+import asyncio
 import json
 import unicodedata
 from dataclasses import replace
@@ -11,12 +10,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from lib.project.project_migrations.runner import migrate_project_dir
-from lib.project.project_migrations.v7_to_v8_artifact_manifest import migrate_v7_to_v8
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
+from lib.generation.generation_queue import GenerationQueue, get_generation_queue
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.factories import make_display_names, make_video_request_facts
+from tests.factories import activate_project_manifest, make_display_names, make_video_request_facts
 from tests.fakes import (
     fake_reference_request_facts,
     fake_reference_request_projector,
@@ -35,7 +34,7 @@ _ADD_UNIT_CONTRACT = (
 
 
 @pytest.fixture
-def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound_db_factory) -> TestClient:
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
     proj_dir = projects_root / "demo"
@@ -44,7 +43,7 @@ def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     (proj_dir / "project.json").write_text(
         json.dumps(
             {
-                "schema_version": 7,
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                 "title": "T",
                 "content_mode": "narration",
                 "generation_mode": "reference_video",
@@ -79,14 +78,14 @@ def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         encoding="utf-8",
     )
 
-    migrate_v7_to_v8(proj_dir)
-    migrate_project_dir(proj_dir)
+    activate_project_manifest(proj_dir)
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     custom_pm = ProjectManager(tmp_path)
     use_project_manager(monkeypatch, custom_pm)
+    use_generation_queue(monkeypatch, GenerationQueue(session_factory=bound_db_factory, project_manager=custom_pm))
     use_reference_projection(monkeypatch, _projection_with_durations([3, 6, 9]))
 
     app = FastAPI()
@@ -303,7 +302,7 @@ def _seed_unit(reference_videos_client: TestClient) -> str:
 def _derived_references(reference_videos_client: TestClient, unit: dict[str, Any]) -> list[tuple[str, str]]:
     """执行期会用到的参考图引用：正文的唯一派生出口，不落盘。"""
     from lib.script.reference_video.request_projection import unit_reference_declarations
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     project = router_mod.get_project_manager().load_project("demo")
     return [(ref.type, ref.name) for ref in unit_reference_declarations(project, unit)]
@@ -346,7 +345,7 @@ def test_three_reference_route_web_manual_edits_atomically_reject_mixed_speech_o
     uid = _seed_unit(reference_videos_client)
     before = reference_videos_client.get("/api/v1/projects/demo/reference-videos/episodes/1/units").json()["units"][0]
     before["generated_assets"] = {"video_clip": f"reference_videos/{uid}.mp4", "status": "completed"}
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     pm = router_mod.get_project_manager()
     project_file = tmp_path / "projects" / "demo" / "project.json"
@@ -373,7 +372,7 @@ def test_three_reference_route_web_manual_edits_atomically_reject_mixed_speech_o
 def test_patch_allows_unchanged_legacy_mixed_prompt(reference_videos_client: TestClient):
     uid = _seed_unit(reference_videos_client)
     prompt = "镜头1：张三推门\n@[张三]：{快走。}\n{风吹过旷野。}"
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     pm = router_mod.get_project_manager()
     script = pm.load_script("demo", "episode_1.json")
@@ -427,7 +426,7 @@ def test_add_nonblank_unit_derives_registered_references_from_text(reference_vid
 
 def test_patch_unit_derives_nfc_reference_for_nfd_registered_name(reference_videos_client: TestClient):
     """资产以 NFD 形式登记、正文写的是 NFC 名字：派生须按归一形式比对判「已登记」。"""
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     name_nfd = unicodedata.normalize("NFD", "Hiếu")
     name_nfc = unicodedata.normalize("NFC", "Hiếu")
@@ -447,7 +446,7 @@ def test_patch_unit_derives_nfc_reference_for_nfd_registered_name(reference_vide
 
 
 def _seed_unit_with_source_text(reference_videos_client: TestClient) -> str:
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     uid = _seed_unit(reference_videos_client)
     pm = router_mod.get_project_manager()
@@ -529,45 +528,38 @@ def test_move_unit_with_unknown_id_404(reference_videos_client: TestClient, targ
     assert resp.status_code == 404
 
 
-def test_generate_unit_enqueues_task(reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch):
+def _queued_tasks() -> list[dict]:
+    return asyncio.run(get_generation_queue().list_tasks(project_name="demo"))["items"]
+
+
+def test_generate_unit_enqueues_task(reference_videos_client: TestClient):
     uid = _seed_unit(reference_videos_client)
-
-    enqueued: list[dict] = []
-
-    class _FakeQueue:
-        async def enqueue_task(self, **kwargs):
-            enqueued.append(kwargs)
-            return {"task_id": "task-xyz", "deduped": False}
-
-    use_generation_queue(monkeypatch, _FakeQueue())
 
     resp = reference_videos_client.post(f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/generate")
     assert resp.status_code == 202, resp.text
-    assert resp.json()["task_id"] == "task-xyz"
-    assert enqueued[0]["task_type"] == "reference_video"
-    assert enqueued[0]["media_type"] == "video"
-    assert enqueued[0]["resource_id"] == uid
-    assert "prompt" not in enqueued[0]["payload"]
-    assert enqueued[0]["payload"]["reference_request_options"] == {}
+    (task,) = _queued_tasks()
+    assert task["task_id"] == resp.json()["task_id"]
+    assert task["task_type"] == "reference_video"
+    assert task["media_type"] == "video"
+    assert task["resource_id"] == uid
+    assert "prompt" not in task["payload"]
+    assert task["payload"]["reference_request_options"] == {}
 
 
 def test_generate_segment_rejects_compiled_prompt_error_before_enqueuing(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
     uid = _seed_unit(reference_videos_client)
-    monkeypatch.setattr("server.routers.reference_videos.segment_storyboards_enabled", lambda _project: True)
+    monkeypatch.setattr("server.routers.generation.reference_videos.segment_storyboards_enabled", lambda _project: True)
     monkeypatch.setattr(
-        "server.routers.reference_videos.render_reference_prompt_preview",
+        "server.routers.generation.reference_videos.render_reference_prompt_preview",
         lambda **_kwargs: {"unavailable": "Compiled prompt exceeds the limit"},
     )
-    queue = AsyncMock()
-    use_generation_queue(monkeypatch, queue)
-
     response = reference_videos_client.post(f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/generate")
 
     assert response.status_code == 400
     assert response.json()["detail"] == "Compiled prompt exceeds the limit"
-    queue.enqueue_task.assert_not_awaited()
+    assert _queued_tasks() == []
 
 
 def test_generate_unit_requires_and_persists_explicit_duration_confirmation(
@@ -575,20 +567,11 @@ def test_generate_unit_requires_and_persists_explicit_duration_confirmation(
 ) -> None:
     uid = _seed_unit(reference_videos_client)
     _patch_supported_durations(monkeypatch, [4, 8])
-    enqueued: list[dict[str, object]] = []
-
-    class _FakeQueue:
-        async def enqueue_task(self, **kwargs):
-            enqueued.append(kwargs)
-            return {"task_id": "task-confirmed", "deduped": False}
-
-    use_generation_queue(monkeypatch, _FakeQueue())
-
     unconfirmed = reference_videos_client.post(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/generate"
     )
     assert unconfirmed.status_code == 400
-    assert enqueued == []
+    assert _queued_tasks() == []
 
     confirmed = reference_videos_client.post(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/generate",
@@ -596,10 +579,12 @@ def test_generate_unit_requires_and_persists_explicit_duration_confirmation(
     )
     assert confirmed.status_code == 202, confirmed.text
     assert confirmed.json()["projection"]["request_duration"] == 4
-    payload = enqueued[0]["payload"]
+    (task,) = _queued_tasks()
+    assert task["task_id"] == confirmed.json()["task_id"]
+    payload = task["payload"]
     assert isinstance(payload, dict)
     assert payload == {
-        "script_file": "scripts/episode_1.json",
+        "script_file": "episode_1.json",
         "reference_request_options": {"confirmed_request_duration_seconds": 4},
     }
 
@@ -612,7 +597,6 @@ def test_generate_unit_requires_and_persists_explicit_duration_confirmation(
 def test_three_reference_route_web_video_entries_share_structured_speech_admission(
     reference_videos_client: TestClient,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     case: SpeechContractCase,
 ):
     project_path = tmp_path / "projects" / "demo"
@@ -624,15 +608,6 @@ def test_three_reference_route_web_video_entries_share_structured_speech_admissi
     script = json.loads(script_file.read_text(encoding="utf-8"))
     script.update(case.script())
     script_file.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-    from server.routers import reference_videos as router_mod
-
-    enqueue = AsyncMock()
-
-    def get_generation_queue():
-        return type("Queue", (), {"enqueue_task": enqueue})()
-
-    monkeypatch.setattr(router_mod, "get_generation_queue", get_generation_queue)
 
     response = reference_videos_client.post("/api/v1/projects/demo/reference-videos/episodes/1/units/E1U1/generate")
 
@@ -646,18 +621,14 @@ def test_three_reference_route_web_video_entries_share_structured_speech_admissi
     assert [location["line"] for location in problem["locations"]] == [0, 1]
     assert problem["reason"] == "character_and_narrator_mixed"
     assert problem["action"] == "replan_unit"
-    enqueue.assert_not_awaited()
+    assert _queued_tasks() == []
 
 
 @pytest.mark.parametrize("delivery", ["post_production", "use_tts"])
 def test_generate_unit_rejects_the_retired_narration_delivery_field(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch, delivery: str
+    reference_videos_client: TestClient, delivery: str
 ) -> None:
     uid = _seed_unit(reference_videos_client)
-    enqueue = AsyncMock()
-
-    use_generation_queue(monkeypatch, type("Queue", (), {"enqueue_task": enqueue})())
-
     response = reference_videos_client.post(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/generate",
         json={"narration_delivery": delivery},
@@ -667,7 +638,7 @@ def test_generate_unit_rejects_the_retired_narration_delivery_field(
     assert [(item["type"], item["loc"][-1]) for item in response.json()["detail"]] == [
         ("extra_forbidden", "narration_delivery")
     ]
-    enqueue.assert_not_awaited()
+    assert _queued_tasks() == []
 
 
 def test_generate_unit_bucket_capability_error_returns_400(
@@ -678,15 +649,6 @@ def test_generate_unit_bucket_capability_error_returns_400(
     from lib.script.reference_video.request_projection import ProjectionProblem
 
     uid = _seed_unit(reference_videos_client)
-    enqueued: list[dict] = []
-
-    class _FakeQueue:
-        async def enqueue_task(self, **kwargs):
-            enqueued.append(kwargs)
-            return {"task_id": "task-xyz", "deduped": False}
-
-    use_generation_queue(monkeypatch, _FakeQueue())
-
     base_project = _projection_with_durations([3, 6, 9])
 
     async def _reject(**kwargs):
@@ -743,7 +705,7 @@ def test_generate_unit_bucket_capability_error_returns_400(
             }
         ],
     }
-    assert enqueued == []
+    assert _queued_tasks() == []
 
 
 def test_generate_unit_degenerate_precheck_uses_i2v_bucket(
@@ -754,12 +716,6 @@ def test_generate_unit_degenerate_precheck_uses_i2v_bucket(
     script = json.loads(script_path.read_text(encoding="utf-8"))
     script["video_units"] = [{"unit_id": "E1U1", "text": "空镜头", "duration_seconds": 3}]
     script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-    class _FakeQueue:
-        async def enqueue_task(self, **kwargs):
-            return {"task_id": "task-xyz", "deduped": False}
-
-    use_generation_queue(monkeypatch, _FakeQueue())
 
     checked: list[str] = []
     base_project = _projection_with_durations([3, 6, 9])
@@ -784,24 +740,13 @@ def test_generate_unit_rejects_text_only_request_for_image_only_model(
     script["video_units"] = [{"unit_id": "E1U1", "text": "空镜头", "duration_seconds": 3}]
     script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
 
-    from server.routers import reference_videos as router_mod
-
     use_reference_projection(monkeypatch, fake_reference_request_projector(durations=(3, 6, 9), text_to_video=False))
-    enqueue = AsyncMock()
-
-    class _FakeQueue:
-        enqueue_task = enqueue
-
-    def _fake_generation_queue() -> _FakeQueue:
-        return _FakeQueue()
-
-    monkeypatch.setattr(router_mod, "get_generation_queue", _fake_generation_queue)
 
     response = reference_videos_client.post("/api/v1/projects/demo/reference-videos/episodes/1/units/E1U1/generate")
 
     assert response.status_code == 400
     assert response.json()["detail"]["problems"][0]["code"] == "video_capability_missing_t2v"
-    enqueue.assert_not_called()
+    assert _queued_tasks() == []
 
 
 def test_generate_unit_rejects_blank_prompt(reference_videos_client: TestClient, tmp_path: Path):
@@ -1068,17 +1013,25 @@ def test_patch_unit_duration_override_without_header(reference_videos_client: Te
 
 def test_add_unit_concurrent_rebind_returns_409(reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch):
     """加锁前后 episode→script_file 被并发改绑 → 写端点返回 409（前端可重试）。"""
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     pm = router_mod.get_project_manager()
 
-    def _rebound(_project_name: str) -> dict:
-        return {
-            "generation_mode": "reference_video",
-            "episodes": [{"episode": 1, "title": "E1", "script_file": "scripts/episode_2.json"}],
-        }
+    original_facts = router_mod.reference_request_facts_lookup
 
-    monkeypatch.setattr(pm, "_read_project_raw_unlocked", _rebound)
+    def rebind_after_initial_read(project: dict):
+        def set_binding(current: dict) -> None:
+            current["episodes"][0]["script_file"] = "scripts/episode_2.json"
+
+        lookup = original_facts(project)
+
+        async def rebind(generation_type):
+            await asyncio.to_thread(pm.update_project_reconciling_episode_bindings, "demo", set_binding)
+            return await lookup(generation_type)
+
+        return rebind
+
+    monkeypatch.setattr(router_mod, "reference_request_facts_lookup", rebind_after_initial_read)
 
     resp = reference_videos_client.post(
         "/api/v1/projects/demo/reference-videos/episodes/1/units",
@@ -1088,7 +1041,7 @@ def test_add_unit_concurrent_rebind_returns_409(reference_videos_client: TestCli
 
 
 def _patch_video_caps(monkeypatch: pytest.MonkeyPatch, caps: dict) -> None:
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     monkeypatch.setattr(router_mod, "project_video_caps", AsyncMock(return_value=caps))
 
@@ -1188,7 +1141,7 @@ def _record_finished_clip(unit_id: str) -> None:
     from lib.script.reference_video.request_projection import resolve_reference_assets
     from lib.speech.speech_artifact_provenance import build_video_duration_basis, build_video_speech_basis
     from lib.speech.speech_composition import admit_script_unit
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     pm: ProjectManager = router_mod.get_project_manager()
     project_path = pm.get_project_path("demo")
@@ -1467,7 +1420,7 @@ def test_preview_batch_lists_the_targets_and_totals_their_quotes_without_creatin
     second = _seed_second_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9], quote_amount=0.8)
 
-    from server.routers import reference_videos
+    from server.routers.generation import reference_videos
 
     project_path = reference_videos.get_project_manager().get_project_path("demo")
     script_path = project_path / "scripts" / "episode_1.json"
@@ -1652,7 +1605,7 @@ def test_generate_batch_regenerates_a_unit_whose_recorded_clip_is_gone(
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     pm: ProjectManager = router_mod.get_project_manager()
     script = pm.load_script("demo", "scripts/episode_1.json")
@@ -1677,7 +1630,7 @@ def test_generate_batch_creates_zero_tasks_when_one_artifact_state_is_unreadable
 
     from lib.artifacts.artifact_manifest import ArtifactBlocker, ArtifactStatus
     from lib.generation.generation_result import GenerationCandidate, GenerationTargetState
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
@@ -1727,7 +1680,7 @@ def test_generate_batch_reports_malformed_units_instead_of_shrinking_the_batch(
     """缺 id、重复 id、脏 duration 的 unit 都进结论：把它们丢出目标集合，健康的 unit 会独自计费。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1765,7 +1718,7 @@ def test_generate_batch_explicit_ids_ignore_unrelated_malformed_units(
     """点名重做的目标集合由调用方给定：剧本别处的坏条目不参与判定，不否决这次点名。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1791,7 +1744,7 @@ def test_generate_batch_reports_non_object_units_instead_of_dropping_them(
     """非对象条目同样成不了目标：它被记名报告，健康的 unit 不会独自入队计费。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1820,7 +1773,7 @@ def test_generate_batch_reports_a_non_scalar_unit_id(
     """unit_id 是对象/数组时在入队前拒收：它能混过字符串化进队列，执行期比对原值才找不到 unit。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1850,7 +1803,7 @@ def test_generate_batch_reports_a_duplicated_unit_id(
     """同一个 unit_id 出现两次时无从判定要做哪一条：整批拒收，不默认拿第一份去计费。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1896,7 +1849,7 @@ def test_generate_batch_reports_a_numeric_unit_id(
     """数字 unit_id 同样在入队前拒收：字符串化后执行期按原值比对找不到 unit。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1925,7 +1878,7 @@ def test_a_duplicate_marker_never_shadows_a_requested_id(
     """点名了一个剧本里没有的名字时，重复条目的诊断名不能与它撞上：两条结论各占一行。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1957,7 +1910,7 @@ def test_a_duplicate_marker_never_shadows_a_real_unit_id(
     """重复条目按 `id#序号` 记名，剧本里恰好有同名 unit 时另起一个名字。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -1988,7 +1941,7 @@ def test_generate_batch_refuses_a_path_like_unit_id_before_enqueue(
     """unit_id 带路径片段的条目在建任务之前拒收：交给 worker 拼路径时才拒，健康的兄弟已经在跑并计费。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -2016,7 +1969,7 @@ def test_generate_batch_reports_a_non_list_video_units_container(
     """video_units 不是数组时报成结构问题：遍历它会把请求打成 500，假值又会被当作空批次报成通过。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -2054,7 +2007,7 @@ def test_generate_batch_reports_a_falsy_video_units_container(
     """video_units 是假值（如 false）时同样报成结构问题，不被当作空批次报成通过。"""
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     _seed_unit(reference_videos_client)
     enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -2155,7 +2108,7 @@ def test_prompt_preview_requires_authentication(reference_videos_client: TestCli
 def test_prompt_preview_binds_only_available_audio_from_projected_voice_capabilities(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch, audio_exists: bool
 ):
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     use_reference_projection(
         monkeypatch,
@@ -2272,7 +2225,7 @@ def test_pending_authoring_reference_unit_blocks_preview_batch_and_single_until_
     """pending_authoring=True 的参考生视频单元（含非空规划正文）在预览、批量提交与单条生成均被阻断；
     仅改无关字段不解除，手动保存正文后清除标记并恢复合法生成。
     """
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     pm = router_mod.get_project_manager()
     script = pm.load_script("demo", "scripts/episode_1.json")
@@ -2294,17 +2247,6 @@ def test_pending_authoring_reference_unit_blocks_preview_batch_and_single_until_
     pm.save_script("demo", script, "scripts/episode_1.json")
 
     batch_enqueued = _patch_batch_admission(monkeypatch, durations=[4])
-    single_enqueued: list[dict[str, Any]] = []
-
-    class _RecordingQueue:
-        async def get_active_tasks_for_resources(self, **_kwargs):
-            return []
-
-        async def enqueue_task(self, **kwargs):
-            single_enqueued.append(kwargs)
-            return {"task_id": f"task-{len(single_enqueued)}", "deduped": False}
-
-    monkeypatch.setattr(router_mod, "get_generation_queue", lambda: _RecordingQueue())
 
     preview = reference_videos_client.post(f"{BATCH_ENDPOINT}/preview", json={})
     assert preview.status_code == 200, preview.text
@@ -2331,7 +2273,7 @@ def test_pending_authoring_reference_unit_blocks_preview_batch_and_single_until_
         json={},
     )
     assert single.status_code == 409, single.text
-    assert single_enqueued == []
+    assert _queued_tasks() == []
 
     unrelated = reference_videos_client.patch(
         "/api/v1/projects/demo/reference-videos/episodes/1/units/E1U1",
@@ -2363,5 +2305,6 @@ def test_pending_authoring_reference_unit_blocks_preview_batch_and_single_until_
         json={},
     )
     assert single_after.status_code == 202, single_after.text
-    assert len(single_enqueued) == 1
-    assert single_enqueued[0]["resource_id"] == "E1U1"
+    (task,) = _queued_tasks()
+    assert task["task_id"] == single_after.json()["task_id"]
+    assert task["resource_id"] == "E1U1"

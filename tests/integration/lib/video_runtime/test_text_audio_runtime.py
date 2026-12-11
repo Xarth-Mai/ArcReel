@@ -1,11 +1,9 @@
 """文本与音频统一运行时解析、装配与纯能力内核收口测试（Issue #4015）。"""
 
-from __future__ import annotations
-
 from dataclasses import fields
 from datetime import date
 
-import httpx
+import httpx2 as httpx
 import pytest
 from sqlalchemy import event, update
 
@@ -30,7 +28,6 @@ from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.video_runtime.audio import AudioRuntime, AudioTarget, assemble_audio
 from lib.video_runtime.text import TextRuntime, assemble_text
-from server.services.tasks import generation_context
 from tests.catalog_support import install_catalog, with_entry_changes
 from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http, only_request, request_json
@@ -345,7 +342,6 @@ class TestAudioRuntimeAndAssembly:
 
     async def test_custom_audio_fallback_discontinued_and_profile_preserve_voices(self, db_factory, monkeypatch):
         bind_session_factory(monkeypatch, db_factory)
-        generation_context.reset_backend_cache_for_tests()
         audio_model = next(mid for mid, info in catalog.list_models("dashscope").items() if info.media_type == "audio")
         pid = await _seed_custom_provider(
             db_factory,

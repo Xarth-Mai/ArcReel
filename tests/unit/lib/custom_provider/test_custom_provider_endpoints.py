@@ -1,7 +1,5 @@
 """ENDPOINT_REGISTRY 完整性与工具函数单测。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.custom_provider.endpoints import (
@@ -91,6 +89,7 @@ class TestRegistry:
             "xai-video",
             "dashscope-qwen-image",
             "dashscope-wan-image",
+            "dashscope-kling-image",
             "dashscope-qwen-image-edit",
             "dashscope-vidu-image",
             "dashscope-video",
@@ -98,6 +97,7 @@ class TestRegistry:
             "dashscope-reference-video",
             "dashscope-reference-voice-video",
             "dashscope-wan3-video",
+            "dashscope-happywan-video",
             "dashscope-pixverse-video",
             "minimax-image",
             "minimax-h3-image",
@@ -200,6 +200,7 @@ class TestRegistry:
             "dashscope-reference-video",
             "dashscope-reference-voice-video",
             "dashscope-wan3-video",
+            "dashscope-happywan-video",
             "dashscope-pixverse-video",
             "minimax-hailuo-v1",
             "minimax-hailuo-v1-fast",
@@ -230,6 +231,7 @@ class TestRegistry:
             "dashscope-reference-video",
             "dashscope-reference-voice-video",
             "dashscope-wan3-video",
+            "dashscope-happywan-video",
             "dashscope-pixverse-video",
             "minimax-hailuo-v1",
             "minimax-hailuo-v1-fast",
@@ -318,6 +320,7 @@ class TestRegistry:
             "dashscope-reference-video",
             "dashscope-reference-voice-video",
             "dashscope-wan3-video",
+            "dashscope-happywan-video",
             "minimax-h3",
             "vidu-video-q3-drama",
             "vidu-video-q4",
@@ -361,6 +364,7 @@ class TestRegistry:
             "gemini-image",
             "dashscope-qwen-image",
             "dashscope-wan-image",
+            "dashscope-kling-image",
             "dashscope-qwen-image-edit",
             "dashscope-vidu-image",
             "minimax-image",
@@ -400,6 +404,7 @@ class TestRegistry:
             "dashscope-reference-video",
             "dashscope-reference-voice-video",
             "dashscope-wan3-video",
+            "dashscope-happywan-video",
             "dashscope-pixverse-video",
             "minimax-hailuo-v1",
             "minimax-hailuo-v1-fast",
@@ -720,6 +725,7 @@ def test_image_endpoint_registry_entries():
         "gemini-image",
         "dashscope-qwen-image",
         "dashscope-wan-image",
+        "dashscope-kling-image",
         "dashscope-qwen-image-edit",
         "dashscope-vidu-image",
         "minimax-image",

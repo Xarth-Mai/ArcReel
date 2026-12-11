@@ -1,7 +1,5 @@
 """edit_images handler 的 ``ToolOutcome``。"""
 
-from __future__ import annotations
-
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -111,7 +109,9 @@ async def test_edit_images_active_asset_without_a_manifest_claim_is_not_enqueued
             return
 
     enqueue = AsyncMock(return_value=([], []))
-    monkeypatch.setattr("server.media_tools.image_edits.active_artifact_currency_resolver", lambda *_args: _Currency())
+    monkeypatch.setattr(
+        "server.services.media.image_edits.active_artifact_currency_resolver", lambda *_args: _Currency()
+    )
     use_fake_caps(fake_ctx)
 
     out = await run_declared_tool(
@@ -137,8 +137,11 @@ async def test_edit_images_one_manifest_fail_loud_error_does_not_abort_the_batch
     per-edit 循环必须单独捕获它，否则会逃出循环、被 handler 级 ``except`` 接住变成
     整批不可读的纯文本错误——张三之外，李四这条本可正常入队的编辑也一起丢了结论。
     """
-    from lib.artifacts.artifact_manifest import ArtifactManifestError
-    from server.services.tasks.image_edit_tasks import _ImageEditSource
+    from lib.artifacts.artifact_manifest import (
+        ArtifactComparison,
+        ArtifactManifestEntry,
+        ArtifactManifestError,
+    )
 
     project_path = fake_ctx.project_path
     (project_path / "characters").mkdir()
@@ -149,19 +152,22 @@ async def test_edit_images_one_manifest_fail_loud_error_does_not_abort_the_batch
     fake_ctx.pm.project_payload["characters"]["李四"]["character_sheet"] = "characters/lisi.png"
     fake_ctx.pm.project_payload["characters"]["李四"]["description"] = "配角"
 
-    def fake_resolve_source(*, project, project_path, resource_type, resource_id, script, artifact_episode, resolver):
-        if resource_id == "张三":
-            raise ArtifactManifestError("manifest sidecar unreadable")
-        return _ImageEditSource(resource_id=resource_id, artifact_path="characters/lisi.png", formal_claims=())
+    class Currency:
+        def resolve_usable_entry(self, key, *, artifact_path, require_current=False):
+            if artifact_path == "characters/zhangsan.png":
+                raise ArtifactManifestError("manifest sidecar unreadable")
+            return ArtifactManifestEntry(artifact_path=artifact_path, basis_digest="sha256:" + "a" * 64)
+
+        def artifact_content_digest(self, artifact_path):
+            return "sha256:" + "b" * 64
+
+        def compare_frozen_entry(self, key, entry):
+            return ArtifactComparison(status=ArtifactStatus.CURRENT, artifact_path=entry.artifact_path)
 
     use_fake_caps(fake_ctx)
     monkeypatch.setattr(
-        "server.media_tools.image_edits.active_artifact_currency_resolver",
-        lambda *_args: object(),
-    )
-    monkeypatch.setattr(
-        "server.media_tools.image_edits.resolve_usable_image_edit_source",
-        fake_resolve_source,
+        "server.services.media.image_edits.active_artifact_currency_resolver",
+        lambda *_args: Currency(),
     )
 
     out = await run_declared_tool(
@@ -375,7 +381,7 @@ async def test_edit_images_unexpected_exception(fake_ctx: ToolHarness) -> None:
 
 
 async def test_i2i_unavailable_problem_none_when_available() -> None:
-    from server.media_tools import image_edits as mod
+    from server.services.media import image_edits as mod
 
     resolver = fake_caps_resolver()
     assert await mod._i2i_unavailable_problem({}, config_resolver=resolver) is None
@@ -383,7 +389,7 @@ async def test_i2i_unavailable_problem_none_when_available() -> None:
 
 
 async def test_i2i_unavailable_problem_on_value_error() -> None:
-    from server.media_tools import image_edits as mod
+    from server.services.media import image_edits as mod
 
     resolver = fake_caps_resolver(image_backend_error=ValueError("未找到可用的 image 供应商"))
     problem = await mod._i2i_unavailable_problem({}, config_resolver=resolver)
@@ -393,7 +399,7 @@ async def test_i2i_unavailable_problem_on_value_error() -> None:
 
 async def test_i2i_unavailable_problem_model_not_in_catalog_guides_reselect() -> None:
     from lib.catalog.errors import ModelNotInCatalogError
-    from server.media_tools import image_edits as mod
+    from server.services.media import image_edits as mod
 
     resolver = fake_caps_resolver(
         image_backend_error=ModelNotInCatalogError(provider_id="ark", model_id="old-img", media_type="image")

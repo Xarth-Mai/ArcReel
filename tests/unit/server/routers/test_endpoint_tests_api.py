@@ -3,8 +3,6 @@
 三者共用保存接口那一个校验器，因此错误码集一致——本文件用同一份非法定义打四个入口来锁住这一点。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json
@@ -13,7 +11,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2 as httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -31,10 +29,10 @@ from lib.db import get_async_session
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import custom_endpoints
-from server.routers.endpoint_tests import _write_asset, get_config_resolver, get_trial_run_manager
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.providers import custom_endpoints
+from server.routers.providers.endpoint_tests import _write_asset, get_config_resolver, get_trial_run_manager
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition, image_bytes
 from tests.fakes import MP4_BYTES, PNG_BYTES, bind_session_factory, bounded_poll_clock
@@ -92,7 +90,7 @@ def endpoint_tests_app(file_db_engine, trial_runs: TrialRunManager, monkeypatch:
 
 
 @pytest.fixture
-def client(endpoint_tests_app: FastAPI) -> Generator[TestClient, None, None]:
+def client(endpoint_tests_app: FastAPI) -> Generator[TestClient]:
     with TestClient(endpoint_tests_app) as test_client:
         yield test_client
 

@@ -5,8 +5,6 @@ and that unit's formal narration-audio artifact.  Video
 generation does not read it: narration delivery never affects a video request.
 """
 
-from __future__ import annotations
-
 import unicodedata
 from collections.abc import Mapping
 from pathlib import Path

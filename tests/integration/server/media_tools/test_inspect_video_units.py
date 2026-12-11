@@ -1,7 +1,5 @@
 """inspect_video_units：经声明入口调用，断言结果信封里的结构化结果与联系表图片。"""
 
-from __future__ import annotations
-
 import io
 from pathlib import Path
 from typing import Any
@@ -12,7 +10,7 @@ from PIL import Image
 from lib.project.project_manager import ProjectManager
 from server.agent_toolset.envelope import ToolEnvelope, encode_outcome
 from server.agent_toolset.video_review import INSPECT_VIDEO_UNITS
-from server.media_tools.video_review import DEFAULT_UNITS_PER_PAGE, MAX_FRAMES_PER_CALL, MAX_UNITS_PER_PAGE
+from server.services.media.video_review import DEFAULT_UNITS_PER_PAGE, MAX_FRAMES_PER_CALL, MAX_UNITS_PER_PAGE
 from tests.factories import install_current_video, make_signal_clip, run_bundled_ffmpeg
 from tests.integration.server.agent_tool_support import ToolHarness, problem_of, run_declared_tool
 

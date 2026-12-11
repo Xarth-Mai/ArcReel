@@ -1,6 +1,4 @@
-"""OpenAIResponsesTextBackend 单元测试：经端点注册表构造，HTTP 层用 respx 替身。"""
-
-from __future__ import annotations
+"""OpenAIResponsesTextBackend 单元测试：经端点注册表构造，HTTP 层用 capture_http() 替身。"""
 
 import asyncio
 import base64
@@ -8,7 +6,7 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from openai import BadRequestError
 from pydantic import BaseModel
@@ -44,7 +42,7 @@ def _response(
     output_tokens: int = 20,
     incomplete_reason: str | None = None,
     error: str | None = None,
-) -> httpx.Response:
+) -> httpx2.Response:
     body: dict[str, Any] = {
         "id": "resp_1",
         "object": "response",
@@ -80,7 +78,7 @@ def _response(
 
 
 def _sse(*events):
-    return httpx.Response(
+    return httpx2.Response(
         200,
         headers={"content-type": "text/event-stream"},
         text="".join("data: " + json.dumps(event) + "\n\n" for event in events),
@@ -134,7 +132,7 @@ async def test_subscription_responses_keep_schema_and_skip_api_billing_headers(m
         return "subscription-token"
 
     def http_client():
-        return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
 
     def respond(request):
         assert str(request.url) == "https://api.openai.com/v1/responses"
@@ -185,7 +183,7 @@ async def test_rejected_text_format_falls_back_to_prompt_injection(error):
     with capture_http() as router:
         route = router.post(_RESPONSES_URL).mock(
             side_effect=[
-                httpx.Response(400, json={"error": error}),
+                httpx2.Response(400, json={"error": error}),
                 _response('{"title": "雪夜", "episode_count": 3}'),
             ]
         )
@@ -240,7 +238,7 @@ async def test_disconnected_json_keeps_reported_usage_once(cancel):
     billed = []
     read_pending = asyncio.Event()
 
-    class Body(httpx.AsyncByteStream):
+    class Body(httpx2.AsyncByteStream):
         async def __aiter__(self):
             yield _sse(
                 {
@@ -257,7 +255,7 @@ async def test_disconnected_json_keeps_reported_usage_once(cancel):
 
     with capture_http() as router:
         route = router.post(_RESPONSES_URL).mock(
-            return_value=httpx.Response(200, stream=Body(), headers={"content-type": "text/event-stream"})
+            return_value=httpx2.Response(200, stream=Body(), headers={"content-type": "text/event-stream"})
         )
         task = asyncio.create_task(
             _backend().generate(TextGenerationRequest(prompt="hi", response_schema={}, on_usage=billed.append))
@@ -360,7 +358,7 @@ async def test_rejected_reasoning_effort_with_schema_propagates_without_fallback
     from openai import APIStatusError
 
     with capture_http() as router:
-        route = router.post(_RESPONSES_URL).mock(return_value=httpx.Response(status, json=error_body))
+        route = router.post(_RESPONSES_URL).mock(return_value=httpx2.Response(status, json=error_body))
         with pytest.raises(APIStatusError) as exc_info:
             await _backend().generate(
                 TextGenerationRequest(prompt="hi", response_schema={"type": "object"}, reasoning_effort="max")
@@ -373,7 +371,7 @@ async def test_genuine_schema_rejection_with_reasoning_effort_still_falls_back()
     with capture_http() as router:
         route = router.post(_RESPONSES_URL).mock(
             side_effect=[
-                httpx.Response(400, json={"error": {"param": "text.format", "message": "json_schema unsupported"}}),
+                httpx2.Response(400, json={"error": {"param": "text.format", "message": "json_schema unsupported"}}),
                 _sse(
                     {"type": "response.output_text.delta", "delta": '{"ok": true}'},
                     {"type": "response.completed", "response": {"status": "completed", "output": [], "usage": None}},

@@ -8,55 +8,55 @@
         "name": "adapt-custom-endpoint",
         "description": "Write, validate, preview, test, or save an ArcReel endpoint for an image or video provider using JSON submission and polling.",
         "scope": "agent",
-        "path": "<repo-root>/agent_runtime_profile/.claude/skills/adapt-custom-endpoint/SKILL.md"
+        "path": "<repo-root>/agent_runtime_profile/.agents/skills/adapt-custom-endpoint/SKILL.md"
       },
       {
         "name": "edit-video",
         "description": "Review footage, edit an episode timeline, choose versions, mix music, undo timeline changes, render a final cut, or export a Jianying draft.",
         "scope": "agent",
-        "path": "<repo-root>/agent_runtime_profile/.claude/skills/edit-video/SKILL.md",
+        "path": "<repo-root>/agent_runtime_profile/.agents/skills/edit-video/SKILL.md",
         "icon": "scissors"
       },
       {
         "name": "generate-assets",
         "description": "Generate, review, edit, restore, and reuse character, location, prop, product, and character-variant asset sheets. Also manage the local shared asset library.",
         "scope": "agent",
-        "path": "<repo-root>/agent_runtime_profile/.claude/skills/generate-assets/SKILL.md",
+        "path": "<repo-root>/agent_runtime_profile/.agents/skills/generate-assets/SKILL.md",
         "icon": "users"
       },
       {
         "name": "generate-grid",
         "description": "Inspect, generate, redraw, restore, or split combined storyboard grids after explicit approval.",
         "scope": "agent",
-        "path": "<repo-root>/agent_runtime_profile/.claude/skills/generate-grid/SKILL.md",
+        "path": "<repo-root>/agent_runtime_profile/.agents/skills/generate-grid/SKILL.md",
         "icon": "grid-2x2"
       },
       {
         "name": "generate-narration-audio",
         "description": "Configure TTS, generate or restore narration, and create and adopt character voice samples in two steps.",
         "scope": "agent",
-        "path": "<repo-root>/agent_runtime_profile/.claude/skills/generate-narration-audio/SKILL.md",
+        "path": "<repo-root>/agent_runtime_profile/.agents/skills/generate-narration-audio/SKILL.md",
         "icon": "audio-lines"
       },
       {
         "name": "generate-storyboard",
         "description": "Create, preview, edit, or restore storyboard images and manage optional end frames. Use when storyboard images are missing or the user asks to inspect, draw, or revise them.",
         "scope": "agent",
-        "path": "<repo-root>/agent_runtime_profile/.claude/skills/generate-storyboard/SKILL.md",
+        "path": "<repo-root>/agent_runtime_profile/.agents/skills/generate-storyboard/SKILL.md",
         "icon": "images"
       },
       {
         "name": "generate-video",
         "description": "Generate, quote, regenerate, restore, or recover videos for shots or self-contained units. Use for video production, final prompt previews, cost checks, and failed video batches.",
         "scope": "agent",
-        "path": "<repo-root>/agent_runtime_profile/.claude/skills/generate-video/SKILL.md",
+        "path": "<repo-root>/agent_runtime_profile/.agents/skills/generate-video/SKILL.md",
         "icon": "film"
       },
       {
         "name": "video-workflow",
         "description": "Run ArcReel production end to end for drama, narration, and advertising. Use for creating or continuing projects, planning episodes, checking progress, and completing production. Use the dedicated skill for a standalone asset, storyboard, or editing task.",
         "scope": "agent",
-        "path": "<repo-root>/agent_runtime_profile/.claude/skills/video-workflow/SKILL.md",
+        "path": "<repo-root>/agent_runtime_profile/.agents/skills/video-workflow/SKILL.md",
         "icon": "clapperboard"
       }
     ]

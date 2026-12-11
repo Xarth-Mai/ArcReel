@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactStatus
 from lib.i18n import _ as i18n_message
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import generate
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.generation import generate
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import confirm_test_character_voice, use_generation_queue, use_project_manager
 

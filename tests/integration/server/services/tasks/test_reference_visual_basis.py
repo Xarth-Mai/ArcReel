@@ -1,7 +1,5 @@
 """Tests for reference_visual_basis."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
@@ -16,10 +14,7 @@ from tests.integration.server.services.tasks.reference_video_tasks_support impor
 
 
 def test_reference_visual_basis_hashes_only_audio_sent_for_the_unit(tmp_path: Path) -> None:
-    from server.services.tasks.reference_video_tasks import (
-        _reference_audio_bindings,
-        materialized_reference_video_visual_basis_digest,
-    )
+    from server.services.tasks.reference_video_tasks import materialized_reference_video_visual_basis_digest
 
     proj_dir = write_project(tmp_path)
     project, unit = load_project_and_unit(proj_dir, "E1U1")
@@ -61,7 +56,8 @@ def test_reference_visual_basis_hashes_only_audio_sent_for_the_unit(tmp_path: Pa
     rendered = render_video_unit_prompt(
         unit, project, VoiceRenderSettings.from_request_facts(request_facts, audio_ready=paths)
     )
-    speakers = [name for name, _ in _reference_audio_bindings(rendered, per_image=False)]
+    speakers = rendered.audio_speakers
+    assert speakers == ["张三"]
 
     def digest() -> str:
         return materialized_reference_video_visual_basis_digest(

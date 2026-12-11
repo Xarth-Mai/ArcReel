@@ -6,8 +6,6 @@
 领域行为在 handler 的 ``ToolOutcome`` 层测，这里的 fake handler 只用于观察 adapter 是否原样透传。
 """
 
-from __future__ import annotations
-
 import base64
 import json
 import shutil
@@ -18,7 +16,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from mcp import types
-from mcp.server import Server
 from PIL import Image
 
 from lib.artifacts.artifact_activation import register_current_artifact
@@ -66,33 +63,32 @@ from server.agent_toolset.toolset import (
     SESSION_DENIED_UNSCOPED_TOOL_IDS,
 )
 from server.agent_toolset.video_review import INSPECT_VIDEO_UNITS
-from server.remote_mcp import build_remote_mcp_server
+from server.mcp.remote_mcp import build_remote_mcp_server
+from server.services.media.batch_submission import GenerationBatchToolRequest, get_generation_batch
 from server.services.project.workflow_planner import WorkflowPlanner
-from server.session_mcp import (
-    _CURRENT_SESSION_GRANT,
-    _SESSION_ASYNC_TASK_NOTE,
-    SessionMCPTokenGrant,
-    build_session_mcp_server,
-)
-from server.tool_runtime import (
+from server.services.runtime import (
     CallerContext,
-    GenerationBatchToolRequest,
     ProjectScope,
     Services,
     ToolOutcome,
     ToolProblem,
     ToolRequest,
-    get_generation_batch,
 )
 from tests.factories import install_current_video, make_test_clip
+from tests.integration.server.agent_tool_support import session_mcp_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 _TOOLS_BY_POLICY = {
     UnscopedToolDeclaration: {
         "create_project",
+        "delete_user_memory",
         "list_global_assets",
         "list_projects",
+        "list_user_memory",
+        "read_user_memory",
+        "search_user_memory",
+        "write_user_memory",
     },
     Blocked: {
         "apply_global_assets",
@@ -101,6 +97,7 @@ _TOOLS_BY_POLICY = {
         "confirm_script_review",
         "delete_asset",
         "delete_project_file",
+        "delete_project_memory",
         "edit_images",
         "edit_source_text",
         "edit_timeline",
@@ -137,6 +134,7 @@ _TOOLS_BY_POLICY = {
         "split_grids",
         "upload_source",
         "upload_to_provider_asset_library",
+        "write_project_memory",
     },
     ReadCheck: {
         "get_asset_sheet_status",
@@ -154,15 +152,18 @@ _TOOLS_BY_POLICY = {
         "get_project_cost",
         "list_active_tasks",
         "list_project_files",
+        "list_project_memory",
         "list_trash_records",
         "merge_asset",
         "patch_episode_meta",
         "patch_project",
         "query_provider_assets",
         "read_project_file",
+        "read_project_memory",
         "release_provider_asset_link",
         "rename_asset",
         "retry_project_migration",
+        "search_project_memory",
     },
 }
 
@@ -208,40 +209,17 @@ def _answering[DeclarationT: ToolDeclaration[Any, Any]](
     return replace(declaration, handler=handler)
 
 
-def _grant(data_root: Path, *, user_id: str = "u1") -> SessionMCPTokenGrant:
-    return SessionMCPTokenGrant(
-        token_hash="test",
-        session_id="sess-test",
-        project_name="demo",
-        data_root=data_root,
-        user_id=user_id,
-        role="main",
-    )
-
-
-async def _call_server(
-    server: Server, name: str, arguments: dict[str, Any], *, grant: SessionMCPTokenGrant | None = None
-) -> types.CallToolResult:
-    """经 session MCP server 的请求入口调用，拿到的就是模型能看到的 content 与 isError。"""
-    token = _CURRENT_SESSION_GRANT.set(grant) if grant is not None else None
-    try:
-        request = types.CallToolRequest(params=types.CallToolRequestParams(name=name, arguments=arguments))
-        result = (await server.request_handlers[types.CallToolRequest](request)).root
-        assert isinstance(result, types.CallToolResult)
-        return result
-    finally:
-        if token is not None:
-            _CURRENT_SESSION_GRANT.reset(token)
-
-
 async def _call_embedded(
     declaration: AgentToolDeclaration, arguments: dict[str, Any], services: Services
 ) -> types.CallToolResult:
-    server = build_session_mcp_server(
+    async with session_mcp_client(
+        project_name="demo",
+        data_root=services.projects.data_root,
+        user_id="u1",
         declarations=[declaration],
-        services_factory=lambda _g: services,
-    )
-    return await _call_server(server, declaration.name, arguments, grant=_grant(services.projects.data_root))
+        services_factory=lambda _grant: services,
+    ) as client:
+        return await client.call_tool(declaration.name, arguments)
 
 
 async def _call_remote(
@@ -267,14 +245,8 @@ def _embedded_json(result: types.CallToolResult) -> Any:
 
 
 async def _embedded_listing(seeded_projects: ProjectManager) -> dict[str, types.Tool]:
-    server = build_session_mcp_server()
-    token = _CURRENT_SESSION_GRANT.set(_grant(seeded_projects.data_root))
-    try:
-        result = (
-            await server.request_handlers[types.ListToolsRequest](types.ListToolsRequest(method="tools/list"))
-        ).root
-    finally:
-        _CURRENT_SESSION_GRANT.reset(token)
+    async with session_mcp_client(project_name="demo", data_root=seeded_projects.data_root) as client:
+        result = await client.list_tools()
     assert isinstance(result, types.ListToolsResult)
     return {tool.name: tool for tool in result.tools}
 
@@ -299,26 +271,33 @@ async def test_both_host_listings_match_every_declaration(seeded_projects: Proje
             assert external.description == declaration.description, name
             continue
         local = embedded[name]
-        assert local.inputSchema == declaration.input_schema, name
-        assert "project" not in local.inputSchema["properties"], name
-        assert all(spec.get("description") for spec in local.inputSchema["properties"].values()), name
-        expected_local_desc = tool_description(declaration) + (
-            _SESSION_ASYNC_TASK_NOTE if isinstance(declaration, ToolDeclaration) and declaration.long_task else ""
-        )
-        assert local.description == expected_local_desc, name
+        assert local.input_schema == declaration.input_schema, name
+        assert "project" not in local.input_schema["properties"], name
+        assert all(spec.get("description") for spec in local.input_schema["properties"].values()), name
+        base_desc = tool_description(declaration)
+        if isinstance(declaration, ToolDeclaration) and declaration.long_task:
+            assert local.description is not None, name
+            assert local.description.startswith(base_desc), name
+            note = local.description[len(base_desc) :]
+            assert "generation_batch" in note, name
+            assert "逐产物就绪通知及批次终态" in note, name
+            assert "get_generation_batch" in note, name
+            assert "cancel_generation_batch" in note, name
+        else:
+            assert local.description == base_desc, name
         if isinstance(declaration, UnscopedToolDeclaration):
             assert name in _TOOLS_BY_POLICY[UnscopedToolDeclaration], name
-            assert external.inputSchema == local.inputSchema, name
+            assert external.input_schema == local.input_schema, name
             assert external.description == declaration.description, name
             assert MIGRATION_REFUSAL_NOTE not in declaration.description, name
             output_schema = None
         else:
             assert name in _TOOLS_BY_POLICY[type(declaration.migration)], name
-            assert external.inputSchema["properties"]["project"]["type"] == "string", name
-            assert external.inputSchema == {
-                **local.inputSchema,
-                "properties": {"project": PROJECT_PROPERTY, **local.inputSchema["properties"]},
-                "required": ["project", *local.inputSchema.get("required", [])],
+            assert external.input_schema["properties"]["project"]["type"] == "string", name
+            assert external.input_schema == {
+                **local.input_schema,
+                "properties": {"project": PROJECT_PROPERTY, **local.input_schema["properties"]},
+                "required": ["project", *local.input_schema.get("required", [])],
             }, name
             assert external.description == tool_description(declaration) + (
                 LONG_TASK_NOTE if declaration.long_task else ""
@@ -329,7 +308,7 @@ async def test_both_host_listings_match_every_declaration(seeded_projects: Proje
             output_schema = (
                 declaration.output_model.model_json_schema(mode="serialization") if declaration.output_model else None
             )
-        assert local.outputSchema == external.outputSchema == output_schema, name
+        assert local.output_schema == external.output_schema == output_schema, name
 
 
 async def test_problems_pass_through_both_hosts_unchanged(services: Services) -> None:
@@ -348,9 +327,9 @@ async def test_problems_pass_through_both_hosts_unchanged(services: Services) ->
             "params": {"ids": ["E1S01"]},
         }
     }
-    assert embedded.isError is True
-    assert remote.isError is True
-    assert _embedded_json(embedded) == remote.structuredContent == expected
+    assert embedded.is_error is True
+    assert remote.is_error is True
+    assert _embedded_json(embedded) == remote.structured_content == expected
     assert _texts(embedded) == _texts(remote)
 
 
@@ -359,18 +338,19 @@ async def test_invalid_arguments_are_rejected_as_the_same_invalid_request_by_bot
 ) -> None:
     declaration = GET_PROJECT_CONTENT
     arguments = {"unexpected": 1}
-    session_server = build_session_mcp_server(services_factory=lambda _g: services)
-
-    embedded = await _call_server(session_server, declaration.name, arguments, grant=_grant(seeded_projects.data_root))
+    async with session_mcp_client(
+        project_name="demo", data_root=seeded_projects.data_root, services_factory=lambda _grant: services
+    ) as client:
+        embedded = await client.call_tool(declaration.name, arguments)
     remote = await _call_remote(declaration, {"project": "demo", **arguments}, services)
 
-    assert embedded.isError is True
-    assert remote.isError is True
-    assert _embedded_json(embedded) == remote.structuredContent
+    assert embedded.is_error is True
+    assert remote.is_error is True
+    assert _embedded_json(embedded) == remote.structured_content
     assert _texts(embedded) == _texts(remote)
-    assert remote.structuredContent is not None
-    assert remote.structuredContent["problem"]["code"] == "invalid_request"
-    assert remote.structuredContent["problem"]["params"]["errors"][0]["loc"] == ["unexpected"]
+    assert remote.structured_content is not None
+    assert remote.structured_content["problem"]["code"] == "invalid_request"
+    assert remote.structured_content["problem"]["params"]["errors"][0]["loc"] == ["unexpected"]
 
 
 async def test_a_blocked_declaration_refuses_a_migration_failed_project_at_both_entries(
@@ -389,11 +369,11 @@ async def test_a_blocked_declaration_refuses_a_migration_failed_project_at_both_
     remote = await _call_remote(blocked, {"project": "demo", "episode_id": 1}, services)
 
     assert calls == []
-    assert embedded.isError is remote.isError is True
-    assert _embedded_json(embedded) == remote.structuredContent
+    assert embedded.is_error is remote.is_error is True
+    assert _embedded_json(embedded) == remote.structured_content
     assert _texts(embedded) == _texts(remote)
-    assert remote.structuredContent is not None
-    problem = remote.structuredContent["problem"]
+    assert remote.structured_content is not None
+    problem = remote.structured_content["problem"]
     assert problem["code"] == MIGRATION_FAILURE_CODE
     assert problem["action"] == RETRY_MIGRATION_ACTION
     assert problem["params"]["schema_version"] == CURRENT_PROJECT_SCHEMA_VERSION
@@ -414,7 +394,7 @@ async def test_unblocked_declarations_reach_the_handler_on_a_migration_failed_pr
     embedded = await _call_embedded(answering, {}, services)
     remote = await _call_remote(answering, {"project": "demo"}, services)
 
-    assert _embedded_json(embedded) == remote.structuredContent == {declaration.domain_key: {"answered": True}}
+    assert _embedded_json(embedded) == remote.structured_content == {declaration.domain_key: {"answered": True}}
 
 
 async def test_episode_script_reader_reports_the_same_migration_problem_in_both_hosts(
@@ -430,12 +410,12 @@ async def test_episode_script_reader_reports_the_same_migration_problem_in_both_
     embedded = await _call_embedded(declaration, {"script": "episode_1.json"}, services)
     remote = await _call_remote(declaration, {"project": "demo", "script": "episode_1.json"}, services)
 
-    assert embedded.isError is True
-    assert remote.isError is True
-    assert _embedded_json(embedded) == remote.structuredContent
+    assert embedded.is_error is True
+    assert remote.is_error is True
+    assert _embedded_json(embedded) == remote.structured_content
     assert _texts(embedded) == _texts(remote)
-    assert remote.structuredContent is not None
-    problem = remote.structuredContent["problem"]
+    assert remote.structured_content is not None
+    problem = remote.structured_content["problem"]
     assert problem["code"] == MIGRATION_FAILURE_CODE
     assert problem["action"] == RETRY_MIGRATION_ACTION
     assert problem["params"]["schema_version"] == CURRENT_PROJECT_SCHEMA_VERSION
@@ -457,11 +437,11 @@ async def test_patch_episode_script_reports_a_missing_script_as_script_not_found
         _twin_services(seeded_projects, tmp_path),
     )
 
-    assert embedded.isError is True
-    assert remote.isError is True
-    assert _embedded_json(embedded) == remote.structuredContent
-    assert remote.structuredContent is not None
-    assert remote.structuredContent["problem"]["code"] == "script_not_found"
+    assert embedded.is_error is True
+    assert remote.is_error is True
+    assert _embedded_json(embedded) == remote.structured_content
+    assert remote.structured_content is not None
+    assert remote.structured_content["problem"]["code"] == "script_not_found"
 
 
 def _twin_services(seeded_projects: ProjectManager, tmp_path: Path) -> Services:
@@ -491,9 +471,9 @@ async def test_plan_patch_returns_the_same_revision_and_issues_in_both_hosts(
     embedded = await _call_embedded(PATCH_SCRIPT_PLAN, arguments, services)
     remote = await _call_remote(PATCH_SCRIPT_PLAN, {"project": "demo", **arguments}, twin)
 
-    assert not embedded.isError
-    assert not remote.isError
-    assert _embedded_json(embedded) == remote.structuredContent
+    assert not embedded.is_error
+    assert not remote.is_error
+    assert _embedded_json(embedded) == remote.structured_content
     result = _embedded_json(embedded)["script_plan_patch"]
     assert result["revision"] != arguments["base_revision"]
     assert any(issue["code"] == "empty_script_plan" for issue in result["blocking_issues"])
@@ -503,11 +483,11 @@ async def test_list_projects_is_denied_in_session_mcp_and_allowed_in_remote(serv
     embedded = await _call_embedded(LIST_PROJECTS, {}, services)
     remote = await _call_remote(LIST_PROJECTS, {}, services)
 
-    assert embedded.isError is True
+    assert embedded.is_error is True
     assert _embedded_json(embedded)["problem"]["code"] == "tool_not_allowed_in_session"
-    assert remote.isError is False
-    assert remote.structuredContent is not None
-    assert [project["name"] for project in remote.structuredContent["projects"]] == ["demo"]
+    assert remote.is_error is False
+    assert remote.structured_content is not None
+    assert [project["name"] for project in remote.structured_content["projects"]] == ["demo"]
 
 
 async def test_contact_sheets_reach_both_hosts_as_the_same_image_blocks(
@@ -529,16 +509,16 @@ async def test_contact_sheets_reach_both_hosts_as_the_same_image_blocks(
     embedded = await _call_embedded(INSPECT_VIDEO_UNITS, arguments, services)
     remote = await _call_remote(INSPECT_VIDEO_UNITS, {"project": "demo", **arguments}, services)
 
-    assert embedded.isError is remote.isError is False
-    assert _embedded_json(embedded) == remote.structuredContent
+    assert embedded.is_error is remote.is_error is False
+    assert _embedded_json(embedded) == remote.structured_content
     assert _texts(embedded) == _texts(remote)
     embedded_images = [block for block in embedded.content if isinstance(block, types.ImageContent)]
     remote_images = [block for block in remote.content if isinstance(block, types.ImageContent)]
     assert len(embedded_images) == 1
-    assert [(image.mimeType, image.data) for image in embedded_images] == [
-        (image.mimeType, image.data) for image in remote_images
+    assert [(image.mime_type, image.data) for image in embedded_images] == [
+        (image.mime_type, image.data) for image in remote_images
     ]
-    assert embedded_images[0].mimeType == "image/jpeg"
+    assert embedded_images[0].mime_type == "image/jpeg"
     assert base64.b64decode(embedded_images[0].data).startswith(b"\xff\xd8")
     assert isinstance(embedded.content[-1], types.ImageContent)
 
@@ -556,13 +536,13 @@ async def test_inspected_images_reach_both_hosts_as_the_same_image_blocks(
     embedded = await _call_embedded(INSPECT_IMAGES, arguments, services)
     remote = await _call_remote(INSPECT_IMAGES, {"project": "demo", **arguments}, services)
 
-    assert embedded.isError is remote.isError is False
-    assert _embedded_json(embedded) == remote.structuredContent
+    assert embedded.is_error is remote.is_error is False
+    assert _embedded_json(embedded) == remote.structured_content
     embedded_images = [block for block in embedded.content if isinstance(block, types.ImageContent)]
     remote_images = [block for block in remote.content if isinstance(block, types.ImageContent)]
     assert len(embedded_images) == 1
-    assert [(image.mimeType, image.data) for image in embedded_images] == [
-        (image.mimeType, image.data) for image in remote_images
+    assert [(image.mime_type, image.data) for image in embedded_images] == [
+        (image.mime_type, image.data) for image in remote_images
     ]
     assert base64.b64decode(embedded_images[0].data).startswith(b"\xff\xd8")
     assert isinstance(embedded.content[-1], types.ImageContent)
@@ -579,7 +559,7 @@ async def test_a_summary_precedes_the_structured_json_in_both_hosts(services: Se
     remote = await _call_remote(summarized, {"project": "demo"}, services)
 
     assert _texts(embedded) == _texts(remote) == ["已读取《Demo》", '{"project_content": {"title": "Demo"}}']
-    assert remote.structuredContent == {"project_content": {"title": "Demo"}}
+    assert remote.structured_content == {"project_content": {"title": "Demo"}}
 
 
 async def test_remote_missing_project_returns_invalid_project_before_the_handler(services: Services) -> None:
@@ -589,9 +569,9 @@ async def test_remote_missing_project_returns_invalid_project_before_the_handler
     result = await _call_remote(answering, {}, services)
 
     assert calls == []
-    assert result.isError is True
-    assert result.structuredContent is not None
-    assert result.structuredContent["problem"]["code"] == "invalid_project"
+    assert result.is_error is True
+    assert result.structured_content is not None
+    assert result.structured_content["problem"]["code"] == "invalid_project"
 
 
 async def test_embedded_terminal_generation_result_has_the_shape_remote_polling_reads_at_the_terminal_state(
@@ -620,8 +600,8 @@ async def test_embedded_terminal_generation_result_has_the_shape_remote_polling_
         declaration, projects=seeded_projects, services=services, caller=lambda: remote_caller
     ).run({"project": "demo", **arguments})
     assert isinstance(remote, types.CallToolResult)
-    assert remote.structuredContent is not None
-    handle = remote.structuredContent["generation_batch"]
+    assert remote.structured_content is not None
+    handle = remote.structured_content["generation_batch"]
     polled = await get_generation_batch(
         ToolRequest(GenerationBatchToolRequest(batch_id=handle["batch_id"])),
         _scope(seeded_projects),
@@ -632,8 +612,8 @@ async def test_embedded_terminal_generation_result_has_the_shape_remote_polling_
     assert embedded_outcome.value is not None
     terminal = json_value(embedded_outcome.value)
     assert {"generation_result", "batch_id"} <= set(terminal)
-    assert remote.isError is False
-    assert set(remote.structuredContent) == {"generation_batch"}
+    assert remote.is_error is False
+    assert set(remote.structured_content) == {"generation_batch"}
     assert polled.value is not None
     assert polled.value.done is True
     assert polled.value.generation_result is not None
@@ -665,11 +645,11 @@ async def test_grid_list_only_preview_is_the_same_json_in_both_hosts(
     embedded = await _call_embedded(GENERATE_GRID, arguments, services)
     remote = await _call_remote(GENERATE_GRID, {"project": "demo", **arguments}, services)
 
-    assert embedded.isError is remote.isError is False
-    assert remote.structuredContent is not None
-    assert set(remote.structuredContent) == {GENERATE_GRID.name}
-    assert "E1S01..E1S04" in remote.structuredContent[GENERATE_GRID.name]
-    assert _embedded_json(embedded) == remote.structuredContent
+    assert embedded.is_error is remote.is_error is False
+    assert remote.structured_content is not None
+    assert set(remote.structured_content) == {GENERATE_GRID.name}
+    assert "E1S01..E1S04" in remote.structured_content[GENERATE_GRID.name]
+    assert _embedded_json(embedded) == remote.structured_content
     assert _texts(embedded) == _texts(remote)
 
 
@@ -701,11 +681,11 @@ async def test_a_text_generation_dry_run_returns_the_same_prompt_in_both_hosts(
     embedded = await _call_embedded(GENERATE_EPISODE_SCRIPT, arguments, services)
     remote = await _call_remote(GENERATE_EPISODE_SCRIPT, {"project": "demo", **arguments}, twin)
 
-    assert embedded.isError is remote.isError is False
-    assert remote.structuredContent is not None
-    assert set(remote.structuredContent) == {"text_generation"}
-    assert "DRY RUN" in remote.structuredContent["text_generation"]["message"]
-    assert _embedded_json(embedded) == remote.structuredContent
+    assert embedded.is_error is remote.is_error is False
+    assert remote.structured_content is not None
+    assert set(remote.structured_content) == {"text_generation"}
+    assert "DRY RUN" in remote.structured_content["text_generation"]["message"]
+    assert _embedded_json(embedded) == remote.structured_content
     assert _texts(embedded) == _texts(remote)
 
 
@@ -724,12 +704,12 @@ async def test_script_plan_source_contract_in_both_hosts(
         args["source"] = source
     embedded = await _call_embedded(GENERATE_SCRIPT_PLAN, args, services)
     remote = await _call_remote(GENERATE_SCRIPT_PLAN, {"project": "demo", **args}, services)
-    assert _embedded_json(embedded) == remote.structuredContent
-    assert embedded.isError is remote.isError is (source == "source/custom.txt")
-    if embedded.isError:
-        assert "本集规范集原文路径" in remote.structuredContent["problem"]["detail"]
+    assert _embedded_json(embedded) == remote.structured_content
+    assert embedded.is_error is remote.is_error is (source == "source/custom.txt")
+    if embedded.is_error:
+        assert "本集规范集原文路径" in remote.structured_content["problem"]["detail"]
     else:
-        assert "第一集原文" in remote.structuredContent["text_generation"]["message"]
+        assert "第一集原文" in remote.structured_content["text_generation"]["message"]
 
 
 @pytest.fixture
@@ -786,7 +766,7 @@ async def test_reference_prompt_preview_reaches_both_hosts(
     reference_preview_project,
     services,
     set_video_request_facts,
-    respx_mock,
+    http_mock,
     unit_id,
     unavailable,
 ):
@@ -819,8 +799,8 @@ async def test_reference_prompt_preview_reaches_both_hosts(
     embedded = await _call_embedded(GET_PROMPT_PREVIEW, arguments, services)
     remote = await _call_remote(GET_PROMPT_PREVIEW, {"project": "demo", **arguments}, services)
     payload = _embedded_json(embedded)
-    assert payload == remote.structuredContent
-    assert embedded.isError is remote.isError is (unavailable == "item_not_found")
+    assert payload == remote.structured_content
+    assert embedded.is_error is remote.is_error is (unavailable == "item_not_found")
     if unavailable == "item_not_found":
         assert payload["problem"]["code"] == unavailable
     else:
@@ -862,4 +842,4 @@ async def test_reference_prompt_preview_reaches_both_hosts(
             assert video["text"] == shared["text"]
             assert [warning["key"] for warning in video["warnings"]] == shared["warnings"]
     assert await asyncio.to_thread(snapshot) == before
-    assert not respx_mock.calls
+    assert not http_mock.calls

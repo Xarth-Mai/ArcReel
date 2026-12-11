@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 import base64
 import hashlib
@@ -7,12 +5,12 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2 as httpx
 import jwt
 import pytest
-import respx
 
 from lib.infra.chatgpt_subscription import API_BASE_URL, SubscriptionError, SubscriptionSession
+from tests.http_capture import HttpMockRouter
 
 ISSUER = "https://auth.openai.com"
 TOKEN_URL = f"{ISSUER}/api/accounts/oauth/token"
@@ -24,7 +22,7 @@ SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use
 
 
 @pytest.fixture
-def openai(respx_mock: respx.MockRouter):
+def openai(http_mock: HttpMockRouter):
     key = {
         "kty": "RSA",
         "kid": "test-signing-key",
@@ -45,14 +43,14 @@ def openai(respx_mock: respx.MockRouter):
         "tV8RhZBGDABm-BBK21omANH2T9XryQYJ5hdy-gyX-gDzLk9wXjy2h9K8zp-"
         "QJA1kvZgQdFfkMhUQTSyDkSj6fq6k1GFv56eXpe0qjw3Exw"
     )
-    respx_mock.get(DISCOVERY_URL).respond(
+    http_mock.get(DISCOVERY_URL).respond(
         json={"issuer": ISSUER, "jwks_uri": JWKS_URL, "revocation_endpoint": REVOKE_URL}
     )
-    respx_mock.get(JWKS_URL).respond(json={"keys": [key]})
+    http_mock.get(JWKS_URL).respond(json={"keys": [key]})
     return jwt.algorithms.RSAAlgorithm.from_jwk({**key, "d": private_exponent})
 
 
-def test_oauth_transfer_uses_pkce_and_keeps_vm_host_identity(tmp_path: Path, openai, respx_mock: respx.MockRouter):
+def test_oauth_transfer_uses_pkce_and_keeps_vm_host_identity(tmp_path: Path, openai, http_mock: HttpMockRouter):
     local = SubscriptionSession(tmp_path / "local", PROXY_URL)
     remote = SubscriptionSession(tmp_path / "remote", PROXY_URL)
     auth = local.begin_authorization(8123)
@@ -76,7 +74,7 @@ def test_oauth_transfer_uses_pkce_and_keeps_vm_host_identity(tmp_path: Path, ope
         algorithm="RS256",
         headers={"kid": "test-signing-key"},
     )
-    exchange = respx_mock.post(TOKEN_URL).respond(
+    exchange = http_mock.post(TOKEN_URL).respond(
         json={
             "access_token": "initial-access-token",
             "refresh_token": "initial-refresh-token",
@@ -110,9 +108,7 @@ def test_oauth_transfer_uses_pkce_and_keeps_vm_host_identity(tmp_path: Path, ope
 
 
 @pytest.mark.asyncio
-async def test_concurrent_refresh_rotates_once_and_logout_keeps_registration(
-    tmp_path: Path, respx_mock: respx.MockRouter
-):
+async def test_concurrent_refresh_rotates_once_and_logout_keeps_registration(tmp_path: Path, http_mock: HttpMockRouter):
     state = tmp_path / "private"
     state.mkdir(mode=0o700)
     profile = state / "session.json"
@@ -122,7 +118,7 @@ async def test_concurrent_refresh_rotates_once_and_logout_keeps_registration(
     profile.chmod(0o600)
     session = SubscriptionSession(state, PROXY_URL)
     independent = SubscriptionSession(state, PROXY_URL)
-    refresh = respx_mock.post(TOKEN_URL).respond(
+    refresh = http_mock.post(TOKEN_URL).respond(
         json={
             "access_token": "renewed-access",
             "refresh_token": "replacement-refresh",
@@ -139,7 +135,7 @@ async def test_concurrent_refresh_rotates_once_and_logout_keeps_registration(
         "resource": [API_BASE_URL],
         "refresh_token": ["previous-refresh"],
     }
-    model_catalog = respx_mock.get(f"{API_BASE_URL}/models").respond(
+    model_catalog = http_mock.get(f"{API_BASE_URL}/models").respond(
         json={
             "models": [
                 {"slug": "available-model", "display_name": "Available Model", "visibility": "list"},
@@ -150,8 +146,8 @@ async def test_concurrent_refresh_rotates_once_and_logout_keeps_registration(
     assert await independent.list_models() == ({"slug": "available-model", "display_name": "Available Model"},)
     assert model_catalog.calls.last.request.headers["Authorization"] == "Bearer renewed-access"
 
-    respx_mock.get(DISCOVERY_URL).respond(json={"issuer": ISSUER, "revocation_endpoint": REVOKE_URL})
-    revocation = respx_mock.post(REVOKE_URL).respond(200)
+    http_mock.get(DISCOVERY_URL).respond(json={"issuer": ISSUER, "revocation_endpoint": REVOKE_URL})
+    revocation = http_mock.post(REVOKE_URL).respond(200)
     assert await session.logout()
     assert parse_qs(revocation.calls.last.request.content.decode())["token"] == ["replacement-refresh"]
     assert not (await independent.status())["connected"]

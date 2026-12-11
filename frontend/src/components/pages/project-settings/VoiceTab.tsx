@@ -3,10 +3,10 @@ import { useTranslation } from "react-i18next";
 
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { ProviderModelSelect } from "@/components/shared/ProviderModelSelect";
-import type { ModelLifecycleNotices } from "@/components/shared/ModelLifecycleNotice";
-import { NarrationDeliveryFields } from "@/components/shared/NarrationDeliveryFields";
-import type { NarrationDeliveryValue } from "@/components/shared/narration-delivery";
+import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
+import type { ModelLifecycleNotices } from "@/components/shared/model-config/ModelLifecycleNotice";
+import { NarrationDeliveryFields } from "@/components/shared/model-config/NarrationDeliveryFields";
+import type { NarrationDeliveryValue } from "@/components/shared/model-config/narration-delivery";
 import type { CharacterVoiceBinding, NarrationDefaultsResponse } from "@/types";
 import type { GenerationRoute } from "@/utils/generation-mode";
 

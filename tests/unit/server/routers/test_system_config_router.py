@@ -5,14 +5,12 @@ Uses an in-memory SQLite database and dependency overrides to test
 GET/PATCH /api/v1/system/config without real providers.
 """
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from httpx import ASGITransport, AsyncClient
+from httpx2 import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.catalog import query as catalog
@@ -21,10 +19,10 @@ from lib.config.service import ConfigService, ProviderStatus
 from lib.db import get_async_session
 from lib.db.base import Base
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
-from server.auth import CurrentUserInfo, get_current_user
-from server.dependencies import get_config_service
-from server.error_handlers import register_error_handlers
-from server.routers import system_config as system_config_router
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.dependencies import get_config_service
+from server.http.error_handlers import register_error_handlers
+from server.routers.system import system_config as system_config_router
 from tests.auth_deps import AUTH_DEPENDENCIES
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -152,13 +150,7 @@ class TestGetSystemConfig:
             "default_text_backend",
             "video_generate_audio",
             "video_poll_timeout_seconds",
-            "anthropic_api_key",
-            "anthropic_base_url",
-            "anthropic_model",
-            "anthropic_default_haiku_model",
-            "anthropic_default_opus_model",
-            "anthropic_default_sonnet_model",
-            "claude_code_subagent_model",
+            "agent_configured",
             "agent_session_cleanup_delay_seconds",
             "agent_max_concurrent_sessions",
             "text_backend_simple",
@@ -213,29 +205,24 @@ class TestGetSystemConfig:
         assert "gemini-vertex/veo-3.1-generate-001" in options["video_backends"]
         assert "ark/doubao-seedance-2-0-260128" in options["video_backends"]
 
-    def test_anthropic_key_masked(self):
+    def test_stored_legacy_anthropic_key_is_not_exposed(self):
         mock_svc = _make_mock_svc(settings={"anthropic_api_key": "sk-ant-test-secret-123456"})
         with TestClient(_make_app_with_mock(mock_svc)) as client:
             res = client.get("/api/v1/system/config")
-        ak = res.json()["settings"]["anthropic_api_key"]
-        assert ak["is_set"] is True
-        assert ak["masked"] is not None
-        assert "sk-a" in ak["masked"]
-        assert "test-secret-123456" not in ak["masked"]
+        assert "anthropic_api_key" not in res.json()["settings"]
+        assert "test-secret-123456" not in res.text
 
-    def test_anthropic_key_unset(self):
+    def test_agent_not_configured_without_provider_or_direct_connection(self):
         mock_svc = _make_mock_svc()
         with TestClient(_make_app_with_mock(mock_svc)) as client:
             res = client.get("/api/v1/system/config")
-        ak = res.json()["settings"]["anthropic_api_key"]
-        assert ak["is_set"] is False
-        assert ak["masked"] is None
+        assert res.json()["settings"]["agent_configured"] is False
 
     async def test_active_subscription_connection_marks_agent_configured(self, db_factory):
         async with db_factory() as session:
             repo = AgentConnectionRepository(session)
             conn = await repo.create(
-                display_name="Subscription", auth_mode="subscription", billing_mode="subscription", protocol=None
+                display_name="Subscription", engine_kind="codex", auth_mode="oauth", billing_mode="subscription"
             )
             await repo.set_active(conn.id)
             await session.commit()
@@ -245,9 +232,7 @@ class TestGetSystemConfig:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             res = await client.get("/api/v1/system/config")
         assert res.status_code == 200
-        ak = res.json()["settings"]["anthropic_api_key"]
-        assert ak["is_set"] is True
-        assert ak["masked"] is None
+        assert res.json()["settings"]["agent_configured"] is True
 
     def test_settings_reflect_stored_values(self):
         mock_svc = _make_mock_svc(
@@ -262,7 +247,7 @@ class TestGetSystemConfig:
         settings = res.json()["settings"]
         assert settings["default_video_backend"] == "gemini-vertex/veo-3.1-fast-generate-001"
         assert settings["video_generate_audio"] is True
-        assert settings["anthropic_base_url"] == "https://proxy.example.com"
+        assert "anthropic_base_url" not in settings
 
     def test_options_include_audio_backends(self):
         mock_svc = _make_mock_svc(ready_providers=["dashscope"])
@@ -399,38 +384,23 @@ class TestPatchSystemConfig:
             )
         assert res.status_code == 400
 
-    def test_patch_sets_anthropic_key(self):
-        mock_svc = _make_mock_svc()
+    @pytest.mark.parametrize(
+        ("key", "attempted"),
+        [
+            ("anthropic_api_key", "sk-ant-new-key-12345678"),
+            ("anthropic_api_key", ""),
+            ("anthropic_base_url", "https://proxy.example.com/v1"),
+            ("anthropic_model", "claude-sonnet-4-20250514"),
+            ("claude_code_subagent_model", "claude-haiku-4-20250514"),
+        ],
+    )
+    def test_patch_leaves_legacy_agent_settings_untouched(self, key, attempted):
+        mock_svc = _make_mock_svc(settings={key: "stored"})
         with TestClient(self._make_patch_app(mock_svc)) as client:
-            res = client.patch(
-                "/api/v1/system/config",
-                json={"anthropic_api_key": "sk-ant-new-key-12345678"},
-            )
+            res = client.patch("/api/v1/system/config", json={key: attempted})
         assert res.status_code == 200
-        ak = res.json()["settings"]["anthropic_api_key"]
-        assert ak["is_set"] is True
-
-    def test_patch_clears_anthropic_key(self):
-        mock_svc = _make_mock_svc(settings={"anthropic_api_key": "sk-ant-old"})
-        with TestClient(self._make_patch_app(mock_svc)) as client:
-            res = client.patch(
-                "/api/v1/system/config",
-                json={"anthropic_api_key": ""},
-            )
-        assert res.status_code == 200
-        ak = res.json()["settings"]["anthropic_api_key"]
-        assert ak["is_set"] is False
-
-    def test_patch_sets_anthropic_base_url(self):
-        mock_svc = _make_mock_svc()
-        with TestClient(self._make_patch_app(mock_svc)) as client:
-            res = client.patch(
-                "/api/v1/system/config",
-                json={"anthropic_base_url": "https://proxy.example.com/v1"},
-            )
-        assert res.status_code == 200
-        settings = res.json()["settings"]
-        assert settings["anthropic_base_url"] == "https://proxy.example.com/v1"
+        assert key not in res.json()["settings"]
+        assert all(call.args[0] != key for call in mock_svc.set_setting.await_args_list)
 
     def test_patch_sets_audio_toggle(self):
         mock_svc = _make_mock_svc()
@@ -454,21 +424,6 @@ class TestPatchSystemConfig:
         with TestClient(self._make_patch_app(mock_svc)) as client:
             res = client.patch("/api/v1/system/config", json={"video_poll_timeout_seconds": 59})
         assert res.status_code == 422
-
-    def test_patch_sets_model_fields(self):
-        mock_svc = _make_mock_svc()
-        with TestClient(self._make_patch_app(mock_svc)) as client:
-            res = client.patch(
-                "/api/v1/system/config",
-                json={
-                    "anthropic_model": "claude-sonnet-4-20250514",
-                    "claude_code_subagent_model": "claude-haiku-4-20250514",
-                },
-            )
-        assert res.status_code == 200
-        settings = res.json()["settings"]
-        assert settings["anthropic_model"] == "claude-sonnet-4-20250514"
-        assert settings["claude_code_subagent_model"] == "claude-haiku-4-20250514"
 
     def test_patch_sets_audio_backend_and_voice(self):
         mock_svc = _make_mock_svc()

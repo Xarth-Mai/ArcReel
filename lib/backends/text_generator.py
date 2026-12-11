@@ -4,8 +4,6 @@
 调用方无需关心记账细节。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from dataclasses import replace

@@ -1,7 +1,5 @@
 """文本目标的配置读取、纯能力内核快照与通道装配（ADR 0049、0104）。"""
 
-from __future__ import annotations
-
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Generator, Mapping
@@ -71,7 +69,8 @@ CHATGPT_SUBSCRIPTION_PROVIDER = "chatgpt-subscription"
 
 async def list_available_subscription_models() -> tuple[SubscriptionModel, ...]:
     try:
-        return await SubscriptionSession.from_environment().list_models()
+        session = await asyncio.to_thread(SubscriptionSession.from_environment)
+        return await session.list_models()
     except SubscriptionError:
         return ()
 
@@ -294,7 +293,7 @@ async def run_text_model_test(
 
 
 async def _subscription_text_spec(selected: ProviderModel) -> SubscriptionTextSpec:
-    session = SubscriptionSession.from_environment()
+    session = await asyncio.to_thread(SubscriptionSession.from_environment)
     models = await session.list_models()
     if not any(model["slug"] == selected.model_id for model in models):
         raise SubscriptionError("The selected model is unavailable for the connected ChatGPT account")
@@ -422,12 +421,13 @@ class SubscriptionTextBackend:
         return {TextCapability.TEXT_GENERATION, TextCapability.STRUCTURED_OUTPUT, TextCapability.VISION}
 
     async def generate(self, request: TextGenerationRequest) -> TextGenerationResult:
+        http_client = await asyncio.to_thread(self.session.http_client)
         async with AsyncOpenAI(
             api_key=self.session.access_token,
             base_url="https://api.openai.com/v1",
             default_headers=cast(Mapping[str, str], {"OpenAI-Organization": Omit(), "OpenAI-Project": Omit()}),
             max_retries=0,
-            http_client=self.session.http_client(),
+            http_client=http_client,
         ) as client:
             backend = OpenAIResponsesTextBackend(
                 client=client, model=self.model, provider_name=self.name, send_max_output_tokens=False

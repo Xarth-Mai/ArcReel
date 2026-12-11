@@ -40,7 +40,7 @@ class ContextBuilder:
         script: dict[str, Any],
         *,
         source: EpisodePlanSource | None = None,
-    ) -> "ContextBuilder":
+    ) -> ContextBuilder:
         source = source if source is not None else read_episode_plan_source(project_path, project, episode)
         if source.problem:
             raise source.problem

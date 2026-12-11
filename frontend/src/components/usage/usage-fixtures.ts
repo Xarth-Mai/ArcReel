@@ -1,6 +1,5 @@
 import type {
   UsageAgentSession,
-  UsageAgentSessionRecord,
   UsageDailyBucket,
   UsageRecord,
   UsageRecordDetail,
@@ -130,28 +129,6 @@ export function makeUsageAgentSession(overrides: Partial<UsageAgentSession> = {}
     unpriced_calls: 0,
     first_started_at: "2026-03-15T08:00:00+00:00",
     last_started_at: "2026-03-15T09:00:00+00:00",
-    ...overrides,
-  };
-}
-
-export function makeUsageAgentSessionRecord(
-  overrides: Partial<UsageAgentSessionRecord> = {},
-): UsageAgentSessionRecord {
-  return {
-    id: 1,
-    started_at: "2026-03-15T08:00:00+00:00",
-    status: "success",
-    prompt: "把第三幕的分镜改短一些",
-    provider: "agent-1",
-    model: "deepseek-chat",
-    input_tokens: 1000,
-    output_tokens: 200,
-    cache_read_tokens: null,
-    cache_write_5m_tokens: null,
-    cache_write_1h_tokens: null,
-    cost_amount: 0.0031,
-    unpriced_reason: null,
-    currency: "USD",
     ...overrides,
   };
 }

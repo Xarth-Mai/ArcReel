@@ -5,8 +5,6 @@
 ``lib.generation.task_failure``。
 """
 
-from __future__ import annotations
-
 import logging
 from typing import Any
 
@@ -140,6 +138,6 @@ def _try_encode_failure(code: str, params: dict[str, Any]) -> str | None:
         return encode_failure(code, **params)
     except KeyError:
         logger.warning("失败 code 未登记进 FAILURE_CODE_KEYS，降级为通用失败原因: code=%s", code)
-    except (TypeError, ValueError, RecursionError):
+    except TypeError, ValueError, RecursionError:
         logger.warning("失败 params 无法序列化，降级为通用失败原因: code=%s", code)
     return None

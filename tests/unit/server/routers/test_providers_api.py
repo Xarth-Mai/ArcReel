@@ -5,11 +5,9 @@
 无需实际数据库或应用启动。
 """
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+import httpx2 as httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -19,10 +17,10 @@ from lib.db import get_async_session
 from lib.db.models.credential import ProviderCredential
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.infra.api_errors import ApiError
-from server.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
-from server.dependencies import get_config_service
-from server.i18n import get_translator
-from server.routers import providers
+from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
+from server.http.dependencies import get_config_service
+from server.http.i18n import get_translator
+from server.routers.providers import providers
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.factories import make_translator
 from tests.http_capture import capture_http, only_request
@@ -100,6 +98,23 @@ class TestListProviders:
             resp = client.get("/api/v1/providers")
         body = resp.json()
         assert len(body["providers"]) == 2
+
+    def test_logged_in_subscription_provider_has_vendor_metadata(self, monkeypatch):
+        monkeypatch.setattr(
+            providers,
+            "list_available_subscription_models",
+            AsyncMock(return_value=[{"slug": "gpt-subscription", "display_name": "GPT subscription"}]),
+        )
+        with _make_client(self._mock_svc()) as client:
+            response = client.get("/api/v1/providers")
+
+        assert response.status_code == 200
+        subscription = next(
+            item for item in response.json()["providers"] if item["id"] == providers.CHATGPT_SUBSCRIPTION_PROVIDER
+        )
+        assert subscription["vendor_id"] == "openai"
+        assert subscription["default_billing_mode"] == "subscription"
+        assert subscription["models"]["gpt-subscription"]["media_type"] == "text"
 
     def test_provider_structure(self):
         with _make_client(self._mock_svc()) as client:
@@ -402,8 +417,10 @@ class TestGetProviderConfig:
     def test_returns_200_for_known_provider(self):
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_ready()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_active()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_ready()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_active()
+            ),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/gemini-aistudio/config")
@@ -412,8 +429,8 @@ class TestGetProviderConfig:
     def test_returns_404_for_unknown_provider(self):
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_empty()),
+            patch("server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/nonexistent/config")
@@ -422,8 +439,10 @@ class TestGetProviderConfig:
     def test_response_structure(self):
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_ready()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_active()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_ready()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_active()
+            ),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/gemini-aistudio/config")
@@ -437,8 +456,10 @@ class TestGetProviderConfig:
         """api_key / base_url / credentials_path 不应出现在 fields 中。"""
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_ready()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_active()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_ready()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_active()
+            ),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/gemini-aistudio/config")
@@ -451,8 +472,10 @@ class TestGetProviderConfig:
         """非凭证 optional key（如 image_rpm）应出现在 fields 中。"""
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_ready()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_active()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_ready()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_active()
+            ),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/gemini-aistudio/config")
@@ -463,8 +486,10 @@ class TestGetProviderConfig:
     def test_ready_status_when_active_credential(self):
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_ready()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_active()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_ready()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_active()
+            ),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/gemini-aistudio/config")
@@ -473,8 +498,8 @@ class TestGetProviderConfig:
     def test_unconfigured_status_when_no_active_credential(self):
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_empty()),
+            patch("server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/gemini-aistudio/config")
@@ -496,8 +521,8 @@ class TestGetProviderConfig:
         """supports_base_url 取自 registry optional_keys 是否含 base_url，前端据此渲染凭证 URL 输入。"""
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_empty()),
+            patch("server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
             TestClient(app) as client,
         ):
             resp = client.get(f"/api/v1/providers/{provider_id}/config")
@@ -508,8 +533,8 @@ class TestGetProviderConfig:
         """单 secret provider（如 gemini-aistudio）→ secret_fields = [api_key]。"""
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_empty()),
+            patch("server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/gemini-aistudio/config")
@@ -520,8 +545,8 @@ class TestGetProviderConfig:
         """可灵 → secret_fields = [api_key, access_key, secret_key]（保留 required_keys 顺序）。"""
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_empty()),
+            patch("server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/kling/config")
@@ -538,8 +563,8 @@ class TestGetProviderConfig:
         """可灵 secret_field_groups 二选一分组：[api_key] 或 [access_key, secret_key]。"""
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_empty()),
+            patch("server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/kling/config")
@@ -550,8 +575,8 @@ class TestGetProviderConfig:
         """未声明 credential_groups 的 provider → secret_field_groups 回退为 [全部 secret_fields] 单组。"""
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_empty()),
+            patch("server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/gemini-aistudio/config")
@@ -566,8 +591,8 @@ class TestGetProviderConfig:
         """
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc_empty()),
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc_empty()),
+            patch("server.routers.providers.providers.CredentialRepository", return_value=self._mock_cred_repo_empty()),
             TestClient(app) as client,
         ):
             resp = client.get("/api/v1/providers/gemini-vertex/config")
@@ -586,7 +611,7 @@ def _make_mock_svc() -> ConfigService:
 class TestPatchProviderConfig:
     def test_returns_204(self):
         mock_svc = _make_mock_svc()
-        with patch("server.routers.providers.ConfigService", return_value=mock_svc):
+        with patch("server.routers.providers.providers.ConfigService", return_value=mock_svc):
             app = FastAPI()
             mock_session = AsyncMock()
             mock_session.commit = AsyncMock()
@@ -626,7 +651,7 @@ class TestPatchProviderConfig:
 
     def test_null_value_calls_delete(self):
         mock_svc = _make_mock_svc()
-        with patch("server.routers.providers.ConfigService", return_value=mock_svc):
+        with patch("server.routers.providers.providers.ConfigService", return_value=mock_svc):
             app = FastAPI()
             mock_session = AsyncMock()
             mock_session.commit = AsyncMock()
@@ -649,7 +674,7 @@ class TestPatchProviderConfig:
 
     def test_non_null_value_calls_set(self):
         mock_svc = _make_mock_svc()
-        with patch("server.routers.providers.ConfigService", return_value=mock_svc):
+        with patch("server.routers.providers.providers.ConfigService", return_value=mock_svc):
             app = FastAPI()
             mock_session = AsyncMock()
             mock_session.commit = AsyncMock()
@@ -778,18 +803,21 @@ class TestTestProviderConnection:
 
     def test_every_registered_preset_provider_has_connectivity_probe(self):
         """注册表中的每个预置供应商（含 Agnes）都必须登记连通性探针。"""
-        from lib.backends.connectivity import BUILTIN_CONNECTIVITY_PROBES
+        from lib.backends.connectivity import BUILTIN_CONNECTIVITY_PROBES, NO_READONLY_PROBE_PROVIDERS
         from lib.config.registry import PROVIDER_REGISTRY
 
-        missing = sorted(set(PROVIDER_REGISTRY) - set(BUILTIN_CONNECTIVITY_PROBES))
-        assert missing == []
+        assert set(PROVIDER_REGISTRY) == set(BUILTIN_CONNECTIVITY_PROBES) | NO_READONLY_PROBE_PROVIDERS
+        assert BUILTIN_CONNECTIVITY_PROBES.keys().isdisjoint(NO_READONLY_PROBE_PROVIDERS)
         assert "agnes" in BUILTIN_CONNECTIVITY_PROBES
 
     def test_returns_404_for_unknown_provider(self):
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_unconfigured()),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository",
+                return_value=self._mock_cred_repo_unconfigured(),
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             TestClient(app) as client,
         ):
             resp = client.post("/api/v1/providers/nonexistent/test")
@@ -798,8 +826,10 @@ class TestTestProviderConnection:
     def test_returns_404_for_unknown_credential_id(self):
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=None)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=None)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             TestClient(app) as client,
         ):
             resp = client.post("/api/v1/providers/openai/test?credential_id=999")
@@ -808,8 +838,11 @@ class TestTestProviderConnection:
     def test_success_false_when_no_credential(self):
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_unconfigured()),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository",
+                return_value=self._mock_cred_repo_unconfigured(),
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             TestClient(app) as client,
         ):
             resp = client.post("/api/v1/providers/gemini-aistudio/test")
@@ -829,8 +862,11 @@ class TestTestProviderConnection:
         app, session = _make_session_app()
         session.execute.side_effect = RuntimeError("catalog unavailable")
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._mock_cred_repo_configured()),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository",
+                return_value=self._mock_cred_repo_configured(),
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             patch.dict(connectivity.BUILTIN_CONNECTIVITY_PROBES, clear=True),
             TestClient(app) as client,
         ):
@@ -915,8 +951,10 @@ class TestTestProviderConnection:
         cred = ProviderCredential(id=1, provider=provider_id, name="主账号", api_key="sk-route-key", is_active=True)
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
@@ -941,8 +979,10 @@ class TestTestProviderConnection:
         )
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
@@ -966,8 +1006,10 @@ class TestTestProviderConnection:
         svc.get_provider_config = AsyncMock(return_value={"credentials_path": missing})
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=svc),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=svc),
             TestClient(app) as client,
         ):
             resp = client.post("/api/v1/providers/gemini-vertex/test")
@@ -998,13 +1040,16 @@ class TestTestProviderConnection:
             def refresh(self, request):
                 pass
 
-        cred = ProviderCredential(id=1, provider="gemini-vertex", name="Vertex", is_active=True)
-        svc = MagicMock(spec=ConfigService)
-        svc.get_provider_config = AsyncMock(return_value={"credentials_path": str(cred_file)})
+        cred = ProviderCredential(
+            id=1, provider="gemini-vertex", name="Vertex", is_active=True, credentials_path=str(cred_file)
+        )
+        svc = self._mock_svc()
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=svc),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=svc),
             captured_vertex_credentials() as load_vertex,
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
@@ -1027,8 +1072,10 @@ class TestTestProviderConnection:
         cred = ProviderCredential(id=1, provider="openai", name="OpenAI", api_key="sk-official", is_active=True)
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
@@ -1060,8 +1107,8 @@ class TestTestProviderConnection:
         repo = self._cred_repo_for(active=cred_a, by_id={1: cred_a, 2: cred_b})
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=repo),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch("server.routers.providers.providers.CredentialRepository", return_value=repo),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
@@ -1084,8 +1131,10 @@ class TestTestProviderConnection:
         cred = ProviderCredential(id=1, provider="agnes", name="Agnes", api_key="sk-agnes-secret", is_active=True)
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
@@ -1137,8 +1186,11 @@ class TestTestProviderConnection:
         ]:
             app, _ = _make_session_app()
             with (
-                patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-                patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+                patch(
+                    "server.routers.providers.providers.CredentialRepository",
+                    return_value=self._cred_repo_for(active=cred),
+                ),
+                patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
                 capture_http(assert_all_called=True) as http,
                 TestClient(app) as client,
             ):
@@ -1168,8 +1220,10 @@ class TestTestProviderConnection:
         )
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
@@ -1189,8 +1243,10 @@ class TestTestProviderConnection:
         cred = ProviderCredential(id=1, provider="kling", name="Kling", api_key="test", is_active=True)
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
@@ -1206,8 +1262,11 @@ class TestTestProviderConnection:
         cred_bad = ProviderCredential(id=1, provider="kling", name="Empty", is_active=True)
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred_bad)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository",
+                return_value=self._cred_repo_for(active=cred_bad),
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             TestClient(app) as client,
         ):
             resp = client.post("/api/v1/providers/kling/test")
@@ -1216,8 +1275,11 @@ class TestTestProviderConnection:
 
         cred_ok = ProviderCredential(id=2, provider="kling", name="Kling", api_key="sk-kling", is_active=True)
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred_ok)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository",
+                return_value=self._cred_repo_for(active=cred_ok),
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
@@ -1242,8 +1304,10 @@ class TestTestProviderConnection:
         )
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
@@ -1271,8 +1335,10 @@ class TestTestProviderConnection:
         )
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):
@@ -1295,8 +1361,10 @@ class TestTestProviderConnection:
         leaking_json = f'{{"pad":"{padding}","api_key":"vidu-very-long-secret-value-crossing-boundary"}}'
         app, _ = _make_session_app()
         with (
-            patch("server.routers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)),
-            patch("server.routers.providers.ConfigService", return_value=self._mock_svc()),
+            patch(
+                "server.routers.providers.providers.CredentialRepository", return_value=self._cred_repo_for(active=cred)
+            ),
+            patch("server.routers.providers.providers.ConfigService", return_value=self._mock_svc()),
             capture_http(assert_all_called=True) as http,
             TestClient(app) as client,
         ):

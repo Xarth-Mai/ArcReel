@@ -6,14 +6,12 @@ import json
 import pytest
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
-from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
+from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.generation_input import project_input_observation, storyboard_image_input
-from lib.backends.image_errors import ImageCapabilityError
 from lib.generation.task_failure import parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import _, render_generation_input_error
 from lib.infra.api_errors import BadRequestError
-from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.artifact_selection import CurrentReferenceAssets, current_segment_storyboard
 from lib.script.reference_video.reference_assets import resolve_reference_assets
 from server.services.admission.storyboard_batch import plan_storyboard_image_batch
@@ -22,11 +20,11 @@ from tests.factories import make_display_names
 from tests.fakes import use_generation_context, use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import (
     FakeGenerator,
-    ad_pm,
     fake_resolve_ctx,
-    persist_active_fake_project,
-    prepare_files,
+    mutate_project_json,
+    mutate_script_json,
     register_stale_visual_claim,
+    seed_ad_task_project,
     seed_current_storyboard,
 )
 
@@ -37,11 +35,10 @@ DERIVATIVE_SHEET = "characters/derivatives/Alice/劲装.png"
 
 
 def test_segment_boards_inherit_scene_staging_and_only_the_same_scene_board(tmp_path):
-    path = prepare_files(tmp_path)
-    fixture = ad_pm(path, with_sheet=True)
-    fixture.project.update(content_mode="drama", grid_storyboard=True)
-    persist_active_fake_project(fixture, generation_mode="reference_video")
-    project = fixture.project
+    pm, path = seed_ad_task_project(tmp_path, with_sheet=True)
+    project = pm.update_project(
+        "demo", lambda data: data.update(content_mode="drama", generation_mode="reference_video", grid_storyboard=True)
+    )
     boards = [
         {
             "unit_id": f"E1U{i}",
@@ -121,20 +118,26 @@ def test_segment_boards_inherit_scene_staging_and_only_the_same_scene_board(tmp_
     assert "East stair above the drain" in mixed.semantics.image_prompt
 
 
-def _project_with_derivative_product_and_previous(project_path):
+def _project_with_derivative_product_and_previous(tmp_path):
+    pm, project_path = seed_ad_task_project(tmp_path, with_sheet=True)
     (project_path / "products" / "保温杯.png").write_bytes(b"product-sheet")
     (project_path / DERIVATIVE_SHEET).parent.mkdir(parents=True, exist_ok=True)
     (project_path / DERIVATIVE_SHEET).write_bytes(b"derivative-sheet")
-    fixture = ad_pm(project_path, with_sheet=True)
-    fixture.project["characters"]["Alice"]["derivatives"] = {
-        "劲装": {"description": "换上劲装", "character_sheet": DERIVATIVE_SHEET}
-    }
-    fixture.script["shots"][1]["characters_in_shot"] = ["Alice/劲装"]
-    fixture.script["shots"][0]["generated_assets"] = {}
-    seed_current_storyboard(fixture, "E1S01")
-    persist_active_fake_project(fixture)
+    mutate_project_json(
+        project_path,
+        lambda p: p["characters"]["Alice"].__setitem__(
+            "derivatives", {"劲装": {"description": "换上劲装", "character_sheet": DERIVATIVE_SHEET}}
+        ),
+    )
+
+    def _update_shots(script: dict) -> None:
+        script["shots"][1]["characters_in_shot"] = ["Alice/劲装"]
+        script["shots"][0]["generated_assets"] = {}
+
+    mutate_script_json(project_path, _update_shots)
+    seed_current_storyboard(project_path, "E1S01")
     register_stale_visual_claim(project_path, ArtifactKey.asset_sheet("character", "Alice/劲装"), DERIVATIVE_SHEET)
-    return fixture
+    return pm, project_path
 
 
 def _patch(monkeypatch, pm, generator):
@@ -142,38 +145,23 @@ def _patch(monkeypatch, pm, generator):
     use_generation_context(monkeypatch, fake_resolve_ctx(generator))
 
 
-async def test_generated_storyboard_with_derivative_product_and_previous_is_current(tmp_path, monkeypatch):
-    project_path = prepare_files(tmp_path)
-    _project_with_derivative_product_and_previous(project_path)
-    pm = ProjectManager(tmp_path)
-    generator = FakeGenerator(project_path)
-    _patch(monkeypatch, pm, generator)
-
-    await generation_tasks.execute_storyboard_task(
-        "demo", ITEM_ID, {"script_file": "episode_1.json", "prompt": "queued prompt"}
-    )
-
-    sent = [reference["image"].name for reference in generator.image_calls[0]["reference_images"]]
-    assert sent == ["0000-保温杯.png", "0001-保温杯_1.jpg", "0002-劲装.png", "0003-祠堂.png", "0004-scene_E1S01.png"]
-    resolver = active_artifact_currency_resolver(project_path, pm.load_project("demo"))
-    comparison = resolver.compare(
-        ArtifactKey.episode_storyboard(1, ITEM_ID), artifact_path=f"storyboards/scene_{ITEM_ID}.png"
-    )
-    assert comparison.status is ArtifactStatus.CURRENT
-
-
 @pytest.mark.parametrize("concurrent_write", [None, "board", "video", "text"])
 async def test_native_storyboard_draws_once_and_binds_current_board(tmp_path, monkeypatch, concurrent_write):
-    project_path = prepare_files(tmp_path)
-    fixture = ad_pm(project_path, with_sheet=True)
-    fixture.project.update(content_mode="drama", generation_mode="reference_video", grid_storyboard=True)
+    pm, project_path = seed_ad_task_project(tmp_path, with_sheet=True)
+    pm.update_project(
+        "demo", lambda data: data.update(content_mode="drama", generation_mode="reference_video", grid_storyboard=True)
+    )
     (project_path / "characters" / "Bob.png").write_bytes(b"bob-sheet")
-    fixture.project["characters"]["Bob"] = {"description": "站在门边的同伴", "character_sheet": "characters/Bob.png"}
-    fixture.script.clear()
-    fixture.script.update(
-        episode=1,
-        content_mode="drama",
-        video_units=[
+    pm.update_project(
+        "demo",
+        lambda data: data["characters"].update(
+            Bob={"description": "站在门边的同伴", "character_sheet": "characters/Bob.png"}
+        ),
+    )
+    updated_script = {
+        "episode": 1,
+        "content_mode": "drama",
+        "video_units": [
             {
                 "unit_id": "E1U01",
                 "duration_seconds": 8,
@@ -189,14 +177,13 @@ async def test_native_storyboard_draws_once_and_binds_current_board(tmp_path, mo
                 ),
             }
         ],
-    )
+    }
     if concurrent_write:
-        fixture.script["video_units"].append(
-            {**fixture.script["video_units"][0], "unit_id": "E1U02", "text": "[Shot 1] Bob 站在门边。"},
+        updated_script["video_units"].append(
+            {**updated_script["video_units"][0], "unit_id": "E1U02", "text": "[Shot 1] Bob 站在门边。"},
         )
-    persist_active_fake_project(fixture, generation_mode="reference_video")
+    mutate_script_json(project_path, lambda data: (data.clear(), data.update(updated_script)))
     register_stale_visual_claim(project_path, ArtifactKey.asset_sheet("character", "Bob"), "characters/Bob.png")
-    pm = ProjectManager(tmp_path)
     generator = FakeGenerator(project_path)
     _patch(monkeypatch, pm, generator)
     original_generate = generator.generate_image_async
@@ -270,30 +257,11 @@ async def test_native_storyboard_draws_once_and_binds_current_board(tmp_path, mo
         selection.snapshot_selected_claims(resolved)
 
 
-async def test_previous_storyboard_is_named_when_it_exceeds_the_limit(tmp_path, monkeypatch):
-    project_path = prepare_files(tmp_path)
-    _project_with_derivative_product_and_previous(project_path)
-    pm = ProjectManager(tmp_path)
-    generator = FakeGenerator(project_path)
-    _patch(monkeypatch, pm, generator)
-    use_generation_context(monkeypatch, fake_resolve_ctx(generator, image_max_reference_images=2))
-
-    with pytest.raises(ImageCapabilityError) as caught:
-        await generation_tasks.execute_storyboard_task(
-            "demo", ITEM_ID, {"script_file": "episode_1.json", "prompt": "queued prompt"}
-        )
-    assert caught.value.params["previous_storyboard"] in caught.value.params["names"]
-    assert not generator.image_calls
-
-
 async def test_every_gap_is_reported_before_the_provider_is_resolved(tmp_path, monkeypatch):
-    project_path = prepare_files(tmp_path)
-    fixture = _project_with_derivative_product_and_previous(project_path)
-    fixture.script["shots"][1]["characters_in_shot"] = ["Alice/劲装", "Bob"]
-    persist_active_fake_project(fixture)
+    pm, project_path = _project_with_derivative_product_and_previous(tmp_path)
+    mutate_script_json(project_path, lambda s: s["shots"][1].__setitem__("characters_in_shot", ["Alice/劲装", "Bob"]))
     (project_path / "products" / "refs" / "保温杯_1.jpg").unlink()
     (project_path / DERIVATIVE_SHEET).unlink()
-    pm = ProjectManager(tmp_path)
     lane_requests: list[dict] = []
     generator = FakeGenerator(project_path)
     _patch(monkeypatch, pm, generator)

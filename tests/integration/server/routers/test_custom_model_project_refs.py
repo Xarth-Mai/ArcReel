@@ -5,15 +5,12 @@
 否则之后同 ID 的新模型会接管这些引用。
 """
 
-from __future__ import annotations
-
 import io
 import wave
 from collections.abc import Generator
 
-import httpx
+import httpx2 as httpx
 import pytest
-import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -28,10 +25,11 @@ from lib.config.tts import patch_global_tts
 from lib.db import get_async_session
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.project.project_manager import ProjectManager
-from server.routers import custom_providers, provider_models
+from server.routers.providers import custom_providers, provider_models
 from server.services.tasks.generation_tasks import execute_tts_task
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, use_project_manager
+from tests.http_capture import capture_http
 
 VIDEO_BUCKET_KEYS = ("video_provider_i2v", "video_provider_r2v")
 CLEARED_ON_DELETE = tuple(k for k in PROJECT_MODEL_SETTING_KEYS if k not in VIDEO_BUCKET_KEYS)
@@ -348,7 +346,7 @@ async def test_deleted_tts_model_requires_explicit_character_rebinding(
             "voice_clone_digest": manager.load_project("demo")["characters"]["Alice"][VOICE_CLONE_CONFIRMATION],
         },
     }
-    with respx.mock as upstream:
+    with capture_http() as upstream:
         upstream.post("https://relay.example.com/v1/audio/speech").mock(
             return_value=httpx.Response(200, content=_sample_wav(1), headers={"Content-Type": "audio/wav"})
         )
@@ -388,7 +386,7 @@ async def test_deleted_tts_model_requires_explicit_character_rebinding(
         await session.commit()
     key = ArtifactKey.episode_audio(1, "E1S01")
     assert ArtifactCurrencyResolver(root).compare(key, artifact_path=relative).status is ArtifactStatus.CURRENT
-    with respx.mock as upstream, pytest.raises(ValueError, match="custom model not found"):
+    with capture_http() as upstream, pytest.raises(ValueError, match="custom model not found"):
         await execute_tts_task("demo", "E1S01", payload)
     assert not upstream.calls
     assert (root / relative).read_bytes() == _sample_wav(1)

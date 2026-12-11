@@ -1,7 +1,6 @@
 """TokenHub MiniMax voice design, producing only the audition recording."""
 
-from __future__ import annotations
-
+import asyncio
 import subprocess
 
 from lib.backends.artifact_download_guard import artifact_http_client
@@ -40,7 +39,7 @@ class MiniMaxVoiceDesignBackend:
             raise ValueError("Voice Design requires a description and does not accept a preset voice or speed")
         if not request.text.strip() or len(request.text) > 500:
             raise ValueError("Voice Design preview text must contain 1–500 characters")
-        ffmpeg = ffmpeg_executable()
+        ffmpeg = await asyncio.to_thread(ffmpeg_executable)
         payload = {
             "model": self.model,
             "prompt": request.voice_design_prompt,

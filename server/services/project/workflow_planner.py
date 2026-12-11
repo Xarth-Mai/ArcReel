@@ -1,7 +1,5 @@
 """Async current-state adapter for the side-effect-free workflow planner."""
 
-from __future__ import annotations
-
 import asyncio
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -331,7 +329,7 @@ class WorkflowPlanner:
                 settings = character_tts_settings(facts.project, preparation)
                 await asyncio.to_thread(character_tts_claim, facts.project_path, facts.project, preparation)
                 await config_resolver.resolve_tts_synthesis_settings({**facts.project, **tts_group_fields(settings)})
-            except (NarrationConfigError, ModelNotInCatalogError, UnprocessableError):
+            except NarrationConfigError, ModelNotInCatalogError, UnprocessableError:
                 continue
             ids.append(state.unit_id)
         if not ids:

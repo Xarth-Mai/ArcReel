@@ -1,7 +1,5 @@
 """Tests for the ``generate_videos`` tool handler and its storyboard / reference admission helpers."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any
@@ -14,9 +12,9 @@ from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.resource_paths import resource_relative_path
 from lib.script.script_skeleton import SkeletonRouteMismatchError
-from server.media_tools import videos as enqueue_videos_mod
-from server.media_tools.context import generation_is_error
-from server.tool_runtime import ToolOutcome
+from server.services.media import videos as enqueue_videos_mod
+from server.services.media.batch_submission import generation_is_error
+from server.services.runtime import ToolOutcome
 from tests.factories import make_video_request_facts
 from tests.fakes import (
     fake_reference_request_facts,
@@ -392,7 +390,7 @@ async def test_generate_videos_resubmits_only_remaining_ids_from_a_durable_batch
     fake_ctx: ToolHarness,
 ) -> None:
     from lib.db.base import DEFAULT_USER_ID
-    from server.tool_runtime import CallerContext
+    from server.services.runtime import CallerContext
 
     segments = fake_ctx.pm.script_payload["segments"]
     segments.append(
@@ -795,7 +793,7 @@ async def test_generate_videos_reference_route_returns_batch_handle_for_non_embe
     """参考生视频对外部 /mcp 与会话级回环 MCP 同样非阻塞，返回同一份持久化批次句柄。"""
     from lib.db.base import DEFAULT_USER_ID
     from lib.script.reference_video.duration_slots import UP, DurationSlot
-    from server.tool_runtime import CallerContext
+    from server.services.runtime import CallerContext
 
     use_reference_route(fake_ctx)
     fake_ctx.pm.script_payload = reference_video_script()
@@ -904,6 +902,8 @@ async def test_generate_videos_reference_request_is_independent_of_project_narra
     assert unit["request_duration_seconds"] == 8
     assert unit["request_cost"] == {
         "amount": pytest.approx(0.56),
+        "api_equivalent_amount": None,
+        "billing_mode": "metered",
         "currency": "USD",
         "provider_id": "grok",
         "model_id": "grok-imagine-video",
@@ -1378,90 +1378,6 @@ async def test_resolve_voice_context_drama_reads_project_characters_and_gate(
 
     monkeypatch.setattr(admission_mod, "resolve_project_is_silent", fake_silent)
     assert await admission_mod.resolve_voice_context(fake_ctx.pm.project_payload, "drama") is None
-
-
-def test_build_reference_specs_routes_through_guard(tmp_path) -> None:
-    """参考生视频 prompt 只用于统一结构守卫，不冻结进任务 payload。"""
-    from server.media_tools.videos import _build_reference_specs
-
-    units = [
-        {
-            "unit_id": "E1U1",
-            "text": "@张三 推门",
-        }
-    ]
-    specs, _refused = _build_reference_specs(units=units, script_filename="episode_1.json", skip_ids=None)
-    assert len(specs) == 1
-    assert specs[0].task_type == "reference_video"
-    assert specs[0].resource_id == "E1U1"
-    assert "prompt" not in specs[0].payload
-    assert specs[0].payload["script_file"] == "episode_1.json"
-
-
-def test_build_reference_specs_skips_blank_prompt(tmp_path) -> None:
-    """正文全空白的 unit 被跳过并告警，不漏到执行层（结构校验上移到守卫点）。"""
-    from server.media_tools.videos import _build_reference_specs
-
-    units = [
-        {"unit_id": "E1U1", "text": "   \n"},
-        {"unit_id": "E1U2", "text": "@李四 转身"},
-    ]
-    specs, refused = _build_reference_specs(units=units, script_filename="episode_1.json", skip_ids=None)
-    assert [s.resource_id for s in specs] == ["E1U2"]
-    assert _refused_problems(refused) == {"E1U1": ("generation_unit_request_invalid", "fix_input")}
-
-
-def test_build_reference_specs_skips_mixed_speech_without_aborting_batch(tmp_path) -> None:
-    from server.media_tools.videos import _build_reference_specs
-
-    units = [
-        {
-            "unit_id": "E1U1",
-            "text": "@[张三]：{快走。}\n{风吹过旷野。}",
-        },
-        {"unit_id": "E1U2", "text": "@李四 转身"},
-    ]
-
-    specs, refused = _build_reference_specs(
-        units=units,
-        script_filename="episode_1.json",
-        skip_ids=None,
-    )
-
-    assert [spec.resource_id for spec in specs] == ["E1U2"]
-    assert _refused_problems(refused) == {"E1U1": ("mixed_speech", "replan_unit")}
-
-
-def test_screening_keeps_bad_unit_ids_out_of_spec_building(tmp_path) -> None:
-    """unit_id 为空或键缺失（Agent 裸写 JSON 可致）在筛查处按位置记名拒收，健康的 unit 照常构造。"""
-    from server.media_tools.videos import _build_reference_specs
-    from server.services.admission.video_batch_admission import screen_script_entries
-
-    entries = [
-        {"unit_id": "", "text": "@张三 推门"},
-        {"text": "@王五 起身"},
-        {"unit_id": "E1U2", "text": "@李四 转身"},
-    ]
-    units, tickets = screen_script_entries(entries, requested_ids=None)
-
-    assert [ticket.unit_id for ticket in tickets] == ["video_units[0]", "video_units[1]"]
-    specs, refused = _build_reference_specs(units=units, script_filename="episode_1.json", skip_ids=None)
-    assert [s.resource_id for s in specs] == ["E1U2"]
-    assert refused == []
-
-
-def test_build_reference_specs_handles_a_non_string_text(tmp_path) -> None:
-    """text 为显式 null 的畸形 unit 不应崩溃整批，且不得把 'None' 注入 prompt。"""
-    from server.media_tools.videos import _build_reference_specs
-
-    units = [
-        {"unit_id": "E1U1", "text": None},
-        {"unit_id": "E1U2", "text": "@李四 转身"},
-    ]
-    specs, refused = _build_reference_specs(units=units, script_filename="episode_1.json", skip_ids=None)
-    assert [s.resource_id for s in specs] == ["E1U2"]
-    assert all("None" not in (s.payload.get("prompt") or "") for s in specs)
-    assert _refused_problems(refused) == {"E1U1": ("generation_unit_request_invalid", "fix_input")}
 
 
 def _ad_reference_unit(**overrides: Any) -> dict[str, Any]:

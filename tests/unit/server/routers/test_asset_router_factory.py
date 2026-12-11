@@ -5,17 +5,20 @@ factory 引入的新能力（character extras + extra='allow' 创建语义）。
 """
 
 import unicodedata
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import characters
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.assets import characters
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_translator
-from tests.fakes import FakeProjectAssetMutationMixin, use_project_manager
+from tests.fakes import use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -23,6 +26,99 @@ _INTERNAL_ERROR_DETAIL = make_translator()("internal_server_error")
 
 _NAME_NFC = unicodedata.normalize("NFC", "Hiếu")
 _NAME_NFD = unicodedata.normalize("NFD", "Hiếu")
+
+
+class FakeProjectAssetMutationMixin:
+    """Share production-shaped asset mutation contracts across router fakes."""
+
+    expected_delete_asset_table: str | None = None
+
+    def load_project(self, project_name: str) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def update_project(self, project_name: str, mutate_fn: Callable[[dict], None]) -> Any:
+        raise NotImplementedError
+
+    def get_project_path(self, project_name: str) -> Path:
+        return Path("/nonexistent-arcreel-fake-projects") / project_name
+
+    def update_asset_entry(
+        self,
+        asset_type: str,
+        project_name: str,
+        name: str,
+        mutate_fn: Callable[[dict], None],
+        *,
+        on_commit: Callable[[Path], None] | None = None,
+        formal_paths: Sequence[Path] = (),
+    ) -> dict[str, Any]:
+        from lib.project.asset_types import ASSET_SPECS, resolve_asset_key
+
+        spec = ASSET_SPECS[asset_type]
+        result: dict[str, Any] = {}
+
+        def _mutate(project: dict) -> None:
+            bucket = project.get(spec.bucket_key) or {}
+            key = resolve_asset_key(bucket, name)
+            if key is None:
+                raise KeyError(name)
+            entry = bucket[key]
+            mutate_fn(entry)
+            result.update(entry)
+
+        self.update_project(project_name, _mutate)
+        if on_commit is not None:
+            # 生产契约给的是 project.json 的路径，不是项目名：替身给同一形状，
+            # 否则用到该入参的 on_commit 在用例里拿到的是一段相对名字。
+            on_commit(self.get_project_path(project_name) / "project.json")
+        return result
+
+    def rename_asset_derivative(
+        self,
+        asset_type: str,
+        project_name: str,
+        entry_name: str,
+        old_name: str,
+        new_name: str,
+    ) -> dict[str, Any]:
+        """衍生改名的项目侧结果；剧本引用的级联改写由 ProjectManager 的用例覆盖。"""
+        from lib.project.asset_derivatives import find_derivative_name
+        from lib.project.asset_rename import AssetRenameConflictError, AssetRenameNotFoundError
+        from lib.project.asset_types import (
+            DERIVATIVES_FIELD,
+            rekey_equivalent_entries,
+            resolve_asset_key,
+            validate_asset_name,
+        )
+
+        clean = validate_asset_name(new_name)
+
+        def _mutate(entry: dict) -> None:
+            table = entry.get(DERIVATIVES_FIELD)
+            if not isinstance(table, dict):
+                raise AssetRenameNotFoundError(old_name)
+            key = resolve_asset_key(table, old_name)
+            if key is None:
+                raise AssetRenameNotFoundError(old_name)
+            taken = find_derivative_name(table, clean, exclude=key)
+            if taken is not None:
+                raise AssetRenameConflictError(taken)
+            rekey_equivalent_entries(table, key, clean)
+
+        return self.update_asset_entry(asset_type, project_name, entry_name, _mutate)
+
+    def delete_asset(self, project_name: str, table: str, name: str) -> dict[str, Any]:
+        from lib.project.asset_types import resolve_asset_key
+
+        if self.expected_delete_asset_table is not None:
+            assert table == self.expected_delete_asset_table
+        project = self.load_project(project_name)
+        bucket = project.get(table) or {}
+        key = resolve_asset_key(bucket, name)
+        if key is None:
+            raise KeyError(name)
+        del bucket[key]
+        return project
 
 
 class _FakePM(FakeProjectAssetMutationMixin):
@@ -101,7 +197,7 @@ def _client(monkeypatch):
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(characters.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app), fake_pm
+    return TestClient(app, raise_server_exceptions=False), fake_pm
 
 
 class TestAssetRouterFactory:
@@ -362,7 +458,7 @@ class TestAssetRouterFactory:
             assert "voice_notice_dismissed_at" not in fake_pm.projects["demo"]["characters"]["Alice"]
 
     def test_unknown_asset_type_raises(self):
-        from server.routers._asset_router_factory import build_asset_router
+        from server.routers.assets._asset_router_factory import build_asset_router
 
         with pytest.raises(ValueError, match="unknown asset_type"):
             build_asset_router(asset_type="unknown", pm_getter=lambda: None)
@@ -379,9 +475,10 @@ class TestAssetRouterNoLeak:
     def test_add_unexpected_error_no_leak(self, monkeypatch):
         monkeypatch.setattr(characters, "get_project_manager", lambda: (_ for _ in ()).throw(RuntimeError("LEAK_add")))
         app = FastAPI()
+        register_error_handlers(app)
         app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
         app.include_router(characters.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-        with TestClient(app) as client:
+        with TestClient(app, raise_server_exceptions=False) as client:
             resp = client.post("/api/v1/projects/demo/characters", json={"name": "Bob", "description": "x"})
             assert resp.status_code == 500
             assert resp.json()["detail"] == _INTERNAL_ERROR_DETAIL
@@ -392,9 +489,10 @@ class TestAssetRouterNoLeak:
             characters, "get_project_manager", lambda: (_ for _ in ()).throw(RuntimeError("LEAK_update"))
         )
         app = FastAPI()
+        register_error_handlers(app)
         app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
         app.include_router(characters.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-        with TestClient(app) as client:
+        with TestClient(app, raise_server_exceptions=False) as client:
             resp = client.patch("/api/v1/projects/demo/characters/Alice", json={"description": "new"})
             assert resp.status_code == 500
             assert resp.json()["detail"] == _INTERNAL_ERROR_DETAIL
@@ -405,9 +503,10 @@ class TestAssetRouterNoLeak:
             characters, "get_project_manager", lambda: (_ for _ in ()).throw(RuntimeError("LEAK_delete"))
         )
         app = FastAPI()
+        register_error_handlers(app)
         app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
         app.include_router(characters.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-        with TestClient(app) as client:
+        with TestClient(app, raise_server_exceptions=False) as client:
             resp = client.delete("/api/v1/projects/demo/characters/Alice")
             assert resp.status_code == 500
             assert resp.json()["detail"] == _INTERNAL_ERROR_DETAIL

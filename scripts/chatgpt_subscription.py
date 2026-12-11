@@ -1,7 +1,5 @@
 """Authorize ChatGPT in a local browser and provision an ArcReel runtime."""
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import json

@@ -1,7 +1,5 @@
 """Sign in with ChatGPT for an owner-controlled ArcReel deployment."""
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import hashlib
@@ -20,7 +18,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 from urllib.parse import urlencode
 
-import httpx
+import httpx2 as httpx
 import jwt
 import portalocker
 from pydantic import BaseModel, Field, ValidationError
@@ -134,7 +132,7 @@ def _proxy_options(proxy: str | None) -> dict[str, Any]:
         ):
             raise ValueError
         return {"proxy": address.copy_with(scheme="socks5h"), "trust_env": False, "follow_redirects": False}
-    except (ValueError, httpx.InvalidURL):
+    except ValueError, httpx.InvalidURL:
         raise SubscriptionError("ChatGPT requires a SOCKS5 proxy URL with a host and port.") from None
 
 
@@ -171,7 +169,7 @@ def _request(
     if response.status_code != 200:
         try:
             code = response.json().get("error")
-        except (ValueError, AttributeError):
+        except ValueError, AttributeError:
             code = None
         known_code = code if isinstance(code, str) and code in _INVALID_REFRESH else None
         raise _RemoteError(action, response.status_code, known_code)
@@ -225,7 +223,7 @@ def _verify_identity(client: httpx.Client, token: str, client_id: str, nonce: st
             or (check_authorized_party and identity.get("azp") != client_id)
         ):
             raise ValueError
-    except (jwt.PyJWTError, StopIteration, TypeError, ValueError):
+    except jwt.PyJWTError, StopIteration, TypeError, ValueError:
         raise SubscriptionError("ChatGPT returned an invalid identity token.") from None
     return identity
 
@@ -257,7 +255,7 @@ def _token_set(data: dict[str, Any], previous: _Tokens | None = None) -> _Tokens
             expires_at=time.time() + expires_in,
             earliest_refresh_at=float(earliest) if earliest is not None else 0,
         )
-    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+    except AttributeError, KeyError, OverflowError, TypeError, ValueError:
         raise SubscriptionError("ChatGPT returned invalid session credentials.") from None
 
 
@@ -293,7 +291,7 @@ class SubscriptionSession:
             _validate_private(self._state_dir, directory=True)
             with portalocker.Lock(self._state_dir / ".session.lock", mode="a", timeout=45):
                 yield
-        except (OSError, portalocker.LockException, ValidationError, ValueError):
+        except OSError, portalocker.LockException, ValidationError, ValueError:
             raise SubscriptionError("Could not read or update the private ChatGPT session.") from None
 
     def _registration(self) -> _Registration | None:
