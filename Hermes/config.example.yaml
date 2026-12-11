@@ -1,0 +1,33 @@
+# Merge these settings into the existing dedicated Hermes profile.
+mcp_servers:
+  arcreel:
+    url: "https://arc.lunwen.pro/mcp"
+    headers:
+      Authorization: "Bearer ${ARCREEL_API_TOKEN}"
+    timeout: 600
+    tools:
+      include:
+        - list_projects
+        - create_project
+        - upload_source
+        - patch_project
+        - get_project_content
+        - get_model_capabilities
+        - get_workflow_plan
+        - get_generation_batch
+        - list_active_tasks
+        - get_project_cost
+        - list_project_files
+        - get_timeline
+        - get_production_status
+        - manage_production
+      resources: false
+      prompts: false
+
+agent:
+  disabled_toolsets: [terminal, file, web, browser, execute_code]
+
+skills:
+  external_dirs:
+    - /opt/data/arcreel-manager-skills
+    - /opt/data/arcreel-official-skills/skills

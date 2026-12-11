@@ -21,6 +21,7 @@ def _row_to_dict(row: ApiKey) -> dict[str, Any]:
     return {
         "id": row.id,
         "name": row.name,
+        "purpose": row.purpose,
         "key_prefix": row.key_prefix,
         "created_at": _to_iso(row.created_at),
         "expires_at": _to_iso(row.expires_at),
@@ -37,6 +38,7 @@ class ApiKeyRepository(BaseRepository):
         key_prefix: str,
         expires_at: datetime | None = None,
         user_id: str = DEFAULT_USER_ID,
+        purpose: str = "full",
     ) -> dict[str, Any]:
         """Create a new API key record."""
         row = ApiKey(
@@ -46,6 +48,7 @@ class ApiKeyRepository(BaseRepository):
             created_at=utc_now(),
             expires_at=expires_at,
             user_id=user_id,
+            purpose=purpose,
         )
         self.session.add(row)
         await self.session.flush()
@@ -71,6 +74,8 @@ class ApiKeyRepository(BaseRepository):
             "id": row.id,
             "name": row.name,
             "key_hash": row.key_hash,
+            "purpose": row.purpose,
+            "user_id": row.user_id,
             "key_prefix": row.key_prefix,
             "created_at": row.created_at,
             "expires_at": row.expires_at,

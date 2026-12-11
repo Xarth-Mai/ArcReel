@@ -19,6 +19,7 @@ from lib.db.models.task import BatchTask, GenerationBatch, Task, WorkerLease
 from lib.db.models.wakeup_delivery import AgentWakeupDelivery
 from lib.db.repositories.base import BaseRepository, rowcount
 from lib.episode.episode_ids import parse_episode_resource_id
+from lib.generation.production_pause import PAUSE_KEY_PREFIX, ProductionPausedError, is_production_paused, pause_exists
 from lib.generation.task_failure import bound_reason, collapse_cascade_reason, encode_failure, parse_failure
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.infra.error_params import FAILURE_MESSAGE_LIMIT
@@ -205,6 +206,8 @@ class TaskRepository(BaseRepository):
         new_task_guard: Callable[[AsyncSession, str], Awaitable[None]] | None = None,
         dedupe_guard: Callable[[dict[str, Any], str], None] | None = None,
     ) -> dict[str, Any]:
+        if await is_production_paused(self.session, project_name):
+            raise ProductionPausedError(project_name)
         unit_ids = tuple(dict.fromkeys((*(batch_unit_ids or ()), *((batch_unit_id,) if batch_unit_id else ()))))
         if unit_ids and batch_id is None:
             raise ValueError("batch_id and at least one batch unit id must be provided together")
@@ -563,7 +566,7 @@ class TaskRepository(BaseRepository):
         """
         now = utc_now()
 
-        params: dict[str, Any] = {"media_type": media_type}
+        params: dict[str, Any] = {"media_type": media_type, "pause_prefix": PAUSE_KEY_PREFIX}
         provider_filter = ""
         if pool_full_providers:
             provider_filter = "AND (tasks.provider_id IS NULL OR tasks.provider_id NOT IN :providers)"
@@ -580,6 +583,8 @@ class TaskRepository(BaseRepository):
               ON dependency.task_id = tasks.dependency_task_id
             WHERE tasks.status = 'queued'
               AND tasks.media_type = :media_type
+              AND NOT EXISTS (SELECT 1 FROM system_setting AS pause
+                              WHERE pause.key = :pause_prefix || tasks.project_name)
               {provider_filter}
               {ownership_filter}
               AND (
@@ -603,7 +608,7 @@ class TaskRepository(BaseRepository):
 
         update_result = await self.session.execute(
             update(Task)
-            .where(Task.task_id == target_task_id, Task.status == "queued")
+            .where(Task.task_id == target_task_id, Task.status == "queued", ~pause_exists(Task.project_name))
             .values(
                 status="running",
                 started_at=now,
@@ -958,6 +963,7 @@ class TaskRepository(BaseRepository):
                 Task.status == "running",
                 Task.execution_checkpoint_json.is_(None),
                 Task.provider_job_id.is_(None),
+                ~pause_exists(Task.project_name),
             )
             .values(
                 execution_checkpoint_json=checkpoint,
@@ -967,6 +973,9 @@ class TaskRepository(BaseRepository):
         )
         if rowcount(result) != 1:
             await self.session.rollback()
+            project_name = await self.session.scalar(select(Task.project_name).where(Task.task_id == task_id))
+            if project_name and await is_production_paused(self.session, project_name):
+                raise ProductionPausedError(project_name)
             raise ValueError(f"execution checkpoint persistence guard rejected task: {task_id}")
         await self.session.commit()
 

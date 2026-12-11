@@ -1,7 +1,10 @@
 """项目入口与源文写入服务：列出/创建项目、上传源文与编辑源文文本。"""
 
 import asyncio
+import base64
+import binascii
 import contextlib
+import hashlib
 import tempfile
 from collections.abc import Callable, Generator, Mapping, Sequence
 from pathlib import Path
@@ -34,6 +37,7 @@ from lib.episode.source_trash import trash_source_file
 from lib.i18n import _ as i18n_message
 from lib.infra.api_errors import UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.path_safety import safe_join
 from lib.script.source_loader import (
     ConflictError,
     CorruptFileError,
@@ -72,6 +76,9 @@ class CreateProjectToolRequest(BaseModel):
 
     name: str = Field(description="项目唯一标识，只能包含字母、数字和连字符；后续工具以它寻址项目")
     title: str = Field(default="", description="用户可见的项目标题")
+    production_preset: Literal["drama_short"] | None = Field(
+        default=None, description="drama_short：参考生视频短剧、480p、宫格分镜、75 秒、7 字/秒和角色参考音频"
+    )
     content_mode: ContentMode | SkipJsonSchema[None] = Field(
         default=None, description="内容模式：新漫剧默认 drama；也可选择 narration 说书解说或 ad 广告/短片"
     )
@@ -106,6 +113,12 @@ class CreateProjectToolRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_mode_fields(self) -> CreateProjectToolRequest:
+        if self.production_preset and (
+            self.content_mode not in (None, "drama")
+            or self.generation_mode not in (None, "reference_video")
+            or self.narration_delivery != POST_PRODUCTION
+        ):
+            raise ValueError("drama_short 需要剧情演绎、参考生视频及非 TTS 旁白配置")
         if self.content_mode == "ad":
             if self.default_duration is not None:
                 raise ValueError("广告/短片项目不持有 default_duration")
@@ -119,8 +132,10 @@ class CreateProjectToolRequest(BaseModel):
 class UploadSourceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    filename: str = Field(description="带 .txt 或 .md 扩展名的纯文件名（不含目录、不以点开头）")
-    content: str = Field(description="源文件的文本内容")
+    filename: str = Field(description="原件文件名（不含目录、不以点开头），文本 content 仅支持 TXT 和 Markdown")
+    content: str | None = Field(default=None, description="TXT 或 Markdown 原文，和 file_base64 二选一")
+    file_base64: str | None = Field(default=None, description="由支持附件的客户端直接编码的原件 Base64")
+    client_key: str | None = Field(default=None, min_length=1, max_length=128, description="逐集上传的稳定幂等键")
     on_conflict: OnConflict = Field(
         default="fail",
         description="source/ 下已有同名文件时的处理：fail 拒绝、replace 覆盖、rename 自动改名后写入；role=episode 时不适用",
@@ -146,6 +161,14 @@ class UploadSourceRequest(BaseModel):
             "用户确认清单后原样带回才写入"
         ),
     )
+
+    @model_validator(mode="after")
+    def validate_payload(self) -> UploadSourceRequest:
+        if (self.content is None) == (self.file_base64 is None):
+            raise ValueError("content 和 file_base64 必须且只能提供其一")
+        if self.client_key is not None and self.role != "episode":
+            raise ValueError("client_key 仅用于逐集上传，整本源文按文件名去重")
+        return self
 
 
 class SourceReplacement(BaseModel):
@@ -268,6 +291,7 @@ async def create_project(
     services: Services,
 ) -> ToolOutcome[dict[str, Any]]:
     value = request.value
+    preset = value.production_preset == "drama_short"
     try:
         narration = await new_project_narration_fields(
             NarrationSettingsInput(
@@ -279,6 +303,7 @@ async def create_project(
             ),
             resolver=services.capabilities,
         )
+        video_identity = await services.capabilities.configured_video_identity(None, "r2v") if preset else None
     except NarrationConfigError as exc:
         return ToolOutcome(
             problem=ToolProblem("invalid_request", NARRATION_CONFIG_PROBLEMS.get(exc.code, i18n_message(exc.code)))
@@ -290,7 +315,7 @@ async def create_project(
 
     def _create() -> dict[str, Any]:
         name = services.projects.normalize_project_name(value.name)
-        content_mode = value.content_mode or ("drama" if value.generation_mode is None else "narration")
+        content_mode = value.content_mode or ("drama" if preset or value.generation_mode is None else "narration")
         with services.projects.creating_project(name, content_mode=content_mode, publish=False):
             project = services.projects.create_project_metadata(
                 name,
@@ -298,10 +323,17 @@ async def create_project(
                 content_mode=content_mode,
                 aspect_ratio=value.aspect_ratio,
                 default_duration=value.default_duration,
+                episode_target_duration=75 if preset else None,
                 extras={
                     "generation_mode": value.generation_mode
                     or ("reference_video" if content_mode == "drama" else "storyboard"),
-                    "grid_storyboard": value.grid_storyboard,
+                    "grid_storyboard": value.grid_storyboard or preset,
+                    **(
+                        {"speech_rate_units_per_second": 7.0, "character_voice_binding": "reference_audio"}
+                        if preset
+                        else {}
+                    ),
+                    **({"model_settings": {video_identity.pair_key: {"resolution": "480p"}}} if video_identity else {}),
                 },
                 target_duration=value.target_duration,
                 brief=value.brief,
@@ -333,7 +365,8 @@ async def upload_source(
         if Path(value.filename).name != value.filename or "\\" in value.filename or value.filename.startswith("."):
             raise ValueError("filename 必须是不含路径的非隐藏文件名")
         suffix = Path(value.filename).suffix.lower()
-        if suffix not in {".txt", ".md"}:
+        supported = SourceLoader.SUPPORTED_EXTS if value.file_base64 is not None else {".txt", ".md"}
+        if suffix not in supported:
             raise UnsupportedFormatError(ext=suffix)
         if not services.projects.project_exists(scope.project_name):
             raise FileNotFoundError(f"项目 '{scope.project_name}' 缺少 project.json")
@@ -355,7 +388,19 @@ async def upload_source(
         try:
             with tempfile.NamedTemporaryFile(suffix=Path(value.filename).suffix, delete=False) as source:
                 source_path = Path(source.name)
-                source.write(value.content.encode("utf-8"))
+                if value.file_base64 is not None:
+                    if len(value.file_base64) > 4 * ((SourceLoader.DEFAULT_MAX_BYTES + 2) // 3):
+                        raise FileSizeExceededError(
+                            filename=value.filename,
+                            size_bytes=len(value.file_base64) * 3 // 4,
+                            limit_bytes=SourceLoader.DEFAULT_MAX_BYTES,
+                        )
+                    try:
+                        source.write(base64.b64decode(value.file_base64, validate=True))
+                    except binascii.Error as exc:
+                        raise ValueError("file_base64 不是有效的 Base64") from exc
+                else:
+                    source.write((value.content or "").encode("utf-8"))
                 source.flush()
             yield source_path
         finally:
@@ -367,10 +412,46 @@ async def upload_source(
         with _temporary_source() as source_path:
             extracted = SourceLoader.extract(source_path, original_filename=value.filename)
             project_dir = services.projects.get_project_path(scope.project_name)
-            with services.projects.locked_source_registration(scope.project_name) as (_dir, project, undo):
-                episode = add_own_source_episode(
-                    project_dir, project, extracted.text, undo=undo, source_kind=value.source_kind
+            raw = source_path.read_bytes() if value.client_key or value.file_base64 else b""
+            signature = hashlib.sha256(raw).hexdigest()
+            with services.projects.locked_source_registration(scope.project_name) as (source_dir, project, undo):
+                prior = next(
+                    (
+                        entry
+                        for entry in project.get("episodes", [])
+                        if value.client_key
+                        and isinstance(entry.get("source_upload"), dict)
+                        and entry["source_upload"].get("client_key") == value.client_key
+                    ),
+                    None,
                 )
+                record = {
+                    "client_key": value.client_key,
+                    "sha256": signature,
+                    "filename": value.filename,
+                    "source_kind": value.source_kind or "novel",
+                }
+                if prior is not None:
+                    if prior["source_upload"] != record:
+                        raise ValueError("client_key 已用于另一份原文")
+                    episode = prior["episode"]
+                    if episode_source_path(project_dir, episode).read_text(encoding="utf-8") != normalize_source_text(
+                        extracted.text
+                    ):
+                        raise ValueError("已登记的集原文发生修改，请核对现有集")
+                else:
+                    episode = add_own_source_episode(
+                        project_dir, project, extracted.text, undo=undo, source_kind=value.source_kind
+                    )
+                    if value.client_key:
+                        project["episodes"][-1]["source_upload"] = record
+                    if value.file_base64 is not None:
+                        original = safe_join(source_dir, "raw", f"episode_{episode}", value.filename)
+                        original.parent.mkdir(parents=True, exist_ok=True)
+                        with original.open("xb") as file:
+                            # hard-delete: rollback -- 登记失败时撤销本次写入的原件
+                            undo.callback(original.unlink, missing_ok=True)
+                            file.write(raw)
                 described = describe_episode_for_agent(project, episode)
         return {
             "episode_id": episode,
@@ -379,6 +460,7 @@ async def upload_source(
             "original_filename": value.filename,
             "used_encoding": extracted.used_encoding,
             "chapter_count": extracted.chapter_count,
+            "reused": prior is not None,
         }
 
     def _insert_whole_source(_dry_run: bool) -> tuple[SourceFileChangeOutcome, Any]:

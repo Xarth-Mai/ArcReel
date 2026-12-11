@@ -227,6 +227,9 @@ class FakeWorkerQueue:
 
         return lib.db.safe_session_factory
 
+    async def is_production_paused(self, project_name):
+        return False
+
     async def persist_execution_provider_id(self, task_id, provider_id):
         self.persisted_providers.append((task_id, provider_id))
 

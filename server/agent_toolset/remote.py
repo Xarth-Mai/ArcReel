@@ -19,7 +19,6 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import Field
 
-from lib.db.base import DEFAULT_USER_ID
 from lib.project.project_manager import ProjectManager
 from lib.project.project_path_text import project_path_spellings, relativize_project_paths
 from server.agent_toolset.declaration import (
@@ -32,6 +31,28 @@ from server.agent_toolset.declaration import (
 )
 from server.agent_toolset.envelope import encode_outcome
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
+
+MANAGEMENT_ONLY_TOOL_IDS = frozenset({"get_production_status", "manage_production"})
+
+MANAGER_TOOL_IDS = frozenset(
+    {
+        "list_projects",
+        "create_project",
+        "upload_source",
+        "patch_project",
+        "get_workflow_plan",
+        "get_generation_batch",
+        "list_active_tasks",
+        "get_project_cost",
+        "get_timeline",
+        "get_project_content",
+        "get_model_capabilities",
+        "list_project_files",
+        "get_production_status",
+        "manage_production",
+    }
+)
+
 
 PROJECT_PROPERTY: dict[str, Any] = {
     "type": "string",
@@ -48,7 +69,7 @@ def authenticated_caller() -> CallerContext:
     token = get_access_token()
     if token is None:
         raise RuntimeError("authenticated MCP request has no access token")
-    return CallerContext(user_id=DEFAULT_USER_ID, source="mcp")
+    return CallerContext(user_id=token.client_id, source="mcp")
 
 
 def resolve_project_scope(project: object, projects: ProjectManager) -> ProjectScope:
@@ -146,6 +167,20 @@ def remote_tool(
     caller: Callable[[], CallerContext] = authenticated_caller,
 ) -> _DeclaredRemoteTool:
     async def invoke(arguments: dict[str, Any]) -> CallToolResult:
+        token = get_access_token()
+        is_manager = token is not None and "production_manager" in token.scopes
+        if declaration.name in MANAGEMENT_ONLY_TOOL_IDS and not is_manager:
+            return remote_result(declaration, ToolOutcome(problem=ToolProblem("forbidden", "需要制作管理令牌")))
+        settings = arguments.get("settings")
+        if is_manager and (
+            declaration.name not in MANAGER_TOOL_IDS
+            or (
+                declaration.name == "patch_project"
+                and (not isinstance(settings, dict) or bool(settings.get("clear_style_image")))
+            )
+            or (declaration.name == "upload_source" and arguments.get("on_conflict") not in (None, "fail"))
+        ):
+            return remote_result(declaration, ToolOutcome(problem=ToolProblem("forbidden", "此令牌仅允许制作管理操作")))
         if isinstance(declaration, UnscopedToolDeclaration):
             return remote_result(
                 declaration, await invoke_unscoped_declaration(declaration, arguments, caller(), services)

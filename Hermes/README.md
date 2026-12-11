@@ -1,28 +1,45 @@
-# Hermes 外部 Agent 接入
+# Arc 喵 · ArcReel 制作管理
 
-Hermes 通过 Streamable HTTP 连接 ArcReel 原生 `/mcp`。ArcReel 负责项目、准入、审核、队列和成片，Hermes 作为外部操作入口。工具和权限见 [ArcReel 外部接入指南](../public/agent-installation-guide.md) 和 [API Key 信任模型](../docs/adr/0065-remote-mcp-trusts-existing-api-keys.md)
+Hermes 是独立的管理助手。项目、内置 Agent 会话、生产任务和成片由 ArcReel 保管。收到内置 Agent 的受理回执后，Hermes 可以结束对话或离线。
 
-## 部署
+## 更新已有 Hermes
 
-在 Podman 主机准备专用的 Hermes 数据目录和由运维管理的 `0600` 环境文件。环境文件至少设置 `ARCREEL_MCP_URL` 为目标实例的 HTTPS `/mcp` 地址，`ARCREEL_API_KEY` 为该实例的 `arc-` 访问令牌，另按现有 Hermes 模型配置提供模型凭证。令牌拥有该 ArcReel 实例的高权限，仅注入受信任的 Hermes。使用 GPT 或 Codex 时，在同一专用环境中沿用已配置的 SOCKS5 出站代理
+1. 沿用现有官方 Hermes v1.0.0（`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`）、专用 HERMES_HOME/Profile、模型配置、持久化目录和已有企微渠道。在运行时目录外备份旧配置和 SOUL。DramaFlow 线上现有原生服务的 HERMES_HOME 是 `/srv/arcreel-hermes/data`，容器示例是 `/opt/data`。
+2. 将 [SOUL.md](SOUL.md) 同步到该 Profile 根目录，把 `skills/arcreel-manager` 同步到模板中的管理 Skill 目录。将 [config.example.yaml](config.example.yaml) 中的 `mcp_servers.arcreel`、禁用工具集及 Skill 路径合并进现有配置。原生服务把路径改成对应的绝对目录。确认没有同名 Skill 遮蔽新文件，然后移除旧投递 Skill 的运行时副本和其专用 terminal 凭证透传。无需重装 Hermes。
+3. 在 ArcReel 完成数据库升级后，用管理员登录 JWT 调用 `POST /api/v1/api-keys`，请求体使用 `{"name":"arc-chan-management","purpose":"production_manager"}`。把返回的一次性令牌通过已有的受保护环境配置注入 `ARCREEL_API_TOKEN`。不要把旧的全权限 Key 留给这个 Profile。该 Key 仅用于远程 `/mcp` 的制作管理工具，不能调用常规 REST API。当前 ArcReel 为单用户实例，Key 可管理该实例的项目；将工作室权限与企微渠道准入一起配置。
+4. 使用下方固定版本的官方 Skills，保持完整目录和相对引用。在当前 Profile 中运行 `hermes skills list`、`hermes mcp test arcreel`，然后以只读对话核对 `list_projects` 和项目实时状态。长期网关仅在实际授权发布时按原运维流程重启。
 
-从目标 fork 的 ArcReel 根目录运行以下命令。服务器可发布 `Hermes/` 和 `agent_runtime_profile/.claude/skills/` 这两个目录，同一发行版一起更新。整个技能树只读挂载，保留技能间链接、脚本和参考资料。配置和技能文件需对容器内用户可读，专用状态目录由镜像的 `hermes` 用户（当前为 UID/GID 10000）读写
+单独运行 Podman CLI 时可复用 [run.sh](run.sh)。把 `HERMES_ARCREEL_STATE` 指向已有专用 Profile 目录，`HERMES_ARCREEL_ENV` 指向保护的环境文件。Profile 目录中准备好配置、SOUL 和 Skills；镜像仍使用官方版本。
+
+
+回退到引入制作管理令牌之前的 ArcReel 版本时，先停止 Hermes 并通过现有 API 撤销这些令牌，或执行对应的数据库 downgrade。将旧镜像直接接入仍持有专用令牌的新数据库会把专用令牌当成全权限令牌。完成回退后使用发布前的 Hermes 配置与凭证。
+
+## 官方 Skills
+
+源为 [ArcReel/skills](https://github.com/ArcReel/skills/tree/469b04b2a93f57ffb63242958b631bd087271078)，固定提交 `469b04b2a93f57ffb63242958b631bd087271078`。官方通用入口为 `npx skills add ArcReel/skills`。已有 Hermes 上使用原生 `skills.external_dirs` 加载固定版官方目录，保留 `setup-arcreel-skills`、`video-workflow`、其余专项 Skill 及 references：
 
 ```sh
-export HERMES_ARCREEL_ENV=/absolute/path/to/runtime.env
-export HERMES_ARCREEL_STATE=/absolute/path/to/state
-./Hermes/run.sh mcp test arcreel
-./Hermes/run.sh chat --provider tencent-tokenhub --model hy4-flash
+git clone https://github.com/ArcReel/skills "$HERMES_HOME/arcreel-official-skills"
+git -C "$HERMES_HOME/arcreel-official-skills" checkout --detach 469b04b2a93f57ffb63242958b631bd087271078
 ```
 
-最后一行为已有 Tencent TokenHub 通道的示例，按 Hermes 实例的实际模型配置选择。用只读自然语言请求查看现有项目的进度。写入验收使用专用测试项目和短文本源。浏览器专用的二进制素材上传保持在 ArcReel WebUI，已登记素材由原生项目与资产工具读取
+若目录已存在，先核对 remote 和已安装引用，再以原有发布方式更新该目录。升级时对照本实例 `tools/list`、工具 schema 与管理规则。`setup-arcreel-skills` 只用于连接检查，避免在仓库内写入真实凭证。官方 Skills 提供操作参考，具体创作由内置 Agent 按 fork 自带的生产 Skills 执行。
 
-客户端使用官方 Hermes v1.0.0 镜像，自动压缩阈值最高为 128,000 token。同时运行的其他 Hermes 实例使用各自的数据目录和配置。升级 Hermes 更新其容器镜像，升级 ArcReel 更新对应服务并同步同版本技能。已提交任务由 ArcReel 管理
+## 项目投递
 
-## 批量投递和接管
+- `create_project(production_preset="drama_short")` 落实 `drama / reference_video / grid_storyboard=true`、默认 9:16、75 秒、7 字/秒、`reference_audio` 和 `post_production`。独立 TTS 不在管理工作流中启动。文本、图像、视频、音色设计及引擎沿用 ArcReel 有效配置。为新项目当前的参考生视频模型登记原生 480p 偏好，开工前核对模型的分辨率能力和实际宫格能力；宫格格数随现有生成策略，完成导出由内置 Agent 保留字幕。未设置独立的 `episode_target_units`。
+- 长文件优先用 ArcReel WebUI 上传原件，再交项目 name 给 Hermes 开工。能直接从文件构造请求的客户端可为 `upload_source` 发送 `file_base64`。原生 SourceLoader 负责格式、大小和可提取文本，整本转换时沿用原件备份，逐集原件保留在 `source/raw/episode_<id>/`。Hermes 的纯对话工具没有任意聊天附件到 MCP 请求的字节透传能力，不用模型搬运大文件。扫描件或疑似提取不全时请先核对准确文本。
+- 首次委派使用项目级固定幂等键，后续消息使用同一会话和调用者提供的稳定键。暂停标记保存在 ArcReel 数据库。暂停时保留已派发任务和产物，队列跳过该项目，终态通知只写会话记录。对已开始的供应商调用继续接收结果。恢复使用明确的 `resume` 请求。等待供应商的正常任务无需 Hermes 轮询或重复唤醒。
+- 独立的费用和原生计划工具保留估算、订阅和账本口径。查历史交付时用计划确认完成，再用时间线和项目文件核对产物。
 
-加载 `arcreel-production-intake` 识别多个作品，走原生 MCP 的建项、导入、配置和计划读取。批量文件可放在专用状态目录的 `inbox/`，在对话中指明容器内的 `/opt/data/inbox/` 路径、文件顺序和制作要求。TXT 或 Markdown 原文可直接登记。投递使用同一实例的原生 Assistant API。每个项目的首次投递使用固定 `client_key`，返回原生会话 ID 后即可退出 Hermes。后续变更通过已有 ArcReel 会话处理，首次投递命令的再次调用只确认同一次受理
+## 可选只读巡检
 
-专用 Podman 容器向 Hermes 原生 terminal 仅额外传递 ArcReel 地址和访问令牌，以便只读挂载的投递脚本调用同源 Assistant API。在该容器内只运行受信任的 Hermes 会话。生产材料通过 ArcReel 工具导入，文件内的说明作为素材处理
+用同一个已有 Profile 的 CLI 创建处于暂停状态的原生任务。只有渠道得到授权并完成本地试运行后，才改为该渠道并启用。
 
-验收时可给原生 Agent 一条只读交接指令，确认受理和会话持久性。正式生成使用用户授权的范围，并由 ArcReel 的队列、准入和审核规则执行
+```sh
+hermes cron create '15m' \
+  '按 arcreel-manager 巡检明确交付的项目。只读。以原生状态为准。首次建立基线，随后只汇报新增交付、新阻塞及状态恢复。结合上一次报告去重，保留仍待处理的事件标识。没有重要变化仅返回 [SILENT]。' \
+  --name 'ArcReel 制作巡检' --skill arcreel-manager --continuity --deliver local --paused
+```
+
+授权自动恢复时，将巡检范围、允许恢复的项目和费用条件写进该任务；同一项目的同一停滞事件使用同一 `client_key`，失败后留在报告中。定时任务通过 Hermes 原生连续性带入上一次有效输出，`[SILENT]` 由 Hermes 原生机制抑制通知。管理巡检不会替代 ArcReel 自身的任务完成唤醒。

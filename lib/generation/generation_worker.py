@@ -51,6 +51,7 @@ from lib.generation.generation_queue import (
     resolve_video_execution_for_queued_task,
 )
 from lib.generation.generation_result import QueuedGenerationError
+from lib.generation.production_pause import ProductionPausedError, guard_production_submission
 from lib.generation.render_lane import RENDER_LANE_CONCURRENCY, RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID
 from lib.generation.restart_recovery import InterruptedCallSettler, RestartRecovery
 from lib.generation.task_failure import encode_failure, parse_failure
@@ -871,10 +872,21 @@ class GenerationWorker:
         if lifecycle is None:
             logger.info("开始处理任务 %s (type=%s, provider=%s)", task_id, task_type, provider_id)
 
+        project_name = task.get("project_name")
+
+        async def require_not_paused() -> None:
+            if project_name and await self.queue.is_production_paused(project_name):
+                raise ProductionPausedError(project_name)
+
         try:
             if task_type in ("video", "reference_video"):
                 task["video_poll_timeout_seconds"] = await read_video_poll_timeout_seconds()
-            result = await self._executor(task, claimed_provider_id=provider_id)
+            await require_not_paused()
+            with guard_production_submission(require_not_paused):
+                result = await self._executor(task, claimed_provider_id=provider_id)
+        except ProductionPausedError:
+            await self._requeue_single_task(task_id, project_name=project_name)
+            return
         except asyncio.CancelledError:
             await run_noninterruptible_async(self.queue.mark_task_interrupted(task_id))
             if lifecycle:

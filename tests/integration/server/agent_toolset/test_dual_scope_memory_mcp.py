@@ -9,6 +9,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 
+from lib.db.base import DEFAULT_USER_ID
 from lib.project.project_manager import ProjectManager
 from server.mcp.remote_mcp import build_remote_mcp_server, remote_mcp_app
 from server.mcp.session_mcp import SESSION_MCP_PATH, SessionMCPHost, SessionMCPTokenRegistry
@@ -22,7 +23,7 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 class _AllowTestKey(TokenVerifier):
     async def verify_token(self, token: str) -> AccessToken | None:
         if token == "arc-test-key":
-            return AccessToken(token=token, client_id="tester", scopes=["arcreel"])
+            return AccessToken(token=token, client_id=DEFAULT_USER_ID, scopes=["arcreel"])
         return None
 
 

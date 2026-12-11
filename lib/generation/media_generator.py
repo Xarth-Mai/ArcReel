@@ -49,6 +49,7 @@ from lib.billing.ledger import Ledger
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.db.base import DEFAULT_USER_ID
 from lib.generation.deleted_target import trash_result_if_target_deleted
+from lib.generation.production_pause import require_production_submission_allowed
 from lib.generation.video_request_facts import DEFAULT_PLANNED_DURATION_SECONDS
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, safe_join
@@ -725,6 +726,7 @@ class MediaGenerator:
 
         async def _call_once(compressed: list[CompressedRef]) -> Any:
             nonlocal submit_boundary_crossed
+            await require_production_submission_allowed()
             if not submit_boundary_crossed:
                 submit_boundary_crossed = True
                 if before_submit is not None:
@@ -1058,8 +1060,10 @@ class MediaGenerator:
                     speed=speed,
                     voice_design_prompt=voice_design_prompt,
                 )
+                await require_production_submission_allowed()
                 if before_submit is not None:
                     await before_submit()
+                    await require_production_submission_allowed()
                 result = await self._audio_backend.synthesize(request)
                 if not await run_noninterruptible_sync(staged_path.is_file):
                     raise RuntimeError("audio backend completed without a regular output file")

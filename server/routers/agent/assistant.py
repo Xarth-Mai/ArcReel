@@ -249,7 +249,10 @@ async def send_message(
         if "permission_mode" in req.model_fields_set:
             kwargs["permission_mode_provided"] = True
             kwargs["permission_mode"] = req.permission_mode
-        return await service.send_or_create(project_name, req.content, **kwargs)
+        async with service.production_controls.lock_for(project_name):
+            if await service.wakeup_coordinator.project_is_paused(project_name):
+                raise HTTPException(status_code=409, detail="项目已暂停，需要明确恢复生产")
+            return await service.send_or_create(project_name, req.content, **kwargs)
     except SessionArchivedError as exc:
         raise ConflictError("agent_session_archived_readonly") from exc
     except SessionBusyError as exc:

@@ -36,8 +36,8 @@ CREATE_PROJECT = UnscopedToolDeclaration(
 UPLOAD_SOURCE = ToolDeclaration(
     name="upload_source",
     description=(
-        "将文本源文规范化为 UTF-8 写入 source/ 并登记：role=whole_source 登记整本源文（.txt/.md），"
-        "role=episode 新建自带原文的集。替换整本源文若波及已切出集，先返回 confirmation_required 与 impact/revision，用户确认后带同一 revision 重调。"
+        "将受支持的文件规范化为 UTF-8 并登记：role=whole_source 登记整本源文，"
+        "role=episode 登记自带原文的集，可用稳定 client_key 安全重试。替换整本源文若波及已切出集，先返回 confirmation_required 与 impact/revision，用户确认后带同一 revision 重调。"
     ),
     request_model=UploadSourceRequest,
     migration=BLOCKED,

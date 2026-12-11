@@ -7,6 +7,7 @@ API Key 管理路由
 import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -48,6 +49,7 @@ def _default_expires_at() -> datetime:
 
 class CreateApiKeyRequest(BaseModel):
     name: str
+    purpose: Literal["full", "production_manager"] = "full"
     expires_days: int | None = Field(None, ge=0)
 
 
@@ -63,6 +65,7 @@ class CreateApiKeyResponse(BaseModel):
 class ApiKeyInfo(BaseModel):
     id: int
     name: str
+    purpose: Literal["full", "production_manager"] = "full"
     key_prefix: str
     created_at: str
     expires_at: str | None
@@ -96,6 +99,7 @@ async def create_api_key(
                 key_hash=key_hash,
                 key_prefix=key_prefix,
                 expires_at=expires_at,
+                purpose=body.purpose,
             )
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail=_t("api_key_name_exists", name=body.name)) from exc

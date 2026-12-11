@@ -43,6 +43,9 @@ def test_agent_startup_error_returns_502_and_redacts_secrets_without_truncating(
     startup_err.__cause__ = RuntimeError(f"{long_detail} at /opt/arcreel/runtime.py?line=42")
 
     with (
+        patch.object(
+            assistant.assistant_service.wakeup_coordinator, "project_is_paused", new=AsyncMock(return_value=False)
+        ),
         patch.object(assistant.assistant_service, "send_or_create", new=AsyncMock(side_effect=startup_err)),
         _build_client() as client,
     ):

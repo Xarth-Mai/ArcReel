@@ -9,6 +9,7 @@ from lib.agent.session_config import (
     UnsupportedAgentReasoningEffortError,
 )
 from server.agent_runtime.driver import CapabilityUnsupportedError, EngineAccountMismatchError
+from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.service import SessionSupersededError
 from server.agent_runtime.session_manager import (
     SessionArchivedError,
@@ -34,10 +35,15 @@ PREFIX = f"/api/v1/projects/{PROJECT}/assistant"
 class _FakeService:
     def __init__(self):
         self.config_fields = None
+        self.production_controls = KeyedLocks()
+        self.wakeup_coordinator = self
         self.sessions = {
             "session-1": make_session_meta(id="session-1", project_name=PROJECT),
             "bad": make_session_meta(id="bad", project_name=PROJECT),
         }
+
+    async def project_is_paused(self, project_name):
+        return project_name == "paused"
 
     async def send_or_create(
         self,

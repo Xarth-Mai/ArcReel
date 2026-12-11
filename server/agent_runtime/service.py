@@ -140,6 +140,7 @@ class AssistantService:
             event_log=self.event_log,
         )
         self._startup_lock = asyncio.Lock()
+        self.production_controls = KeyedLocks()
         self._startup_done = False
         self._new_session_client_keys: OrderedDict[str, str] = OrderedDict()
         self._new_session_client_keys_max = 256
@@ -150,6 +151,7 @@ class AssistantService:
             queue=get_generation_queue(),
             meta_store=self.meta_store,
             session_locks=self._admission_locks,
+            project_locks=self.production_controls,
             event_log_store=self.event_log_store,
             dispatcher=self._DriverWakeupDispatcher(self),
             session_factory=self._db_session_factory(),
@@ -168,6 +170,8 @@ class AssistantService:
             self._service = service
 
         async def dispatch_wakeup(self, envelope: WakeupDeliveryEnvelope) -> WakeupDispatchOutcome:
+            if await self._service.wakeup_coordinator.project_is_paused(envelope.project_name):
+                raise WakeupBlockedError("production_paused")
             meta = await self._service.meta_store.get(envelope.origin_session_id)
             if meta is None:
                 raise WakeupBlockedError("session_deleted")

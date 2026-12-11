@@ -29,6 +29,7 @@ from lib.generation.generation_batch import (
     build_generation_batch_read_model,
     validate_blocked_items,
 )
+from lib.generation.production_pause import is_production_paused
 from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES, emit_task_terminal_events
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
@@ -880,6 +881,10 @@ class GenerationQueue:
                 resource_type=resource_type,
                 user_id=user_id,
             )
+
+    async def is_production_paused(self, project_name: str) -> bool:
+        async with self._session_factory() as session:
+            return await is_production_paused(session, project_name)
 
     async def claim_next_task(
         self,

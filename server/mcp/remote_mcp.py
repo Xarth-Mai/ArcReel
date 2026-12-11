@@ -6,17 +6,21 @@ from typing import Any
 
 from fastapi.responses import PlainTextResponse
 from mcp.server import MCPServer
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import Tool
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from lib.db.base import DEFAULT_USER_ID
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.script.source_loader import SourceLoader
-from server.agent_toolset.remote import remote_tools
+from server.agent_toolset.production_management import PRODUCTION_MANAGEMENT_TOOLS
+from server.agent_toolset.remote import MANAGEMENT_ONLY_TOOL_IDS, MANAGER_TOOL_IDS, remote_tools
 from server.agent_toolset.toolset import AGENT_TOOLSET
 from server.http.auth import API_KEY_PREFIX
 from server.http.auth import verify_api_key as default_verify_api_key
@@ -41,7 +45,20 @@ class ArcApiKeyVerifier(TokenVerifier):
         payload = await self._verify_api_key(token)
         if payload is None:
             return None
-        return AccessToken(token=token, client_id=payload["sub"], scopes=["arcreel"])
+        return AccessToken(
+            token=token,
+            client_id=payload.get("user_id", DEFAULT_USER_ID),
+            scopes=["arcreel", payload.get("purpose", "full")],
+        )
+
+
+class RemoteArcMCPServer(MCPServer):
+    async def list_tools(self) -> list[Tool]:
+        tools = await super().list_tools()
+        token = get_access_token()
+        if token and "production_manager" in token.scopes:
+            return [tool for tool in tools if tool.name in MANAGER_TOOL_IDS]
+        return [tool for tool in tools if tool.name not in MANAGEMENT_ONLY_TOOL_IDS]
 
 
 def build_remote_mcp_server(
@@ -59,9 +76,9 @@ def build_remote_mcp_server(
         projects = projects or get_project_manager()
         services = Services.defaults(projects)
 
-    return MCPServer(
+    return RemoteArcMCPServer(
         "arcreel",
-        tools=remote_tools(AGENT_TOOLSET, projects=projects, services=services),
+        tools=remote_tools((*AGENT_TOOLSET, *PRODUCTION_MANAGEMENT_TOOLS), projects=projects, services=services),
         token_verifier=token_verifier or ArcApiKeyVerifier(),
         # ArcReel 只认静态 arc- API Key，没有 OAuth 授权服务器（ADR 0065），不声明 RFC 9728
         # 受保护资源元数据：MCP 规范要求元数据至少列出一个授权服务器，声明了只会把发现型客户端

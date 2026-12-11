@@ -15,5 +15,6 @@ class ApiKey(TimestampMixin, UserOwnedMixin, Base):
     name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     key_hash: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     key_prefix: Mapped[str] = mapped_column(String, nullable=False)
+    purpose: Mapped[str] = mapped_column(String, nullable=False, server_default="full")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

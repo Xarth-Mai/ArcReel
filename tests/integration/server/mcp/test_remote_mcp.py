@@ -649,3 +649,155 @@ async def test_remote_mcp_redacts_unexpected_tool_exception(remote_server, monke
     assert "UnexpectedToolError: Error executing tool get_project_content" in formatted_logs
     assert "sk-secret-999" not in formatted_logs
     assert "token=••••" in formatted_logs
+
+
+async def test_manager_intake_pause_and_resume_use_native_runtime(tmp_path, file_db_factory, monkeypatch) -> None:
+    import asyncio
+    import base64
+    from unittest.mock import AsyncMock
+    from zipfile import ZipFile
+
+    from lib.config.resolver import ProviderModel
+    from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+    from lib.db.repositories.api_key_repository import ApiKeyRepository
+    from lib.generation.production_pause import ProductionPausedError
+    from server.agent_runtime.driver import DriverRegistry
+    from server.agent_runtime.event_log import EventLogStore
+    from server.agent_runtime.fake_driver import FakeEngineDriver
+    from server.agent_runtime.service import AssistantService
+    from server.agent_runtime.session_store import SessionMetaStore
+    from server.agent_toolset.remote import MANAGER_TOOL_IDS
+    from server.agent_toolset.toolset import SESSION_ALLOWED_TOOL_IDS
+    from server.http.auth import hash_api_key
+    from server.routers.agent import assistant as assistant_router
+    from tests.fakes import bind_session_factory
+    from tests.integration.server.agent_runtime.test_assistant_rewrite import _wait_idle
+
+    bind_session_factory(monkeypatch, file_db_factory)
+    async with file_db_factory() as db:
+        key = "arc-isolated-production-manager"
+        await ApiKeyRepository(db).create(
+            name="isolated-manager", purpose="production_manager", key_prefix="arc-test", key_hash=hash_api_key(key)
+        )
+        conn = await AgentConnectionRepository(db).create(
+            display_name="Test",
+            auth_mode="oauth",
+            billing_mode="subscription",
+            engine_kind="claude_code",
+            model="claude-sonnet-4-6",
+        )
+        await AgentConnectionRepository(db).set_active(conn.id)
+        await db.commit()
+
+    assistant = AssistantService(
+        project_root=tmp_path,
+        data_root=tmp_path,
+        drivers=DriverRegistry({"claude_code": FakeEngineDriver(default_reply="")}),
+        meta_store=SessionMetaStore(session_factory=file_db_factory),
+        event_log_store=EventLogStore(session_factory=file_db_factory),
+    )
+    monkeypatch.setattr(assistant_router, "get_assistant_service", lambda: assistant)
+    queue = GenerationQueue(session_factory=file_db_factory, project_manager=assistant.pm)
+    resolver = FakeConfigResolver()
+    monkeypatch.setattr(resolver, "configured_video_identity", AsyncMock(return_value=ProviderModel("fake", "h3")))
+    services = Services(
+        projects=assistant.pm,
+        workflow_planner=_Planner(),
+        capabilities=resolver,
+        queue=queue,
+        sessions=file_db_factory,
+    )
+    server = build_remote_mcp_server(services=services)
+    app = _mounted(server)
+
+    try:
+        async with (
+            server.session_manager.run(),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app),
+                base_url="http://localhost",
+                headers={"Authorization": f"Bearer {key}"},
+            ) as client,
+            Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
+        ):
+            assert {tool.name for tool in (await session.list_tools()).tools} == MANAGER_TOOL_IDS
+            assert "manage_production" not in SESSION_ALLOWED_TOOL_IDS
+            forbidden = await session.call_tool("generate_assets", {"project": "demo", "type": "character"})
+            assert forbidden.is_error
+            created = await session.call_tool("create_project", {"name": "demo", "production_preset": "drama_short"})
+            project = created.structured_content["project"]["project"]
+            assert (project["content_mode"], project["generation_mode"], project["grid_storyboard"]) == (
+                "drama",
+                "reference_video",
+                True,
+            )
+            assert project["episode_target_duration"] == 75
+            assert project["character_voice_binding"] == "reference_audio"
+            assert project["model_settings"]["fake/h3"]["resolution"] == "480p"
+            start = {"project": "demo", "action": "start", "instruction": "制作第 1 集，离线测试"}
+            assert (await session.call_tool("manage_production", start)).structured_content["problem"]["code"] == (
+                "source_required"
+            )
+            text = "第一集。张三看见了窗外的灯。"
+            original = io.BytesIO()
+            with ZipFile(original, "w") as document:
+                document.writestr(
+                    "word/document.xml",
+                    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>",
+                )
+            source = {
+                "project": "demo",
+                "filename": "chapter.docx",
+                "role": "episode",
+                "source_kind": "screenplay",
+                "client_key": "book-chapter-1",
+                "file_base64": base64.b64encode(original.getvalue()).decode(),
+            }
+            first = await session.call_tool("upload_source", source)
+            replay = await session.call_tool("upload_source", source)
+            assert first.structured_content["source"]["episode_id"] == replay.structured_content["source"]["episode_id"]
+            assert replay.structured_content["source"]["reused"]
+            assert (assistant.pm.get_project_path("demo") / "source/raw/episode_1/chapter.docx").read_bytes() == (
+                original.getvalue()
+            )
+            assert (assistant.pm.get_project_path("demo") / "source/episode_1.txt").read_text().strip() == text
+            await session.call_tool("manage_production", {"project": "demo", "action": "pause"})
+            assert (await session.call_tool("manage_production", start)).structured_content["problem"]["code"] == (
+                "production_paused"
+            )
+            unpause = await session.call_tool("manage_production", {"project": "demo", "action": "resume"})
+            assert unpause.structured_content["production"]["paused"] is False
+            starts = await asyncio.gather(*(session.call_tool("manage_production", start) for _ in range(2)))
+            sid = starts[0].structured_content["production"]["session_id"]
+            assert sid == starts[1].structured_content["production"]["session_id"]
+            await _wait_idle(assistant, sid)
+            await queue.enqueue_task(
+                project_name="demo", task_type="storyboard", media_type="image", resource_id="pending-1"
+            )
+            video = await queue.enqueue_task(
+                project_name="demo", task_type="reference_video", media_type="video", resource_id="pending-submit"
+            )
+            assert (await queue.claim_next_task("video"))["task_id"] == video["task_id"]
+            pause = await session.call_tool("manage_production", {"project": "demo", "action": "pause"})
+            assert pause.structured_content["production"]["paused"]
+            reopened_queue = GenerationQueue(session_factory=file_db_factory, project_manager=assistant.pm)
+            assert await reopened_queue.claim_next_task("image") is None
+            with pytest.raises(ProductionPausedError):
+                await reopened_queue.enqueue_task(
+                    project_name="demo", task_type="storyboard", media_type="image", resource_id="pending-2"
+                )
+            with pytest.raises(ProductionPausedError):
+                await reopened_queue.persist_execution_checkpoint(video["task_id"], {"test": True}, "fake")
+            request = {"project": "demo", "session_id": sid, "client_key": "resume-1", "instruction": "继续第 1 集"}
+            advance = await session.call_tool("manage_production", {**request, "action": "advance"})
+            assert advance.structured_content["problem"]["code"] == "production_paused"
+            resume = await session.call_tool("manage_production", {**request, "action": "resume"})
+            assert resume.structured_content["production"]["session_id"] == sid
+            duplicate = await session.call_tool("manage_production", {**request, "action": "resume"})
+            assert (
+                duplicate.structured_content["production"]["entry"] == resume.structured_content["production"]["entry"]
+            )
+            assert (await reopened_queue.claim_next_task("image"))["resource_id"] == "pending-1"
+    finally:
+        await assistant.shutdown()

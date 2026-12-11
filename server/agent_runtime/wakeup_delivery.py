@@ -37,6 +37,7 @@ from lib.generation.generation_queue import (
     GenerationQueue,
     add_batch_lifecycle_listener,
 )
+from lib.generation.production_pause import is_production_paused
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import ProjectMigrationError
 from server.agent_runtime.event_log import ENTRY_TYPE_SYSTEM, EventLogStore
@@ -176,10 +177,12 @@ class WakeupDeliveryCoordinator:
         receipt_checker: WakeupReceiptChecker | None = None,
         on_presented: Callable[[str, dict[str, Any]], None] | None = None,
         held_by_engine: Callable[[str, str], bool] | None = None,
+        project_locks: KeyedLocks | None = None,
     ) -> None:
         self._queue = queue
         self._meta_store = meta_store
         self._session_locks = session_locks
+        self._project_locks = project_locks if project_locks is not None else KeyedLocks()
         self._event_log_store = event_log_store
         self._dispatcher = dispatcher
         self._session_factory = session_factory or getattr(queue, "session_factory", None) or safe_session_factory
@@ -595,6 +598,10 @@ class WakeupDeliveryCoordinator:
             return None
         return batch
 
+    async def project_is_paused(self, project_name: str) -> bool:
+        async with self._session_factory() as db:
+            return await is_production_paused(db, project_name)
+
     async def _deliver_pending(
         self,
         delivery: WakeupDeliveryRecord,
@@ -602,7 +609,11 @@ class WakeupDeliveryCoordinator:
         terminal_payload: dict[str, Any],
         batch_read_model: dict[str, Any] | None,
     ) -> str:
-        async with self._session_locks.lock_for(delivery.origin_session_id):
+        # Keep the same lock order as WebUI and remote management message admission.
+        async with (
+            self._project_locks.lock_for(delivery.project_name),
+            self._session_locks.lock_for(delivery.origin_session_id),
+        ):
             async with self._session_factory() as db:
                 repo = WakeupDeliveryRepository(db)
                 fresh = await repo.get(delivery.delivery_id)

@@ -392,7 +392,12 @@ async def verify_api_key(token: str) -> dict | None:
         except ValueError, TypeError:
             logger.warning("API Key expires_at 值格式无法解析，忽略过期检查: %r", expires_at)
 
-    payload = {"sub": f"apikey:{row['name']}", "via": "apikey"}
+    payload = {
+        "sub": f"apikey:{row['name']}",
+        "via": "apikey",
+        "user_id": row["user_id"],
+        "purpose": row["purpose"],
+    }
     _set_api_key_cache(key_hash, payload, expires_at_ts=expires_at_monotonic)
 
     import asyncio
@@ -432,6 +437,8 @@ async def _verify_and_get_payload_async(token: str) -> dict:
                 detail="API Key 无效、已过期或不存在",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        if payload.get("purpose", "full") != "full":
+            raise HTTPException(status_code=403, detail="此令牌仅用于 ArcReel 远程 MCP 制作管理")
         return payload
     return _verify_and_get_payload(token)
 
@@ -441,7 +448,7 @@ def _payload_to_user(payload: dict) -> CurrentUserInfo:
     from lib.db.base import DEFAULT_USER_ID
 
     sub = payload.get("sub", "")
-    return CurrentUserInfo(id=DEFAULT_USER_ID, sub=sub, role="admin")
+    return CurrentUserInfo(id=payload.get("user_id", DEFAULT_USER_ID), sub=sub, role="admin")
 
 
 async def get_current_user(

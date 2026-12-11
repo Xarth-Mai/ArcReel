@@ -105,19 +105,17 @@ class _TaskCheckpointBarrierSession:
         stmt_text = str(statement)
         touches_tasks = "tasks" in stmt_text.lower()
         is_select = touches_tasks and stmt_text.lstrip().upper().startswith("SELECT")
-        if touches_tasks:
-            await self._coordinator.wait_before_task_sql()
+        participated = touches_tasks and await self._coordinator.wait_before_task_sql()
         result = await self._inner.execute(statement, *args, **kwargs)
-        if is_select:
+        if participated and is_select:
             await self._coordinator.wait_after_task_select()
         return result
 
     async def get(self, entity: Any, ident: Any, *args: Any, **kwargs: Any) -> Any:
         is_task = entity is Task
-        if is_task:
-            await self._coordinator.wait_before_task_sql()
+        participated = is_task and await self._coordinator.wait_before_task_sql()
         result = await self._inner.get(entity, ident, *args, **kwargs)
-        if is_task:
+        if participated:
             await self._coordinator.wait_after_task_select()
         return result
 
@@ -125,10 +123,9 @@ class _TaskCheckpointBarrierSession:
         stmt_text = str(statement)
         touches_tasks = "tasks" in stmt_text.lower()
         is_select = touches_tasks and stmt_text.lstrip().upper().startswith("SELECT")
-        if touches_tasks:
-            await self._coordinator.wait_before_task_sql()
+        participated = touches_tasks and await self._coordinator.wait_before_task_sql()
         result = await self._inner.scalar(statement, *args, **kwargs)
-        if is_select:
+        if participated and is_select:
             await self._coordinator.wait_after_task_select()
         return result
 
@@ -136,10 +133,9 @@ class _TaskCheckpointBarrierSession:
         stmt_text = str(statement)
         touches_tasks = "tasks" in stmt_text.lower()
         is_select = touches_tasks and stmt_text.lstrip().upper().startswith("SELECT")
-        if touches_tasks:
-            await self._coordinator.wait_before_task_sql()
+        participated = touches_tasks and await self._coordinator.wait_before_task_sql()
         result = await self._inner.scalars(statement, *args, **kwargs)
-        if is_select:
+        if participated and is_select:
             await self._coordinator.wait_after_task_select()
         return result
 
@@ -178,14 +174,15 @@ class _SynchronizingSessionFactory:
         self._before_barrier = None
         self._after_select_barrier = None
 
-    async def wait_before_task_sql(self) -> None:
+    async def wait_before_task_sql(self) -> bool:
         barrier = self._before_barrier
         if barrier is None:
-            return
+            return False
         self.barrier_hits += 1
         idx = await asyncio.wait_for(barrier.wait(), timeout=5.0)
         if idx == 0:
             self._before_barrier = None
+        return True
 
     async def wait_after_task_select(self) -> None:
         barrier = self._after_select_barrier
